@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   canStartImport,
+  countPhotoRequired,
+  photoZipHint,
   isTerminalStatus,
   previewErrorRows,
   previewFromErrorBody,
@@ -71,5 +73,25 @@ describe('status and preview', () => {
     expect(previewFromErrorBody({ preview: preview() })?.totalRows).toBe(2);
     expect(previewFromErrorBody({ preview: { totalRows: 'x' } })).toBeUndefined();
     expect(previewFromErrorBody(undefined)).toBeUndefined();
+  });
+});
+
+describe('photo required summary', () => {
+  const withErr = preview({
+    errorRows: 2,
+    rows: [
+      { row: 2, errors: [{ code: 'PHOTO_REQUIRED', message: 'm' }] },
+      { row: 3, errors: [{ code: 'PHOTO_REQUIRED', message: 'm' }, { code: 'BAD', message: 'x' }] },
+    ] as ImportPreview['rows'],
+  });
+  it('counts PHOTO_REQUIRED errors', () => {
+    expect(countPhotoRequired(withErr)).toBe(2);
+    expect(countPhotoRequired(preview())).toBe(0);
+  });
+  it('hints only when no ZIP is chosen', () => {
+    expect(photoZipHint(withErr, false)).toMatch(/2 row\(s\).*photos ZIP/);
+    expect(photoZipHint(withErr, true)).toBeUndefined();
+    expect(photoZipHint(null, false)).toBeUndefined();
+    expect(photoZipHint(preview(), false)).toBeUndefined();
   });
 });
