@@ -198,7 +198,7 @@ export function parseTypeBody(body: unknown, mode: 'create' | 'patch'): TypeInpu
 
 const pgCode = (e: unknown): { code?: string } => (e && typeof e === 'object' ? (e as { code?: string }) : {});
 const duplicateCode = () => new AppError(409, 'DUPLICATE_TYPE_CODE', 'A credential type with this code already exists');
-const renameInUse = () => new AppError(409, 'TYPE_HAS_CREDENTIALS', 'This credential type has credentials and cannot be renamed');
+const renameInUse = () => new AppError(409, 'TYPE_HAS_CREDENTIALS', 'This credential type has credentials: its name and attribute labels cannot change');
 const inUse = () => new AppError(409, 'TYPE_HAS_CREDENTIALS', 'This credential type has credentials and cannot be deleted');
 
 /** Request-scoped repository: constructed from the session, the institution is never a parameter. */
@@ -268,12 +268,27 @@ export class CredentialTypeRepository {
     if (patch.attributes !== undefined) add('attribute_schema', JSON.stringify(patch.attributes), '::jsonb');
     if (patch.defaultValidityDays !== undefined) add('validity_days', patch.defaultValidityDays);
     return this.db.withTenant(this.session, async (c) => {
-      if (patch.name !== undefined) {
-        const used = await c.query<{ n: number }>(
-          `SELECT count(*)::int AS n FROM credentials WHERE type_id = $1 AND institution_id = app_institution_id()`,
+      if (patch.name !== undefined || patch.attributes !== undefined) {
+        // Row lock first so a concurrent change cannot slip between the check and the UPDATE (the DB trigger is the backstop).
+        const cur = await c.query<{ name: string; attribute_schema: unknown }>(
+          `SELECT name, attribute_schema FROM credential_types WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
           [id],
         );
-        if (used.rows[0]!.n > 0) throw renameInUse();
+        const row = cur.rows[0];
+        if (!row) throw new NotFoundError();
+        const nameChanged = patch.name !== undefined && patch.name !== row.name;
+        const labelsChanged =
+          patch.attributes !== undefined &&
+          (Array.isArray(row.attribute_schema) ? (row.attribute_schema as AttributeDef[]) : []).some(
+            (o) => !patch.attributes!.some((n) => n.key === o.key && n.label === o.label),
+          );
+        if (nameChanged || labelsChanged) {
+          const used = await c.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM credentials WHERE type_id = $1 AND institution_id = app_institution_id()`,
+            [id],
+          );
+          if (used.rows[0]!.n > 0) throw renameInUse();
+        }
       }
       const u = await c.query(
         `UPDATE credential_types SET ${sets.join(', ')}, updated_at = now()

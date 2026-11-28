@@ -112,6 +112,7 @@ interface Row {
   payload: unknown;
   verification_token: string;
   type_name: string;
+  attribute_schema: unknown;
   kind: CardKind;
   photo_key: string | null;
   inst_name: string;
@@ -181,6 +182,18 @@ export function readSignedView(payload: unknown, job: CardRenderJob): SignedView
   };
 }
 
+/** key -> label from the credential type's attribute definitions (display only; not part of the signed payload). */
+export function attributeLabelMap(schema: unknown): Record<string, string> {
+  const out = new Map<string, string>();
+  if (Array.isArray(schema)) {
+    for (const a of schema.slice(0, 100)) {
+      const d = a as { key?: unknown; label?: unknown } | null;
+      if (d && typeof d.key === 'string' && typeof d.label === 'string' && d.label.trim()) out.set(d.key, d.label.slice(0, 200));
+    }
+  }
+  return Object.fromEntries(out);
+}
+
 /** Accept the stored photo only if its bytes hash to the value the institution signed. */
 export function photoIfHashMatches(bytes: Buffer | null, expectedSha256: string): CardImage | null {
   if (!bytes || !SHA256_HEX.test(expectedSha256)) return null;
@@ -202,7 +215,7 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
   const row = await inTenantScope(deps, job.institutionId, async (c) => {
     const r = await c.query<Row>(
       `SELECT c.credential_number, c.status, c.payload, c.verification_token,
-              t.name AS type_name, t.kind, h.photo_key,
+              t.name AS type_name, t.kind, t.attribute_schema, h.photo_key,
               i.name AS inst_name, i.logo_key, i.primary_color, i.secondary_color, i.card_title
          FROM credentials c
          JOIN credential_holders h ON h.institution_id = c.institution_id AND h.id = c.holder_id
@@ -245,6 +258,7 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
     issuedAt: view.issuedAt,
     expiresAt: view.expiresAt,
     attributes: view.attributes,
+    attributeLabels: attributeLabelMap(row.attribute_schema),
     verifyUrl: `${deps.verifyBaseUrl.replace(/\/+$/, '')}/v/${row.verification_token}`,
   };
   const rendered = await deps.renderer.render(renderCardHtml(model), row.kind);

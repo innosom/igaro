@@ -16,6 +16,7 @@ import {
   type CardModel,
 } from './card-template.js';
 import {
+  attributeLabelMap,
   CardRenderNotFoundError,
   photoIfHashMatches,
   readSignedView,
@@ -107,6 +108,22 @@ describe('template escaping', () => {
   it('shows the fixed verification text and the host of the verify URL', () => {
     expect(renderCardHtml(model())).toContain('Verify only at verify.igaro.app');
     expect(renderCardHtml(model({ kind: 'CERTIFICATE' }))).toContain('Verify only at verify.igaro.app');
+  });
+});
+
+describe('attribute labels on the card', () => {
+  it('shows labels instead of keys, falls back to the key, and escapes labels', () => {
+    const html = renderCardHtml(
+      model({ attributes: { yearOfStudy: '2', faculty: 'Science' }, attributeLabels: { yearOfStudy: 'Year of study', faculty: '<b>Faculty</b>' } }),
+    );
+    expect(html).toContain('>Year of study<');
+    expect(html).not.toContain('>yearOfStudy<');
+    expect(html).toContain('&lt;b&gt;Faculty&lt;/b&gt;');
+    expect(renderCardHtml(model({ attributes: { program: 'x' }, attributeLabels: {} }))).toContain('>program<');
+  });
+  it('builds the label map from the type schema, ignoring malformed entries', () => {
+    expect(attributeLabelMap([{ key: 'a', label: 'A' }, { key: 'b', label: '  ' }, null, { key: 5, label: 'x' }])).toEqual({ a: 'A' });
+    expect(attributeLabelMap(null)).toEqual({});
   });
 });
 

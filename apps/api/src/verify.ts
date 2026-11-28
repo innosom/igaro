@@ -54,7 +54,7 @@ interface Loaded {
     public_fields: unknown;
   };
   holder: { id: string; photo_key: string | null; photo_sha256: string | null } | null;
-  type: { code: string; name: string; kind: string } | null;
+  type: { code: string; name: string; kind: string; attribute_schema?: unknown } | null;
   nextToken: string | null;
 }
 
@@ -106,7 +106,7 @@ async function load(c: pg.PoolClient, token: string): Promise<Loaded | null> {
   ).rows[0];
   const type = (
     await c.query<NonNullable<Loaded['type']>>(
-      `SELECT t.code, t.name, t.kind::text AS kind FROM credential_types t JOIN credentials c ON c.type_id = t.id AND c.institution_id = t.institution_id WHERE c.id = $1`,
+      `SELECT t.code, t.name, t.kind::text AS kind, t.attribute_schema FROM credential_types t JOIN credentials c ON c.type_id = t.id AND c.institution_id = t.institution_id WHERE c.id = $1`,
       [cred.id],
     )
   ).rows[0];
@@ -216,6 +216,7 @@ export class VerifyService {
       expiresAt: null,
       supersededBy: null,
       proof: null,
+      attributeLabels: null,
     };
     // NOT_FOUND and failures reveal nothing from the (possibly altered) row.
     if (!loaded || outcome.result === 'NOT_FOUND' || outcome.result === 'VERIFICATION_FAILED') return blank;
@@ -256,14 +257,20 @@ export class VerifyService {
         secondaryColor: loaded.inst.secondary_color,
       },
       holder,
-      // The label is the SIGNED type code (ADR 0036): credential_types.name is editable and unsigned, so it is never shown as verified.
-      type: { code: payload.credentialType, name: payload.credentialType, kind: loaded.type?.kind ?? 'UNKNOWN' },
+      // ADR 0044: the display name comes from the credential type row only while its code equals the SIGNED code
+      // (renaming a type that has credentials is refused, ADR 0036); otherwise fall back to the signed code.
+      type: {
+        code: payload.credentialType,
+        name: loaded.type && loaded.type.code === payload.credentialType && loaded.type.name ? loaded.type.name : payload.credentialType,
+        kind: loaded.type?.kind ?? 'UNKNOWN',
+      },
       // EXPIRED comes from core's outcome (signed expiry), never from the unsigned column.
       status: outcome.result === 'EXPIRED' ? 'EXPIRED' : loaded.cred.status,
       issuedAt: payload.issuedAt,
       expiresAt: payload.expiresAt,
       supersededBy: outcome.result === 'SUPERSEDED' ? loaded.nextToken : null,
       proof: { signedBy: loaded.inst.name, kid: payload.issuerKeyId, anchorStatus: loaded.cred.anchor_status },
+      attributeLabels: loaded.type && loaded.type.code === payload.credentialType ? attributeLabels(loaded.type.attribute_schema) : {},
     };
   }
 
@@ -294,6 +301,18 @@ export class VerifyService {
       publicKeysUrl: `/i/${found.slug}/keys.json`,
     };
   }
+}
+
+/** key -> label from a type's attribute definitions. Display only (outside the signed payload). */
+export function attributeLabels(schema: unknown): Record<string, string> {
+  const out = new Map<string, string>();
+  if (Array.isArray(schema)) {
+    for (const a of schema.slice(0, 100)) {
+      const d = a as { key?: unknown; label?: unknown } | null;
+      if (d && typeof d.key === 'string' && typeof d.label === 'string' && d.label.trim()) out.set(d.key, d.label.slice(0, 200));
+    }
+  }
+  return Object.fromEntries(out);
 }
 
 export function registerVerify(app: FastifyInstance, svc: VerifyService): void {

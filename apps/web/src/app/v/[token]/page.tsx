@@ -128,8 +128,8 @@ function Details({ d, token }: { d: VerifyData; token: string }) {
         <Row k="Status" v={d.status} />
         <Row k="Issued" v={formatDate(d.issuedAt)} />
         <Row k="Expires" v={formatDate(d.expiresAt) ?? (d.issuedAt ? 'No expiry' : null)} />
-        {h.attributes.map(([k, v]) => (
-          <Row key={k} k={k} v={v} />
+        {h.attributes.map(([k, v], i) => (
+          <Row key={i} k={k} v={v} />
         ))}
       </dl>
       <p className="mt-3 text-base font-semibold text-slate-950">Signed by {d.proof?.signedBy ?? d.institution!.name}</p>
