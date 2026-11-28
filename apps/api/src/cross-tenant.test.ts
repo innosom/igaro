@@ -243,5 +243,13 @@ describe.skipIf(!url)('cross-tenant 404 across the MVP admin routes (needs Postg
     const rename = await call(a, 'PATCH', `/credential-types/${t.id}`, { name: 'Renamed after issuance' });
     expect(rename.statusCode).toBe(409);
     expect(rename.json().error.code).toBe('TYPE_HAS_CREDENTIALS');
+    // ADR 0044: existing attribute labels are frozen too; adding a new key is allowed.
+    const relabel = await call(a, 'PATCH', `/credential-types/${t.id}`, { attributes: [{ key: 'dept', label: 'Changed', type: 'string', required: true }] });
+    expect(relabel.statusCode).toBe(409);
+    expect(relabel.json().error.code).toBe('TYPE_HAS_CREDENTIALS');
+    // The DB refuses it as well, bypassing the API.
+    await expect(ownerTx(async (c) => {
+        await c.query(`UPDATE credential_types SET name = 'Sneaky' WHERE id = $1`, [t.id]);
+      })).rejects.toThrow(/frozen/);
   });
 });

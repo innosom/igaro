@@ -99,7 +99,8 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
   if (isObj(holder.attributes)) {
     for (const [k, v] of Object.entries(holder.attributes).slice(0, 50)) {
       if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-        attributes.push([k.slice(0, 100), String(v).slice(0, 500)]);
+        const lbl = isObj(body.attributeLabels) && Object.hasOwn(body.attributeLabels, k) ? str(body.attributeLabels[k], 200) : null;
+        attributes.push([lbl ?? k.slice(0, 100), String(v).slice(0, 500)]);
       }
     }
   }

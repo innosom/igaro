@@ -27,6 +27,8 @@ export interface CardModel {
   issuedAt: string | null;
   expiresAt: string | null;
   attributes: Record<string, string>;
+  /** attribute key -> human label; a key without a label is shown as is. */
+  attributeLabels?: Record<string, string>;
   /** Public verification URL: the ONLY content of the QR code. */
   verifyUrl: string;
 }
@@ -158,7 +160,7 @@ export function renderCardHtml(m: CardModel): string {
   const expires = isoDate(m.expiresAt);
   const attrs = Object.entries(m.attributes)
     .slice(0, 8)
-    .map(([k, v]) => `<div class="kv"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`)
+    .map(([k, v]) => `<div class="kv"><span class="k">${esc(m.attributeLabels && Object.hasOwn(m.attributeLabels, k) ? m.attributeLabels[k]! : k)}</span><span class="v">${esc(v)}</span></div>`)
     .join('');
   const common = `
 <div class="kv"><span class="k">Credential no.</span><span class="v mono">${esc(m.credentialNumber)}</span></div>

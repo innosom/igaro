@@ -130,7 +130,7 @@ export function CredentialDetailView() {
               <dd>{c.anchorStatus}</dd>
               {Object.entries(c.attributes).map(([k, v]) => (
                 <div key={k} className="contents">
-                  <dt className="font-semibold">{k}</dt>
+                  <dt className="font-semibold">{type?.attributes.find((a) => a.key === k)?.label ?? k}</dt>
                   <dd>{String(v)}</dd>
                 </div>
               ))}

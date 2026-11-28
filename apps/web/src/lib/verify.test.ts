@@ -34,6 +34,7 @@ const full = {
     photoUrl: 'https://s/x.png',
   },
   type: { code: 'DEG', name: 'Degree', kind: 'CERT' },
+  attributeLabels: { gpa: 'Grade point average' },
   status: 'ACTIVE',
   issuedAt: '2026-01-01T00:00:00.000Z',
   expiresAt: null,
@@ -73,7 +74,10 @@ describe('state mapping', () => {
   it('only shows holder fields that were returned, and scalar attributes only', () => {
     const d = parseVerifyResponse({ ...full, holder: { fullName: 'A' } })!;
     expect(d.holder).toEqual({ fullName: 'A', idNumber: null, attributes: [], photoUrl: null, photoSha256: null });
-    expect(parseVerifyResponse(full)!.holder!.attributes).toEqual([['gpa', '3.5']]);
+    expect(parseVerifyResponse(full)!.holder!.attributes).toEqual([['Grade point average', '3.5']]);
+    // no label (or an inherited key name) falls back to the key
+    expect(parseVerifyResponse({ ...full, attributeLabels: { toString: 'x' } })!.holder!.attributes).toEqual([['gpa', '3.5']]);
+    expect(parseVerifyResponse({ ...full, attributeLabels: undefined })!.holder!.attributes).toEqual([['gpa', '3.5']]);
   });
   it('accepts photo bytes only if they hash to the signed photoSha256', () => {
     const bytes = new TextEncoder().encode('photo-bytes');
