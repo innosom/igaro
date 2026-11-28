@@ -74,3 +74,25 @@ Re-run `pnpm db:pgboss` after every pg-boss upgrade (the owner applies pg-boss's
 with `PGBOSS_SCHEMA_MODE=external` (the production default): they create and migrate nothing and fail at start if the schema
 is missing. Outside production the default is `auto` (pg-boss installs itself), so local dev needs no extra step. Invite,
 reset and holder-delivery jobs are sealed with `DELIVERY_PAYLOAD_KEY`; set it on both the API and the worker.
+
+## Local run order (full stack)
+
+`pnpm db:migrate` runs `prisma migrate deploy` with `DATABASE_URL` (the owner role). Export the variables from `.env`
+first (for example `set -a; . ./.env; set +a`).
+
+1. `cp .env.example .env`; set `MASTER_KEY` (`openssl rand -base64 32`) and `DELIVERY_PAYLOAD_KEY`.
+2. `docker compose up -d`; wait until `docker compose ps` shows healthy; `pnpm install`.
+3. `pnpm db:migrate` (owner).
+4. Give the runtime roles a login (once per environment; test passwords only locally), matching `APP_DATABASE_URL` and
+   `WORKER_DATABASE_URL`:
+   `ALTER ROLE igaro_app WITH LOGIN PASSWORD '...'; ALTER ROLE igaro_worker WITH LOGIN PASSWORD '...';`
+5. `pnpm db:seed` (owner; creates no signing keys).
+6. `pnpm db:pgboss` (owner; installs the queue schema and grants).
+7. Set `PGBOSS_SCHEMA_MODE=external` for the API and worker so they do not try to create the schema.
+8. `pnpm build` (the web build script forces `NODE_ENV=production`; `next build` otherwise fails when the shell has
+   `NODE_ENV=development`).
+9. Start `node apps/api/dist/server.js`, `node apps/worker/dist/main.js` and the web app (`pnpm --filter @igaro/web start`).
+10. In the dashboard, open Keys and use "Rotate key" to create the institution's first signing key. Nothing can be
+    issued before that.
+11. Every holder needs a photo before a credential can be issued to them (upload it on the holder page, or supply the
+    photo ZIP in a CSV import).
