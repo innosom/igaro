@@ -30,7 +30,7 @@ import {
   parseCardRenderJobData,
 } from './card-render-job.js';
 import { MemoryWorkerStorage } from './card-storage.js';
-import { loadWorkerConfig } from './config.js';
+import { isAbsoluteChromePath, loadWorkerConfig } from './config.js';
 
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUv';
 const URL_OK = `https://verify.igaro.app/v/${TOKEN}`;
@@ -208,6 +208,17 @@ describe('config', () => {
     expect(loadWorkerConfig({ ...base, CHROME_PATH: '/x/chrome' }).cardRender).toBeUndefined();
     const c = loadWorkerConfig({ ...base, ...s3, CHROME_PATH: '/x/chrome', CHROME_NO_SANDBOX: 'true' }).cardRender;
     expect(c).toMatchObject({ chromePath: '/x/chrome', chromeNoSandbox: true, verifyBaseUrl: 'http://localhost:3000' });
+  });
+  it('accepts POSIX and Windows absolute CHROME_PATH', () => {
+    expect(isAbsoluteChromePath('/usr/bin/chromium', 'linux')).toBe(true);
+    expect(isAbsoluteChromePath('C:\\Chrome\\chrome.exe', 'win32')).toBe(true);
+    expect(isAbsoluteChromePath('C:/chrome/chrome.exe', 'win32')).toBe(true);
+    expect(isAbsoluteChromePath('C:chrome.exe', 'win32')).toBe(false);
+    expect(isAbsoluteChromePath('chrome\\chrome.exe', 'linux')).toBe(false);
+    expect(isAbsoluteChromePath('C:\\Chrome\\chrome.exe', 'linux')).toBe(false);
+    expect(isAbsoluteChromePath('/usr/bin/chromium', 'darwin')).toBe(true);
+    expect(loadWorkerConfig({ ...base, ...s3, CHROME_PATH: '/usr/bin/chromium' }).cardRender?.chromePath).toBe('/usr/bin/chromium');
+    expect(() => loadWorkerConfig({ ...base, ...s3, CHROME_PATH: 'chrome\\chrome.exe' })).toThrow(/absolute/);
   });
   it('rejects a relative CHROME_PATH and a partial S3 config', () => {
     expect(() => loadWorkerConfig({ ...base, ...s3, CHROME_PATH: 'chrome' })).toThrow(/absolute/);
