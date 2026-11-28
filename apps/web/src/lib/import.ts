@@ -45,7 +45,22 @@ export function validateCsvFile(f: FileLike | null | undefined): string | undefi
   return checkFile(f, '.csv', MAX_CSV_BYTES, 'The CSV file');
 }
 
-/** The photos ZIP is optional: no file is fine. */
+/** Number of PHOTO_REQUIRED row errors in a preview. */
+export function countPhotoRequired(preview: ImportPreview): number {
+  let n = 0;
+  for (const r of preview.rows) if (r.errors.some((e) => e.code === 'PHOTO_REQUIRED')) n++;
+  return n;
+}
+
+/** One summary line when rows need photos and no ZIP was chosen; undefined otherwise. */
+export function photoZipHint(preview: ImportPreview | null, zipChosen: boolean): string | undefined {
+  if (!preview || zipChosen) return undefined;
+  const n = countPhotoRequired(preview);
+  if (n === 0) return undefined;
+  return `${n} row(s) are for people who have no photo yet. Choose a photos ZIP (files named externalId.jpg) and check the file again.`;
+}
+
+/** The ZIP file may be left out; rows for people with no photo yet then fail with PHOTO_REQUIRED. */
 export function validateZipFile(f: FileLike | null | undefined): string | undefined {
   return f ? checkFile(f, '.zip', MAX_ZIP_BYTES, 'The photos ZIP') : undefined;
 }

@@ -6,6 +6,7 @@ import {
   POLL_INTERVAL_MS,
   canStartImport,
   isTerminalStatus,
+  photoZipHint,
   previewErrorRows,
   previewFromErrorBody,
   validateCsvFile,
@@ -125,6 +126,7 @@ export function ImportView() {
 
   const started = batchId !== null;
   const errorRows = preview ? previewErrorRows(preview) : [];
+  const zipHint = photoZipHint(preview, zip !== null);
 
   return (
     <>
@@ -132,8 +134,8 @@ export function ImportView() {
       {!started && (
         <Card title="1. Choose files">
           <p className="mb-3 text-sm">
-            Upload a CSV with one row per credential. Optionally add a ZIP of JPEG photos named{' '}
-            <code>externalId.jpg</code>. Nothing is saved until you start the import.
+            Upload a CSV with one row per credential. Add a ZIP of JPEG photos named{' '}
+            <code>externalId.jpg</code> for every person who has no photo yet. Nothing is saved until you start the import.
           </p>
           <FileInput
             id="import-csv"
@@ -147,9 +149,9 @@ export function ImportView() {
           />
           <FileInput
             id="import-zip"
-            label="Photos ZIP (optional)"
+            label="Photos ZIP (required for people who have no photo yet)"
             accept=".zip,application/zip"
-            hint="Up to 50 MB. JPEG photos only."
+            hint="Up to 50 MB. JPEG photos only. People who already have a photo can be left out."
             error={zipError}
             resetKey={resetKey}
             disabled={busy}
@@ -179,6 +181,7 @@ export function ImportView() {
               <Alert kind="error">
                 {preview.errorRows} row(s) have errors. Fix the file and check it again. Nothing is imported until every row is valid.
               </Alert>
+              {zipHint && <Alert kind="error">{zipHint}</Alert>}
               <div className="overflow-x-auto">
                 <table className={tableCls}>
                   <caption className="sr-only">Row errors</caption>
