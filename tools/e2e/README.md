@@ -69,3 +69,10 @@ a row of that institution only.
 Type-checks and lists (`pnpm --filter @igaro/e2e typecheck`, `pnpm exec playwright test --list`). See the T-048 report for whether it
 has been executed against a live stack; the selectors were written from the web source and may need small adjustments
 on the first live run.
+
+### T-062 (2026-11-28)
+
+The build job could not start the live stack: Docker was present, but `docker compose up` for Mailpit and the S3 gateway
+was not permitted, so the specs were **not executed**. They were audited statically against the UI after T-060/T-061
+and one step was corrected (branding enables "Credential attributes" so the public page shows them). Run the
+Prerequisites and Run sections locally to get pass/fail per step.
