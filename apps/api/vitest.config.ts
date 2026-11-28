@@ -6,6 +6,7 @@ import { defineConfig } from 'vitest/config';
 // (The import end-to-end test drives the real worker consumer, `@igaro/worker`, against this API: T-044.)
 export default defineConfig({
   resolve: {
+    conditions: ['igaro-src'],
     alias: [
       { find: '@igaro/worker/producer', replacement: fileURLToPath(new URL('../worker/src/producer.ts', import.meta.url)) },
       { find: /^@igaro\/worker$/, replacement: fileURLToPath(new URL('../worker/src/index.ts', import.meta.url)) },

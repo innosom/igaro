@@ -1,5 +1,9 @@
 # CI proposals
 
+## T-057 (ADR 0043): production-start smoke test
+After the build step, with Postgres migrated (owner `DATABASE_URL`, throwaway DB only), add `pnpm build` then
+`pnpm smoke:start`. It proves the API and worker entries resolve all workspace packages under plain node.
+
 ## P-004 (T-047, ADR 0035): deny /api/v1/internal at the ingress
 Defence in depth only (the app already refuses it). In the staging/production ingress config return 404 for
 `/api/v1/internal/`. No `.github/` change is needed for T-047.

@@ -1,5 +1,5 @@
-#!/usr/bin/env -S node --conditions=igaro-dist
-// Executable entry. Built to dist/bin.js; the `igaro-dist` condition makes Node load @igaro/core's compiled dist.
+#!/usr/bin/env node
+// Executable entry. Built to dist/bin.js; @igaro/core resolves to its compiled dist by default (ADR 0043).
 import { main } from './cli.js';
 
 process.exitCode = await main(process.argv.slice(2), {

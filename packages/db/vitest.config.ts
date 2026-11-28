@@ -4,5 +4,6 @@ import { defineConfig } from 'vitest/config';
 // creates the cluster-global role igaro_app (check-then-create). Run files one at a time so two
 // files never race on CREATE ROLE.
 export default defineConfig({
+  resolve: { conditions: ['igaro-src'] },
   test: { fileParallelism: false },
 });
