@@ -6,6 +6,12 @@ import { parseCalendarUrls } from './ots.js';
 import { parsePgbossSchemaMode, type PgbossSchemaMode } from './pgboss-mode.js';
 import type { S3Config } from './card-storage.js';
 import { existsSync } from 'node:fs';
+import { posix, win32 } from 'node:path';
+
+/** Absolute by the rules of the host OS (so a backslash path is not "absolute" on Linux, where it could be PATH-searched). */
+export function isAbsoluteChromePath(p: string, platform: NodeJS.Platform = process.platform): boolean {
+  return (platform === 'win32' ? win32 : posix).isAbsolute(p);
+}
 
 const DEFAULT_CHROME_PATHS = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'];
 
@@ -256,7 +262,7 @@ function parseCardRender(env: Env, nodeEnv: string): WorkerConfig['cardRender'] 
   if (nodeEnv === 'production' && !env.WORKER_DATABASE_URL) {
     throw new ConfigError('WORKER_DATABASE_URL (igaro_worker login) is required in production for card.render');
   }
-  if (!chromePath.startsWith('/')) throw new ConfigError('CHROME_PATH must be an absolute path');
+  if (!isAbsoluteChromePath(chromePath)) throw new ConfigError('CHROME_PATH must be an absolute path');
   if (env.CHROME_NO_SANDBOX !== undefined && env.CHROME_NO_SANDBOX !== 'true' && env.CHROME_NO_SANDBOX !== 'false') {
     throw new ConfigError('CHROME_NO_SANDBOX must be true or false');
   }
