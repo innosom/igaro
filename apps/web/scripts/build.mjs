@@ -1,5 +1,6 @@
 // Cross-platform `next build` with NODE_ENV forced to production (a shell-level
 // NODE_ENV=development breaks prerendering of /_global-error).
+import process from 'node:process';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
