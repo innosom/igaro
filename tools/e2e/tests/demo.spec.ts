@@ -116,6 +116,8 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     await adminPage.getByLabel('Card title').fill(s.cardTitle);
     await adminPage.getByLabel('Primary colour').fill('#1a4d8f');
     await adminPage.getByLabel('Secondary colour').fill('#f0f4f8');
+    // Attributes are not shown publicly by default (publicFields is empty); steps 5 and 9 read them on /v/:token.
+    await adminPage.getByLabel('Credential attributes').check();
     await adminPage.getByRole('button', { name: 'Save branding' }).click();
     await expect(adminPage.getByText('Branding saved.')).toBeVisible();
   });
@@ -165,6 +167,9 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     expect(c.token).toMatch(/^[A-Za-z0-9_-]{22}$/); // 128-bit token, the only thing in the QR/URL
     await expectVerify(c.token, 'VERIFIED');
     await expect(anonPage.getByText(s.holderName).first()).toBeVisible();
+    await expect(anonPage.getByText(s.typeName).first()).toBeVisible(); // type name, not the code (T-060)
+    await expect(anonPage.getByText('Programme', { exact: true })).toBeVisible(); // attribute label, not the key (T-060)
+    await expect(anonPage.getByText('Computer Science').first()).toBeVisible();
     await expect(anonPage.getByText(/Signed by/).first()).toBeVisible();
     await expect(heading(anonPage, 'Proof')).toBeVisible();
     await expect(anonPage.getByText(s.cardTitle).first()).toBeVisible();
