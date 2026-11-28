@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests",
-    "verify": "node --conditions=igaro-dist dist/bin.js"
+    "verify": "node dist/bin.js"
   },
   "dependencies": {
     "@igaro/core": "workspace:^"

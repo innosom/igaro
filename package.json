@@ -11,6 +11,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
+    "smoke:start": "node scripts/smoke-start.mjs",
     "e2e": "pnpm --filter @igaro/e2e e2e",
     "db:pgboss": "pnpm --filter @igaro/worker pgboss:setup",
     "db:seed": "pnpm --filter @igaro/db seed",
