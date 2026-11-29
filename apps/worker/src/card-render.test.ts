@@ -119,6 +119,44 @@ describe('template escaping', () => {
   });
 });
 
+describe('card and certificate design (T-068)', () => {
+  const cert = (over: Partial<CardModel> = {}): string =>
+    renderCardHtml(
+      model({
+        kind: 'CERTIFICATE',
+        institutionName: 'Example <University>',
+        credentialTypeName: 'Degree',
+        issuedAt: '2026-06-30T00:00:00Z',
+        attributes: { program: 'BSc Computing', faculty: 'Science' },
+        attributeLabels: { program: 'Programme', faculty: 'Faculty' },
+        ...over,
+      }),
+    );
+  it('certificate has title, large holder name, programme, award date and the signature line', () => {
+    const html = cert();
+    expect(html).toContain('class="name big">Ada Lovelace<');
+    expect(html).toContain('class="award">Degree<');
+    expect(html).toContain('class="programme">BSc Computing<');
+    expect(html).toContain('Awarded on 2026-06-30');
+    expect(html).toContain('Signed digitally by Example &lt;University&gt;');
+    expect(html).toContain('class="head cert"');
+    // programme is not repeated in the detail list
+    expect(html).not.toContain('>Programme<');
+    expect(html).toContain('>Faculty<');
+  });
+  it('omits programme and award date lines when the data is absent', () => {
+    const html = cert({ attributes: {}, issuedAt: null });
+    expect(html).not.toContain('class="programme"');
+    expect(html).not.toContain('Awarded on');
+    expect(html).toContain('Signed digitally by');
+  });
+  it('photo frame keeps a fixed 4:5 aspect ratio; the ID card has no signature line', () => {
+    expect(renderCardHtml(model())).toMatch(/\.photo \{[^}]*aspect-ratio: 4 \/ 5;[^}]*object-fit: cover/);
+    expect(renderCardHtml(model())).not.toContain('Signed digitally by');
+    expect(renderCardHtml(model())).not.toContain('class="head cert"');
+  });
+});
+
 describe('attribute labels on the card', () => {
   it('shows labels instead of keys, falls back to the key, and escapes labels', () => {
     const html = renderCardHtml(

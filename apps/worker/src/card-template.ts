@@ -216,6 +216,12 @@ export function renderCardHtml(m: CardModel): string {
     .slice(0, 8)
     .map(([k, v]) => `<div class="kv"><span class="k">${esc(m.attributeLabels && Object.hasOwn(m.attributeLabels, k) ? m.attributeLabels[k]! : k)}</span><span class="v">${esc(v)}</span></div>`)
     .join('');
+  const progEntry = Object.entries(m.attributes).find(([k, v]) => /^(programme|program|course|degree)$/i.test(k) && v.trim() !== '');
+  const certAttrs = Object.entries(m.attributes)
+    .filter(([k]) => !progEntry || k !== progEntry[0])
+    .slice(0, 6)
+    .map(([k, v]) => `<div class="kv"><span class="k">${esc(m.attributeLabels && Object.hasOwn(m.attributeLabels, k) ? m.attributeLabels[k]! : k)}</span><span class="v">${esc(v)}</span></div>`)
+    .join('');
   const common = `
 <div class="kv"><span class="k">Credential no.</span><span class="v mono">${esc(m.credentialNumber)}</span></div>
 ${issued ? `<div class="kv"><span class="k">Issued</span><span class="v">${esc(issued)}</span></div>` : ''}
@@ -236,10 +242,14 @@ ${expires ? `<div class="kv"><span class="k">Expires</span><span class="v">${esc
       : `<div class="main cert">
   <div class="presented">This certifies that</div>
   <div class="name big">${esc(m.holderName)}</div>
-  <div class="presented">${esc(m.credentialTypeName)}</div>
+  <div class="presented">${progEntry ? 'has been awarded' : 'holds'}</div>
+  <div class="award">${esc(m.credentialTypeName)}</div>
+  ${progEntry ? `<div class="programme">${esc(progEntry[1])}</div>` : ''}
+  ${issued ? `<div class="presented">Awarded on ${esc(issued)}</div>` : ''}
   <div class="row">
     ${photo}
-    <div class="info">${m.idNumber ? `<div class="kv"><span class="k">ID</span><span class="v mono">${esc(m.idNumber)}</span></div>` : ''}${common}${attrs}</div>
+    <div class="info">${m.idNumber ? `<div class="kv"><span class="k">ID</span><span class="v mono">${esc(m.idNumber)}</span></div>` : ''}<div class="kv"><span class="k">Credential no.</span><span class="v mono">${esc(m.credentialNumber)}</span></div>${expires ? `<div class="kv"><span class="k">Expires</span><span class="v">${esc(expires)}</span></div>` : ''}${certAttrs}</div>
+    <div class="sigline"><div class="rule"></div><div class="sigtext">Signed digitally by ${esc(m.institutionName)}</div></div>
     <div class="qr">${qrSvg(m.verifyUrl)}</div>
   </div>
 </div>`;
@@ -262,10 +272,18 @@ html, body { width: ${width}px; height: ${height}px; background: #fff; font-fami
 .main { flex: 1; display: flex; align-items: center; gap: 28px; padding: 22px 26px; min-height: 0; }
 .main.cert { flex-direction: column; justify-content: center; text-align: center; gap: 14px; }
 .row { display: flex; align-items: center; gap: 28px; text-align: left; }
-.photo { width: 170px; height: 215px; object-fit: cover; border: 3px solid var(--secondary); border-radius: 6px; flex: none; background: #e5e7eb; }
+.photo { width: 170px; height: 212.5px; aspect-ratio: 4 / 5; object-position: center top; object-fit: cover; border: 3px solid var(--secondary); border-radius: 6px; flex: none; background: #e5e7eb; }
 .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .name { font-size: 30px; font-weight: 700; overflow-wrap: anywhere; }
 .name.big { font-size: 46px; }
+.award { font-size: 30px; font-weight: 700; color: var(--primary); }
+.programme { font-size: 24px; font-weight: 600; }
+.cert .photo { width: 120px; height: 150px; }
+.head.cert { justify-content: center; text-align: center; flex-direction: column; gap: 6px; padding: 12px 26px; }
+.head.cert .logo { max-height: 56px; }
+.sigline { flex: 1; align-self: flex-end; text-align: center; }
+.sigline .rule { border-top: 2px solid var(--secondary); margin-bottom: 6px; }
+.sigtext { font-size: 16px; color: #475569; }
 .presented { font-size: 20px; color: #475569; }
 .kv { display: flex; gap: 10px; font-size: 18px; }
 .k { color: #475569; min-width: 130px; }
@@ -281,7 +299,7 @@ html, body { width: ${width}px; height: ${height}px; background: #fff; font-fami
 }
 </style></head>
 <body><div class="card">
-<div class="head">${logo}<div><div class="inst">${esc(m.institutionName)}</div><div class="title">${title}</div></div></div>
+<div class="head${m.kind === 'CERTIFICATE' ? ' cert' : ''}">${logo}<div><div class="inst">${esc(m.institutionName)}</div><div class="title">${title}</div></div></div>
 ${body}
 <div class="foot">Verify only at ${host}</div>
 </div></body></html>`;
