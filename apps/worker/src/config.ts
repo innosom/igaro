@@ -65,7 +65,7 @@ export interface WorkerConfig {
    * as the API) and a Chrome executable (CHROME_PATH, else the first of /usr/bin/chromium, chromium-browser, google-chrome).
    */
   cardRender:
-    | { s3: S3Config; chromePath: string; chromeNoSandbox: boolean; verifyBaseUrl: string }
+    | { s3: S3Config; chromePath: string; chromeNoSandbox: boolean; verifyBaseUrl: string; bleedMm: number }
     | undefined;
   /**
    * email.deliver (T-041, ADR 0030). `undefined` = job not registered (allowed outside production). The key seals the
@@ -310,7 +310,15 @@ function parseCardRender(env: Env, nodeEnv: string): WorkerConfig['cardRender'] 
   // The QR points at the public verification site. Default: verify.igaro.app in production, the web app elsewhere.
   const raw = env.VERIFY_BASE_URL || (nodeEnv === 'production' ? 'https://verify.igaro.app' : env.WEB_BASE_URL || env.PUBLIC_WEB_URL);
   if (!raw) throw new ConfigError('VERIFY_BASE_URL or WEB_BASE_URL is required for card.render');
-  return { s3, chromePath, chromeNoSandbox: env.CHROME_NO_SANDBOX === 'true', verifyBaseUrl: parseWebBaseUrl(raw, nodeEnv) };
+  return { s3, chromePath, chromeNoSandbox: env.CHROME_NO_SANDBOX === 'true', verifyBaseUrl: parseWebBaseUrl(raw, nodeEnv), bleedMm: parseBleedMm(env.CARD_BLEED_MM) };
+}
+
+/** CARD_BLEED_MM (T-067): print bleed for ID card PDFs, 0 to 5 mm, default 0. Use 3 for most print shops. */
+export function parseBleedMm(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return 0;
+  const n = Number(raw);
+  if (!/^\d+(\.\d+)?$/.test(raw.trim()) || n > 5) throw new ConfigError('CARD_BLEED_MM must be a number from 0 to 5');
+  return n;
 }
 
 const DEFAULT_OTS_CALENDARS = [
