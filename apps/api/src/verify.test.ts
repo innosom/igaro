@@ -11,6 +11,7 @@ import { buildApp } from './app.js';
 import { csrfTokenFor, hashPassword } from './auth.js';
 import { Db } from './db.js';
 import { MemoryObjectStorage } from './storage.js';
+import { MemoryOpsAlertQueue } from './notifications.js';
 import { hashIp } from './logging.js';
 
 const url = process.env.DATABASE_URL;
@@ -40,6 +41,7 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
   const lines: string[] = [];
   const logStream = new Writable({ write(chunk, _e, cb) { lines.push(String(chunk)); cb(); } });
   const storage = new MemoryObjectStorage();
+  const opsAlerts = new MemoryOpsAlertQueue();
   let owner: pg.Client;
   let db: Db;
   let app: FastifyInstance;
@@ -118,6 +120,7 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
       config: { logLevel: 'info', ipHashKey, masterKey: master, rateLimit: { login: BIG, reset: BIG, token: { ipMax: 10000, windowSeconds: 900 }, verify: { ipMax: 10000, tokenMax: 10000, windowSeconds: 60 } } },
       db,
       storage,
+      opsAlerts,
       logStream,
     });
     for (const t of ['A', 'S', 'C'] as const) client[t] = await loginAs(`${t.toLowerCase()}@example.test`);
@@ -273,11 +276,17 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
     await ownerQuery(`UPDATE credentials SET payload = jsonb_set(payload, '{holder,fullName}', '"Mallory"') WHERE id = $1`, [t2.id], true);
     await ownerQuery(`UPDATE credentials SET signature = $2 WHERE id = $1`, [t3.id, 'A'.repeat(86)], true);
     lines.length = 0;
+    opsAlerts.jobs.length = 0;
     for (const t of [t1, t2, t3]) {
       const res = await verify(t.verificationToken);
       expect(res.json().result).toBe('VERIFICATION_FAILED');
       expect(res.body).not.toContain('Mallory');
     }
+    // T-065: one alert job per failure, internal ids only (the dedupe to one email per hour is the queue's job).
+    expect(opsAlerts.jobs).toHaveLength(3);
+    expect(opsAlerts.jobs[0]).toEqual({ kind: 'VERIFICATION_FAILED', institutionId: INST.A, credentialId: t1.id });
+    const queued = JSON.stringify(opsAlerts.jobs);
+    for (const v of [t1.verificationToken, t1.holderToken, t1.payload.salt, RAW_IP, 'Mallory']) expect(queued).not.toContain(v);
     const alerts = lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'VERIFICATION_INTEGRITY_FAILURE');
     expect(alerts).toHaveLength(3);
     expect(alerts[0]).toMatchObject({ alert: 'ops', level: 50, institutionId: INST.A, credentialId: t1.id });

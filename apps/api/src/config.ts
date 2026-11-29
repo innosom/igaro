@@ -51,6 +51,11 @@ export interface Config {
    */
   deliveryPayloadKey?: Buffer | undefined;
   /**
+   * OPS_ALERT_EMAIL (T-065, ADR 0047): when set, integrity failures (verification, card) are also queued as an alert
+   * email for the worker (which must have the same value). Unset = log only, as before.
+   */
+  opsAlertEmail?: string | undefined;
+  /**
    * INTERNAL_API_TOKEN (T-044, ADR 0034): shared secret the import worker presents as a Bearer token on the internal
    * import endpoints. 32-512 characters. Unset = those endpoints are not registered. Never logged.
    */
@@ -217,6 +222,16 @@ function parseTrustProxy(raw: string | undefined): false | number | string {
     throw new ConfigError('TRUST_PROXY must be false, a hop count, or comma-separated IPs/CIDRs');
   }
   return parts.join(',');
+}
+
+export function parseOpsAlertEmail(env: Env): string | undefined {
+  const raw = env.OPS_ALERT_EMAIL?.trim();
+  if (!raw) return undefined;
+  if (PLACEHOLDER.test(raw)) throw new ConfigError('OPS_ALERT_EMAIL looks like a placeholder');
+  if (raw.length > 320 || !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(raw)) {
+    throw new ConfigError('OPS_ALERT_EMAIL must be a single email address');
+  }
+  return raw;
 }
 
 function parseS3(env: Env, nodeEnv: string): S3Config | undefined {
@@ -447,6 +462,7 @@ export function loadConfig(env: Env = process.env): Config {
     photoMaxBytes,
     accountMail,
     deliveryPayloadKey,
+    opsAlertEmail: parseOpsAlertEmail(env),
     internalApiToken,
     internalAllowedCidrs,
     auditHeadPublicKeys,

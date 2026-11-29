@@ -13,7 +13,8 @@ import { cardStorageKeys } from '@igaro/worker/producer';
 import type { AuthSession } from './auth.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError } from './errors.js';
-import type { CardRenderQueue } from './notifications.js';
+import type { CardRenderQueue, OpsAlertQueue } from './notifications.js';
+import { raiseOpsAlert } from './ops-alert.js';
 import type { ObjectStorage } from './storage.js';
 
 /** Lifetime of the redirect target. Short on purpose; the redirect itself is never cached. */
@@ -63,6 +64,8 @@ export interface CardEndpointContext {
   db: Db;
   storage?: ObjectStorage | undefined;
   log: FastifyBaseLogger;
+  /** Ops alert email on an integrity failure (T-065). Omitted = log only. */
+  opsAlerts?: OpsAlertQueue | undefined;
 }
 
 export function registerCardEndpoints(app: FastifyInstance, ctx: CardEndpointContext): void {
@@ -98,6 +101,7 @@ export function registerCardEndpoints(app: FastifyInstance, ctx: CardEndpointCon
         { event: 'card.integrity_failure', institutionId: scope.institutionId, credentialId: row.id },
         'stored credential failed integrity check; card not served',
       );
+      raiseOpsAlert(ctx.opsAlerts, ctx.log, { kind: 'CARD_INTEGRITY_FAILURE', institutionId: scope.institutionId, credentialId: row.id });
       throw new NotFoundError();
     }
     // Integrity first (invariant 7), then state. Only a live credential has a card; every other state is the same 404.

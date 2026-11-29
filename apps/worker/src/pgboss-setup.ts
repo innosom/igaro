@@ -19,6 +19,7 @@ import { ACCOUNT_MAIL_QUEUE_OPTIONS } from './account-mail-producer.js';
 import { CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS } from './card-render-job.js';
 import { HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS } from './holder-delivery-job.js';
 import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-job.js';
+import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 
 const IDENT = /^[a-z_][a-z0-9_]{0,62}$/;
 const q = (ident: string): string => `"${ident}"`;
@@ -29,6 +30,7 @@ export const PGBOSS_QUEUES: readonly { name: string; options: object }[] = [
   { name: CARD_RENDER_QUEUE, options: CARD_RENDER_QUEUE_OPTIONS },
   { name: IMPORT_BATCH_QUEUE, options: IMPORT_BATCH_QUEUE_OPTIONS },
   { name: HOLDER_DELIVERY_QUEUE, options: HOLDER_DELIVERY_QUEUE_OPTIONS },
+  { name: OPS_ALERT_QUEUE, options: OPS_ALERT_QUEUE_OPTIONS },
 ];
 
 export interface PgbossSetupOptions {

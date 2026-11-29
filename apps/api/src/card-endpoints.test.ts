@@ -11,7 +11,7 @@ import { cardStorageKeys, enqueueCardRender } from '@igaro/worker/producer';
 import { buildApp } from './app.js';
 import { csrfTokenFor, hashPassword } from './auth.js';
 import { Db } from './db.js';
-import { MemoryCardRenderQueue, NoopCardRenderQueue } from './notifications.js';
+import { MemoryCardRenderQueue, MemoryOpsAlertQueue, NoopCardRenderQueue } from './notifications.js';
 import { MemoryObjectStorage, S3ObjectStorage } from './storage.js';
 
 const url = process.env.DATABASE_URL;
@@ -89,6 +89,7 @@ describe.skipIf(!url)('card endpoints (needs Postgres)', () => {
   const logs: string[] = [];
   const storage = new MemoryObjectStorage();
   const queue = new MemoryCardRenderQueue();
+  const opsAlerts = new MemoryOpsAlertQueue();
 
   const ownerQuery = async (sql: string, params: unknown[] = [], bypass = false) => {
     await owner.query('BEGIN');
@@ -181,7 +182,7 @@ describe.skipIf(!url)('card endpoints (needs Postgres)', () => {
         cb();
       },
     });
-    app = await buildApp({ config: { logLevel: 'debug', rateLimit, masterKey: master }, db, storage, cardRender: queue, logStream });
+    app = await buildApp({ config: { logLevel: 'debug', rateLimit, masterKey: master }, db, storage, cardRender: queue, opsAlerts, logStream });
     appNoStorage = await buildApp({ config: { logLevel: 'silent', rateLimit, masterKey: master }, db, cardRender: new NoopCardRenderQueue() });
     pa = await loginAs(app, 'pa@example.test');
     a = await loginAs(app, 'a@example.test');
@@ -349,9 +350,11 @@ describe.skipIf(!url)('card endpoints (needs Postgres)', () => {
         expect((await getCard(c.id)).statusCode).toBe(302);
         await ownerQuery(`UPDATE credentials SET ${set} WHERE id = $1`, [c.id], true);
         logs.length = 0;
+        opsAlerts.jobs.length = 0;
         const res = await getCard(c.id);
         expect(res.statusCode, label).toBe(404);
         expect(res.json().error.code).toBe('NOT_FOUND');
+        expect(opsAlerts.jobs, label).toEqual([{ kind: 'CARD_INTEGRITY_FAILURE', institutionId: expect.any(String), credentialId: c.id }]);
         const alert = logs.find((l) => l.includes('card.integrity_failure'));
         expect(alert, label).toBeDefined();
         expect(alert).toContain(c.id);

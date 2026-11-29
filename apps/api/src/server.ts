@@ -12,6 +12,7 @@ import {
   type CardRenderQueue,
   type HolderDeliveryQueue,
   type ImportBatchQueue,
+  type OpsAlertQueue,
 } from './notifications.js';
 
 const config = loadConfig();
@@ -27,6 +28,8 @@ let accountMail: AccountMailQueue = new NoopAccountMailQueue();
 let cardRender: CardRenderQueue = new NoopCardRenderQueue();
 let holderDelivery: HolderDeliveryQueue = new NoopHolderDeliveryQueue();
 let importBatch: ImportBatchQueue = new NoopImportBatchQueue();
+let opsAlerts: OpsAlertQueue | undefined;
+let queueCheck: (() => Promise<void>) | undefined;
 let stopQueue: (() => Promise<void>) | undefined;
 if (config.accountMail.driver === 'pgboss') {
   // Lazy: needs the worker package built (`pnpm --filter @igaro/worker build`; `pnpm -r build` orders it).
@@ -56,10 +59,13 @@ if (config.accountMail.driver === 'pgboss') {
   // Without DELIVERY_PAYLOAD_KEY (allowed outside production) no holder email is queued.
   if (q.holderDelivery) holderDelivery = q.holderDelivery;
   stopQueue = q.stop;
+  queueCheck = q.ping;
+  // OPS_ALERT_EMAIL unset = log only (ADR 0047): nothing is queued, so nothing waits for a worker that would not send it.
+  if (config.opsAlertEmail) opsAlerts = q.opsAlert;
 }
 
 const storage = config.s3 ? new S3ObjectStorage(config.s3) : undefined;
-const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, storage });
+const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, storage, opsAlerts, ...(queueCheck ? { queueCheck } : {}) });
 app.addHook('onClose', async () => {
   await stopQueue?.();
   await db.close();

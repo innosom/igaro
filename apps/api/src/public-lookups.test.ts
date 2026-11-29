@@ -12,6 +12,7 @@ import { buildApp } from './app.js';
 import { csrfTokenFor, hashPassword } from './auth.js';
 import { Db } from './db.js';
 import { MemoryObjectStorage } from './storage.js';
+import { MemoryOpsAlertQueue } from './notifications.js';
 
 const url = process.env.DATABASE_URL;
 const migrationsDir = new URL('../../../packages/db/prisma/migrations/', import.meta.url);
@@ -37,6 +38,7 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
   const schema = `t033_${randomBytes(4).toString('hex')}`;
   const master = randomBytes(32);
   const lines: string[] = [];
+  const opsAlerts = new MemoryOpsAlertQueue();
   const logStream = new Writable({ write(chunk, _e, cb) { lines.push(String(chunk)); cb(); } });
   const storage = new MemoryObjectStorage();
   let owner: pg.Client;
@@ -111,6 +113,7 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
       config: { logLevel: 'info', ipHashKey, masterKey: master, rateLimit: { login: BIG, reset: BIG, token: { ipMax: 10000, windowSeconds: 900 }, verify: { ipMax: 10000, tokenMax: 10000, windowSeconds: 60 } } },
       db,
       storage,
+      opsAlerts,
       logStream,
     });
     for (const t of ['A', 'S', 'C'] as const) client[t] = await loginAs(`${t.toLowerCase()}@example.test`);
@@ -311,8 +314,11 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
         expect((await card(c.holderToken)).statusCode).toBe(302);
         await tamper(c.id, set);
         lines.length = 0;
+        opsAlerts.jobs.length = 0;
         const res = await card(c.holderToken);
         expect(res.statusCode, label).toBe(404);
+        expect(opsAlerts.jobs, label).toEqual([{ kind: 'CARD_INTEGRITY_FAILURE', institutionId: expect.any(String), credentialId: c.id }]);
+        expect(JSON.stringify(opsAlerts.jobs)).not.toContain(c.holderToken);
         expect(res.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Not found' } });
         const alert = lines.find((l) => l.includes('card.integrity_failure'));
         expect(alert, label).toBeDefined();

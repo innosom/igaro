@@ -10,6 +10,8 @@ import { DEFAULT_VERIFY_LIMIT } from './config.js';
 import type { Db } from './db.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
 import type { ObjectStorage } from './storage.js';
+import type { OpsAlertQueue } from './notifications.js';
+import { raiseOpsAlert } from './ops-alert.js';
 import { PgRateLimiter } from './rate-limit.js';
 import type { VerifyRateLimit } from './verify.js';
 
@@ -23,6 +25,8 @@ export interface PublicLookupContext {
   rateLimit?: VerifyRateLimit | undefined;
   storage?: ObjectStorage | undefined;
   log?: FastifyBaseLogger | undefined;
+  /** Ops alert email on a card integrity failure (T-065). Omitted = log only. */
+  opsAlerts?: OpsAlertQueue | undefined;
 }
 
 export class PublicLookupService {
@@ -201,6 +205,7 @@ export class PublicLookupService {
         { event: 'card.integrity_failure', institutionId: cr.institution_id, credentialId: cr.id, via: 'holder' },
         'stored credential failed integrity check; card not served',
       );
+      raiseOpsAlert(this.ctx.opsAlerts, this.ctx.log, { kind: 'CARD_INTEGRITY_FAILURE', institutionId: cr.institution_id, credentialId: cr.id });
       return await miss();
     }
     // Integrity first (invariant 7), then state. Expiry comes from the signed payload.
