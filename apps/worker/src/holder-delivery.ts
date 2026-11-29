@@ -7,6 +7,7 @@ import type { Logger } from 'pino';
 import type { Transporter } from 'nodemailer';
 import { escapeHtml, MailSendError, type RenderedMail } from './account-mail.js';
 import { openHolderDelivery } from './holder-delivery-job.js';
+import { brandAttachments, buttonLink, wrapHtml, type BrandLoader, type MailBrand } from './mail-layout.js';
 
 export interface HolderDeliveryDeps {
   pool: Pool;
@@ -17,6 +18,8 @@ export interface HolderDeliveryDeps {
   /** 32-byte DELIVERY_PAYLOAD_KEY. */
   key: Buffer;
   logger: Logger;
+  /** Institution name, colours and inline logo for the mail. Omitted = iGARO default look. */
+  brand?: BrandLoader;
   /** Tests connect as the owner and switch with SET LOCAL ROLE. Production connects as igaro_worker. */
   assumeRole?: string;
 }
@@ -69,11 +72,10 @@ export function holderLink(webBaseUrl: string, holderToken: string): string {
   return `${webBaseUrl.replace(/\/+$/, '')}/h/${holderToken}`;
 }
 
-export function renderHolderMail(v: { holderName: string; typeName: string; institutionName: string; link: string }): RenderedMail {
+export function renderHolderMail(v: { holderName: string; typeName: string; institutionName: string; link: string }, brand?: MailBrand | null): RenderedMail {
   const inst = clean(v.institutionName) || 'your institution';
   const type = clean(v.typeName) || 'credential';
   const name = clean(v.holderName);
-  const safeLink = escapeHtml(v.link);
   return {
     subject: `Your ${type} from ${inst}`.slice(0, 200),
     text: [
@@ -87,14 +89,18 @@ export function renderHolderMail(v: { holderName: string; typeName: string; inst
       'To check a credential, use only the verification page it points to (verify.igaro.app).',
       'If you did not expect this email, you can ignore it.',
     ].join('\n'),
-    html: [
-      `<p>${name ? `Hello ${escapeHtml(name)},` : 'Hello,'}</p>`,
-      `<p>${escapeHtml(inst)} has issued you a digital credential (${escapeHtml(type)}).</p>`,
-      `<p><a href="${safeLink}">View and download your card and signed credential file</a></p>`,
-      '<p>Keep this link private: anyone who has it can open your page.</p>',
-      '<p>To check a credential, use only the verification page it points to (verify.igaro.app).</p>',
-      '<p>If you did not expect this email, you can ignore it.</p>',
-    ].join('\n'),
+    html: wrapHtml(
+      [
+        `<p>${name ? `Hello ${escapeHtml(name)},` : 'Hello,'}</p>`,
+        `<p>${escapeHtml(inst)} has issued you a digital credential (${escapeHtml(type)}).</p>`,
+        buttonLink(v.link, 'View and download your card and signed credential file', brand),
+        '<p>Keep this link private: anyone who has it can open your page.</p>',
+        '<p>To check a credential, use only the verification page it points to (verify.igaro.app).</p>',
+        '<p>If you did not expect this email, you can ignore it.</p>',
+      ].join('\n'),
+      brand,
+      `${inst} has issued you a digital credential`,
+    ),
   };
 }
 
@@ -120,14 +126,25 @@ export async function runHolderDelivery(deps: HolderDeliveryDeps, data: unknown)
   }
   const p = row.payload as { holder?: { fullName?: unknown } } | null;
   const holderName = typeof p?.holder?.fullName === 'string' ? p.holder.fullName : '';
-  const mail = renderHolderMail({
-    holderName,
-    typeName: row.type_name,
-    institutionName: row.inst_name,
-    link: holderLink(deps.webBaseUrl, job.holderToken),
-  });
+  const brand = deps.brand ? await deps.brand(job.institutionId).catch(() => null) : null;
+  const mail = renderHolderMail(
+    {
+      holderName,
+      typeName: row.type_name,
+      institutionName: row.inst_name,
+      link: holderLink(deps.webBaseUrl, job.holderToken),
+    },
+    brand,
+  );
   try {
-    await deps.transport.sendMail({ from: deps.from, to: job.to, subject: mail.subject, text: mail.text, html: mail.html });
+    await deps.transport.sendMail({
+      from: deps.from,
+      to: job.to,
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+      attachments: brandAttachments(brand),
+    });
   } catch {
     throw new MailSendError();
   }
