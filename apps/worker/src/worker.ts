@@ -362,6 +362,7 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
             storage: new S3WorkerStorage(cr.s3),
             renderer: new ChromeCardRenderer({ executablePath: cr.chromePath, noSandbox: cr.chromeNoSandbox }),
             verifyBaseUrl: cr.verifyBaseUrl,
+            bleedMm: cr.bleedMm,
           },
         }
       : {}),

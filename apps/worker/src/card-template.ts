@@ -31,6 +31,8 @@ export interface CardModel {
   attributeLabels?: Record<string, string>;
   /** Public verification URL: the ONLY content of the QR code. */
   verifyUrl: string;
+  /** Print bleed in mm (ID_CARD only, 0-5; T-067). Only affects the PDF (print media): the PNG never has a bleed. */
+  bleedMm?: number;
 }
 
 export const CARD_CSP =
@@ -41,6 +43,56 @@ export const CARD_SIZE: Record<CardKind, { width: number; height: number }> = {
   ID_CARD: { width: 856, height: 540 },
   CERTIFICATE: { width: 1123, height: 794 },
 };
+
+/** Physical print sizes in mm (T-067): ID_CARD is ISO/IEC 7810 ID-1 (CR80) landscape, CERTIFICATE is A4 landscape. */
+export const PRINT_TRIM_MM: Record<CardKind, { width: number; height: number }> = {
+  ID_CARD: { width: 85.6, height: 54 },
+  CERTIFICATE: { width: 297, height: 210 },
+};
+
+export const MAX_BLEED_MM = 5;
+/** Smallest printed QR (symbol plus its quiet zone) in mm. A QR smaller than this is unreliable on a printed card. */
+export const MIN_QR_MM = 20;
+/** QR box in design px (the same px as CARD_SIZE). Chosen so the printed QR is >= MIN_QR_MM with margin. */
+export const QR_PX: Record<CardKind, number> = { ID_CARD: 210, CERTIFICATE: 190 };
+const CSS_PX_MM = 25.4 / 96;
+
+/** Bleed only applies to the ID card; invalid or negative values mean none. */
+export function effectiveBleedMm(kind: CardKind, bleedMm: number | undefined): number {
+  if (kind !== 'ID_CARD' || bleedMm === undefined || !Number.isFinite(bleedMm) || bleedMm <= 0) return 0;
+  return Math.min(bleedMm, MAX_BLEED_MM);
+}
+
+export interface PrintSpec {
+  widthMm: number;
+  heightMm: number;
+  scale: number;
+  bleedMm: number;
+  bleedPx: number;
+}
+
+/**
+ * The layout is designed in px (CARD_SIZE); the PDF maps it onto the physical trim size with a uniform scale.
+ * Page size = trim size + bleed on every side. Pure, so page sizes are testable without a browser.
+ */
+export function printSpec(kind: CardKind, bleedMm?: number): PrintSpec {
+  const bleed = effectiveBleedMm(kind, bleedMm);
+  const trim = PRINT_TRIM_MM[kind];
+  const scale = trim.width / (CARD_SIZE[kind].width * CSS_PX_MM);
+  const round = (n: number): number => Math.round(n * 1000) / 1000;
+  return {
+    widthMm: round(trim.width + 2 * bleed),
+    heightMm: round(trim.height + 2 * bleed),
+    scale,
+    bleedMm: bleed,
+    bleedPx: round((bleed / trim.width) * CARD_SIZE[kind].width),
+  };
+}
+
+/** Printed edge of the whole QR box (symbol + quiet zone) in mm. */
+export function qrPrintedMm(kind: CardKind): number {
+  return Math.round(QR_PX[kind] * CSS_PX_MM * printSpec(kind).scale * 100) / 100;
+}
 
 // Bidi controls, zero-width and other format characters can reorder or hide text on a card.
 // Built from an escaped string so this source file holds no literal line-separator characters.
@@ -150,6 +202,8 @@ export function renderCardHtml(m: CardModel): string {
   const secondary = safeColor(m.secondaryColor, '#0f172a');
   const onPrimary = contrastText(primary);
   const { width, height } = CARD_SIZE[m.kind];
+  const spec = printSpec(m.kind, m.bleedMm);
+  const qrPx = QR_PX[m.kind];
   const host = esc(new URL(m.verifyUrl).host);
   const title = esc(m.cardTitle?.trim() || m.credentialTypeName);
   const logo = m.logo ? `<img class="logo" alt="" src="${dataUrl(m.logo)}">` : '';
@@ -196,7 +250,7 @@ ${expires ? `<div class="kv"><span class="k">Expires</span><span class="v">${esc
 <meta name="referrer" content="no-referrer">
 <title>${esc(m.institutionName)}</title>
 <style>
-@page { size: ${width}px ${height}px; margin: 0; }
+@page { size: ${spec.widthMm}mm ${spec.heightMm}mm; margin: 0; }
 :root { --primary: ${primary}; --secondary: ${secondary}; --on-primary: ${onPrimary}; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: ${width}px; height: ${height}px; background: #fff; font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; color: var(--secondary); }
@@ -217,9 +271,14 @@ html, body { width: ${width}px; height: ${height}px; background: #fff; font-fami
 .k { color: #475569; min-width: 130px; }
 .v { font-weight: 600; overflow-wrap: anywhere; }
 .mono { font-family: "DejaVu Sans Mono", monospace; }
-.qr { width: 190px; height: 190px; flex: none; }
+.qr { width: ${qrPx}px; height: ${qrPx}px; flex: none; }
 .qr svg { width: 100%; height: 100%; display: block; }
 .foot { background: var(--secondary); color: ${contrastText(secondary)}; font-size: 16px; text-align: center; padding: 9px 16px; }
+/* Print (PDF only): page = trim + bleed, content centred; the bleed is filled with the primary colour that borders the card. */
+@media print {
+  html, body { width: ${width + 2 * spec.bleedPx}px; height: ${height + 2 * spec.bleedPx}px; background: var(--primary); }
+  body { padding: ${spec.bleedPx}px; overflow: hidden; }
+}
 </style></head>
 <body><div class="card">
 <div class="head">${logo}<div><div class="inst">${esc(m.institutionName)}</div><div class="title">${title}</div></div></div>

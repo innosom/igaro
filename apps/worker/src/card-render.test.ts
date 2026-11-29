@@ -4,8 +4,16 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 import { createLogger } from './logger.js';
+import { pdfPages } from './test-pdf.js';
+import { fitPdfMediaBox } from './pdf-box.js';
 import {
   CARD_CSP,
+  CARD_SIZE,
+  MIN_QR_MM,
+  PRINT_TRIM_MM,
+  QR_PX,
+  printSpec,
+  qrPrintedMm,
   assertVerifyUrl,
   esc,
   qrMatrix,
@@ -31,7 +39,7 @@ import {
   parseCardRenderJobData,
 } from './card-render-job.js';
 import { MemoryWorkerStorage } from './card-storage.js';
-import { isAbsoluteChromePath, loadWorkerConfig } from './config.js';
+import { isAbsoluteChromePath, loadWorkerConfig, parseBleedMm } from './config.js';
 
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUv';
 const URL_OK = `https://verify.igaro.app/v/${TOKEN}`;
@@ -157,6 +165,117 @@ describe('QR content', () => {
       expect(() => qrSvg(bad), bad).toThrow();
     }
     expect(() => assertVerifyUrl(URL_OK)).not.toThrow();
+  });
+});
+
+describe('print geometry (T-067)', () => {
+  it('ID_CARD is CR80 landscape and CERTIFICATE is A4 landscape, in mm', () => {
+    expect(printSpec('ID_CARD')).toMatchObject({ widthMm: 85.6, heightMm: 54, bleedMm: 0, bleedPx: 0 });
+    expect(printSpec('CERTIFICATE')).toMatchObject({ widthMm: 297, heightMm: 210, bleedMm: 0 });
+    for (const k of ['ID_CARD', 'CERTIFICATE'] as const) expect(printSpec(k).widthMm).toBeGreaterThan(printSpec(k).heightMm);
+  });
+
+  it('the scale maps the px layout exactly onto the trim size (no clipping, no second page)', () => {
+    for (const k of ['ID_CARD', 'CERTIFICATE'] as const) {
+      const s = printSpec(k);
+      expect((CARD_SIZE[k].width * 25.4 * s.scale) / 96).toBeCloseTo(PRINT_TRIM_MM[k].width, 6);
+      expect((CARD_SIZE[k].height * 25.4 * s.scale) / 96).toBeLessThanOrEqual(PRINT_TRIM_MM[k].height + 0.2);
+    }
+  });
+
+  it('bleed adds to every side of the ID card page only, and is capped', () => {
+    expect(printSpec('ID_CARD', 3)).toMatchObject({ widthMm: 91.6, heightMm: 60, bleedMm: 3 });
+    expect(printSpec('ID_CARD', 3).bleedPx).toBeCloseTo(30, 6); // 1 design px = 0.1 mm on the card
+    expect(printSpec('CERTIFICATE', 3)).toMatchObject({ widthMm: 297, heightMm: 210, bleedMm: 0 });
+    expect(printSpec('ID_CARD', 99).bleedMm).toBe(5);
+    for (const bad of [-1, NaN, Infinity, undefined]) expect(printSpec('ID_CARD', bad).bleedMm).toBe(0);
+  });
+
+  it('the printed QR box (symbol plus quiet zone) is at least 20 mm on both kinds', () => {
+    for (const k of ['ID_CARD', 'CERTIFICATE'] as const) {
+      expect(qrPrintedMm(k)).toBeGreaterThanOrEqual(MIN_QR_MM);
+      // the template really uses that size
+      expect(renderCardHtml(model({ kind: k }))).toContain(`.qr { width: ${QR_PX[k]}px; height: ${QR_PX[k]}px;`);
+    }
+    expect(qrPrintedMm('ID_CARD')).toBeCloseTo(21, 1);
+  });
+
+  it('the QR keeps a quiet zone of at least 4 modules and the printed module is scannable', () => {
+    const svg = qrSvg(URL_OK);
+    const n = qrMatrix(URL_OK).length;
+    expect(svg).toContain(`viewBox="0 0 ${n + 8} ${n + 8}"`);
+    expect(svg).toContain('<rect width='); // white background under the quiet zone
+    // at the smallest print size a module is at least 0.4 mm
+    expect(qrPrintedMm('ID_CARD') / (n + 8)).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('emits a print rule with the page size and the bleed, and the QR box does not scale in print', () => {
+    const plain = renderCardHtml(model());
+    expect(plain).toContain('@page { size: 85.6mm 54mm; margin: 0; }');
+    const bled = renderCardHtml(model({ bleedMm: 3 }));
+    expect(bled).toContain('@page { size: 91.6mm 60mm; margin: 0; }');
+    expect(bled).toMatch(/@media print \{[^}]*width: 916px; height: 600px;/);
+    expect(bled).toMatch(/body \{ padding: 30px;/);
+    expect(renderCardHtml(model({ kind: 'CERTIFICATE', bleedMm: 3 }))).toContain('@page { size: 297mm 210mm; margin: 0; }');
+  });
+
+  it('config: CARD_BLEED_MM defaults to 0 and accepts 0 to 5', () => {
+    expect(parseBleedMm(undefined)).toBe(0);
+    expect(parseBleedMm('')).toBe(0);
+    expect(parseBleedMm('3')).toBe(3);
+    expect(parseBleedMm('2.5')).toBe(2.5);
+    for (const bad of ['-1', '6', 'abc', '3mm', '1e1']) expect(() => parseBleedMm(bad), bad).toThrow(/CARD_BLEED_MM/);
+  });
+
+  it('reads page sizes from a PDF MediaBox', () => {
+    const pt = (mm: number): string => ((mm * 72) / 25.4).toFixed(4);
+    const pdf = Buffer.from(`<< /Type /Page /MediaBox [0 0 ${pt(85.6)} ${pt(54)}] >>`);
+    const [p] = pdfPages(pdf);
+    expect(p!.widthMm).toBeCloseTo(85.6, 2);
+    expect(p!.heightMm).toBeCloseTo(54, 2);
+  });
+
+  it('fitPdfMediaBox trims Chrome rounding in place without changing the byte length', () => {
+    const src = Buffer.from('%PDF-1.4\n<< /Type /Page /MediaBox [0 0 242.87999 154.080002] >>\nxref 0 1\n');
+    const out = fitPdfMediaBox(src, 85.6, 54);
+    expect(out.length).toBe(src.length);
+    const [p] = pdfPages(out);
+    expect(p!.widthMm).toBeCloseTo(85.6, 1);
+    expect(p!.heightMm).toBeCloseTo(54, 1);
+    expect(out.toString('latin1')).toContain('/MediaBox [0 1.01 242.65 154.08');
+    // nothing to fit, or a page that is already smaller than asked: returned untouched
+    expect(fitPdfMediaBox(Buffer.from('%PDF no box'), 85.6, 54).toString()).toBe('%PDF no box');
+    expect(fitPdfMediaBox(src, 200, 54).equals(src)).toBe(true);
+  });
+
+  it('passes the configured bleed to the renderer and the template', async () => {
+    const logs2: string[] = [];
+    const storage = new MemoryWorkerStorage();
+    let got: { html: string; kind: string; bleed: number | undefined } | undefined;
+    const r: CardRenderer = {
+      render: (html, kind, o) => ((got = { html, kind, bleed: o?.bleedMm }), Promise.resolve({ png: Buffer.from('P'), pdf: Buffer.from('D'), blockedRequests: 0 })),
+    };
+    const pool = {
+      connect: () =>
+        Promise.resolve({
+          query: (sql: string) =>
+            Promise.resolve({
+              rows: /FROM credentials/.test(sql)
+                ? [{
+                    credential_number: 'IG-1', status: 'ACTIVE', verification_token: TOKEN, type_name: 'T', kind: 'ID_CARD', photo_key: null,
+                    inst_name: 'U', logo_key: null, primary_color: '#1d4ed8', secondary_color: '#0f172a', card_title: null, attribute_schema: [],
+                    payload: { credentialId: CRED, institutionId: INST, credentialNumber: 'IG-1', holder: { fullName: 'Ada', photoSha256: sha(PNG) }, attributes: {} },
+                  }]
+                : [],
+            }),
+          release: () => undefined,
+        }),
+    } as unknown as Pool;
+    const logger2 = createLogger('debug', { write: (s: string) => void logs2.push(s) });
+    await runCardRender({ pool, storage, renderer: r, verifyBaseUrl: 'https://verify.igaro.app', bleedMm: 3, logger: logger2 }, { institutionId: INST, credentialId: CRED });
+    expect(got).toMatchObject({ kind: 'ID_CARD', bleed: 3 });
+    expect(got!.html).toContain('@page { size: 91.6mm 60mm');
+    expect(logs2.join('\n')).not.toContain(TOKEN);
   });
 });
 

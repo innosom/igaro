@@ -12,7 +12,8 @@ import { cardStorageKeys } from './card-render-job.js';
 import { MemoryWorkerStorage } from './card-storage.js';
 import { findChrome } from './config.js';
 import { createLogger } from './logger.js';
-import { renderCardHtml } from './card-template.js';
+import { CARD_SIZE, renderCardHtml } from './card-template.js';
+import { pdfPages } from './test-pdf.js';
 
 const chrome = findChrome();
 const url = process.env.DATABASE_URL;
@@ -190,6 +191,34 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
       expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
       expect(pdf.length).toBeGreaterThan(1_000);
     }, 60000);
+
+    it('prints the ID card as CR80 landscape and the certificate as A4 landscape (T-067)', async () => {
+      const m = (kind: 'ID_CARD' | 'CERTIFICATE', bleedMm?: number) => ({
+        kind, institutionName: 'U', cardTitle: null, primaryColor: '#123456', secondaryColor: '#654321',
+        logo: null, photo: { mime: 'image/png' as const, bytes: photo }, holderName: 'A', idNumber: 'S-1', credentialTypeName: 'T',
+        credentialNumber: 'N', issuedAt: null, expiresAt: null, attributes: { Programme: 'Mathematics' },
+        verifyUrl: `https://verify.igaro.app/v/${TOKEN}`, bleedMm,
+      });
+      const size = async (kind: 'ID_CARD' | 'CERTIFICATE', bleedMm?: number) => {
+        const r = await renderer.render(renderCardHtml(m(kind, bleedMm)), kind, { bleedMm });
+        const pages = pdfPages(r.pdf);
+        expect(pages).toHaveLength(1);
+        // PNG is unchanged by bleed: always the design size at device scale 2
+        expect(r.png.readUInt32BE(16)).toBe(CARD_SIZE[kind].width * 2);
+        expect(r.png.readUInt32BE(20)).toBe(CARD_SIZE[kind].height * 2);
+        return pages[0]!;
+      };
+      const tol = 0.05; // PDF points are written with 2 decimals (fitPdfMediaBox)
+      const id = await size('ID_CARD');
+      expect(Math.abs(id.widthMm - 85.6)).toBeLessThan(tol);
+      expect(Math.abs(id.heightMm - 54)).toBeLessThan(tol);
+      const bled = await size('ID_CARD', 3);
+      expect(Math.abs(bled.widthMm - 91.6)).toBeLessThan(tol);
+      expect(Math.abs(bled.heightMm - 60)).toBeLessThan(tol);
+      const cert = await size('CERTIFICATE', 3); // bleed is ignored for certificates
+      expect(Math.abs(cert.widthMm - 297)).toBeLessThan(tol);
+      expect(Math.abs(cert.heightMm - 210)).toBeLessThan(tol);
+    }, 90000);
 
     it('blocks every request that is not a data: URL', async () => {
       let hits = 0;

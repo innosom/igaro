@@ -9,9 +9,10 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
 import puppeteer, { type Browser } from 'puppeteer-core';
+import { fitPdfMediaBox } from './pdf-box.js';
 import { cardStorageKeys, parseCardRenderJobData, type CardRenderJob } from './card-render-job.js';
 import type { WorkerObjectStorage } from './card-storage.js';
-import { CARD_SIZE, renderCardHtml, sniffImage, type CardImage, type CardKind, type CardModel } from './card-template.js';
+import { CARD_SIZE, printSpec, renderCardHtml, sniffImage, type CardImage, type CardKind, type CardModel } from './card-template.js';
 
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
@@ -24,7 +25,8 @@ export interface RenderedCard {
 }
 
 export interface CardRenderer {
-  render(html: string, kind: CardKind): Promise<RenderedCard>;
+  /** bleedMm applies to the PDF of an ID_CARD only; the PNG is never bled. */
+  render(html: string, kind: CardKind, opts?: { bleedMm?: number }): Promise<RenderedCard>;
 }
 
 export interface ChromeOptions {
@@ -39,9 +41,10 @@ export interface ChromeOptions {
 export class ChromeCardRenderer implements CardRenderer {
   constructor(private readonly opts: ChromeOptions) {}
 
-  async render(html: string, kind: CardKind): Promise<RenderedCard> {
+  async render(html: string, kind: CardKind, opts: { bleedMm?: number } = {}): Promise<RenderedCard> {
     const timeout = this.opts.timeoutMs ?? 30_000;
     const { width, height } = CARD_SIZE[kind];
+    const spec = printSpec(kind, opts.bleedMm);
     let browser: Browser | undefined;
     try {
       browser = await puppeteer.launch({
@@ -76,9 +79,18 @@ export class ChromeCardRenderer implements CardRenderer {
       });
       await page.setContent(html, { waitUntil: 'load', timeout });
       const png = Buffer.from(await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width, height } }));
-      const pdf = Buffer.from(
-        await page.pdf({ width: `${width}px`, height: `${height}px`, printBackground: true, pageRanges: '1', margin: { top: 0, right: 0, bottom: 0, left: 0 } }),
+      const rawPdf = Buffer.from(
+        await page.pdf({
+          width: `${spec.widthMm}mm`,
+          height: `${spec.heightMm}mm`,
+          scale: spec.scale,
+          printBackground: true,
+          pageRanges: '1',
+          margin: { top: 0, right: 0, bottom: 0, left: 0 },
+        }),
       );
+      // Chrome rounds the paper size up to whole pixels; make the page exactly the print size.
+      const pdf = fitPdfMediaBox(rawPdf, spec.widthMm, spec.heightMm);
       return { png, pdf, blockedRequests: blocked };
     } finally {
       await browser?.close().catch(() => undefined);
@@ -92,6 +104,8 @@ export interface CardRenderDeps {
   renderer: CardRenderer;
   /** Public base URL of the verification site, no trailing slash (VERIFY_BASE_URL). */
   verifyBaseUrl: string;
+  /** Print bleed for ID card PDFs in mm (config CARD_BLEED_MM, default 0). */
+  bleedMm?: number;
   logger: Logger;
   /** Tests connect as the owner and switch with SET LOCAL ROLE. Production connects as igaro_worker. */
   assumeRole?: string;
@@ -260,8 +274,9 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
     attributes: view.attributes,
     attributeLabels: attributeLabelMap(row.attribute_schema),
     verifyUrl: `${deps.verifyBaseUrl.replace(/\/+$/, '')}/v/${row.verification_token}`,
+    bleedMm: deps.bleedMm,
   };
-  const rendered = await deps.renderer.render(renderCardHtml(model), row.kind);
+  const rendered = await deps.renderer.render(renderCardHtml(model), row.kind, { bleedMm: deps.bleedMm });
 
   const keys = cardStorageKeys(job.institutionId, job.credentialId);
   await deps.storage.put(keys.png, rendered.png, 'image/png');
