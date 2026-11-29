@@ -76,3 +76,11 @@ The build job could not start the live stack: Docker was present, but `docker co
 was not permitted, so the specs were **not executed**. They were audited statically against the UI after T-060/T-061
 and one step was corrected (branding enables "Credential attributes" so the public page shows them). Run the
 Prerequisites and Run sections locally to get pass/fail per step.
+
+### Live run (2026-11-29, local Windows 11 + Docker Desktop)
+
+**13 of 13 passed (1.1 min)** against a live stack at commit e238a2e: Postgres 16, the T-056 S3 gateway and Mailpit
+from `docker compose`, API and worker started with plain `node apps/*/dist/...` (T-057), web with `next start`, worker
+`CHROME_PATH` set to a Windows path (T-059), `E2E_DATABASE_URL` set so steps 12 and 13 ran too. Chrome was the installed
+Google Chrome (`use.channel: 'chrome'` in a local config) instead of a downloaded Playwright browser. No selector changes
+were needed. The run's institution was suspended afterwards and its traces deleted.
