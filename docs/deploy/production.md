@@ -1,7 +1,7 @@
 # Production deployment on one server (T-063)
 
 A single Linux server running Docker Compose: Postgres, the S3 gateway (or your own S3), api, worker, web and Caddy for
-automatic HTTPS on one domain. Everything is in `deploy/`. Backups and restore are T-064; alert emails are T-065.
+automatic HTTPS on one domain. Everything is in `deploy/`. Backups and restore are below (T-064); alert emails are T-065.
 
 ```
 internet --80/443--> caddy --> web (Next.js) --/api/v1, /i/:slug/keys.json--> api --> postgres
@@ -94,6 +94,120 @@ deliberately do not contain them: an attacker who steals a backup must not also 
 - Lose `DELIVERY_PAYLOAD_KEY`: queued mail jobs cannot be opened (a few emails are lost); nothing else.
 - `IP_HASH_KEY` rotates freely; it only resets the rate-limit counters and decouples old hashed IPs.
 
+## Backups and restore (T-064)
+
+What is backed up: the PostgreSQL database (every institution, key, credential, event, audit entry, the queue schema) and the
+object store (photos, logos, cards). What is **not**: `deploy/.env.production` and every secret in it (`MASTER_KEY`,
+`AUDIT_HEAD_*`, `DELIVERY_PAYLOAD_KEY`, passwords). The database dump holds the institutions' private signing keys only in
+their encrypted form, so a stolen backup is useless without `MASTER_KEY`, which lives elsewhere (next section).
+
+```
+bash deploy/backup.sh              # take a backup, then prune
+bash deploy/backup.sh --dry-run    # show what would happen, change nothing
+bash deploy/backup.sh --prune-only [--dry-run]
+```
+
+Each run writes `BACKUP_DIR/igaro-YYYYmmddTHHMMSSZ/` (`BACKUP_DIR` from the environment or the env file, default
+`/var/backups/igaro`; directories mode 700, files 600):
+
+| File | Content |
+|---|---|
+| `db.dump` | `pg_dump --format=custom`, run inside the postgres container as the owner over its local socket: no password anywhere, nothing secret on a command line |
+| `objects.tar` | the bundled S3 volume (`COMPOSE_PROFILES=bundled-s3`); or `objects/`, a sync of the external bucket |
+| `MANIFEST.sha256` | SHA-256 of every file above |
+
+**Retention.** The newest backup of each of the last **14 days** plus the newest of each of the last **8 Sundays** (UTC) are kept;
+the rest are deleted after a successful backup. Change with `BACKUP_KEEP_DAILY` / `BACKUP_KEEP_WEEKLY` in the environment of the
+job. Only folders named `igaro-<timestamp>` are ever deleted. Prune never runs after a failed backup.
+
+**External S3.** Install the `aws` CLI on the host; `backup.sh` runs `aws s3 sync --endpoint-url "$S3_ENDPOINT" s3://BUCKET
+BACKUP_DIR/NAME/objects` with the keys from the env file passed in that one process's environment. The bucket's own versioning
+or replication is a good second layer; the sync gives you a copy that is under the same retention and checksums.
+
+**Copy backups off the server.** A backup on the same disk does not survive losing the server. Copy `BACKUP_DIR` to another
+machine or bucket after each run (`rsync`, `rclone`, `aws s3 sync`). The backups are safe to store there (see above), but still
+keep that location private.
+
+### Run it daily
+
+systemd (preferred; `Persistent=true` catches up after downtime). `/etc/systemd/system/igaro-backup.service`:
+
+```
+[Unit]
+Description=iGARO backup
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/igaro
+ExecStart=/bin/bash /opt/igaro/deploy/backup.sh
+```
+
+`/etc/systemd/system/igaro-backup.timer`, then `systemctl enable --now igaro-backup.timer`:
+
+```
+[Unit]
+Description=Daily iGARO backup
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=10min
+[Install]
+WantedBy=timers.target
+```
+
+Or cron (`/etc/cron.d/igaro-backup`; the user must be able to run `docker` and read `deploy/.env.production`):
+
+```
+30 2 * * * root /bin/bash /opt/igaro/deploy/backup.sh >> /var/log/igaro-backup.log 2>&1
+```
+
+The script prints names only, so the log holds no secret. Check it: the newest folder in `BACKUP_DIR` should be less than a day old.
+
+### Restore
+
+Always **drill into a scratch database first**; nothing live is touched:
+
+```
+bash deploy/restore.sh latest                 # or a name such as igaro-20261129T023000Z
+```
+
+It verifies `MANIFEST.sha256` first (a backup that does not verify is refused), creates `igaro_restore_<time>`, restores the
+dump into it and extracts the object copy to `BACKUP_DIR/restored-objects-NAME`. Inspect the scratch database with `psql`, then
+drop it (the command is printed). The automated version of this drill is `apps/api/src/backup-restore.test.ts`: it restores a
+dump and re-verifies a signed credential with `@igaro/core` and the audit chain with `verifyChain`, and shows that tampering with
+the restored copy is detected. Run the manual drill after setting backups up and after major upgrades.
+
+Replacing the live data (disaster recovery, a new server):
+
+1. On a new server: follow "First start" with your saved env file (this creates the roles and the empty schema), then continue.
+2. `bash deploy/restore.sh NAME --i-know-this-overwrites-live`. Without that exact flag the script refuses to touch the live
+   database. It stops web, api and worker, restores in one transaction (a failure leaves the live database as it was), puts the
+   object copy back into the s3 volume (or syncs it to the external bucket) and leaves the services stopped.
+3. `docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production up -d --wait`, then open
+   `https://DOMAIN/api/v1/health`, sign in and verify a credential. The audit chain can be re-checked from the dashboard.
+
+A restore returns the data to the moment of the backup: anything issued, revoked or suspended since then is gone and must be
+redone; credentials issued after the backup but already handed out will report "not found" until reissued.
+
+### Back up the master key (outside the database and outside these backups)
+
+Store these, from `deploy/.env.production`, in a password manager or an offline vault, and nowhere on this server's backup
+location: `MASTER_KEY`, `AUDIT_HEAD_SIGNING_KEY`, `AUDIT_HEAD_WRAP_KEY`, `AUDIT_HEAD_KEY_ID`, `AUDIT_HEAD_PUBLIC_KEYS`,
+`DELIVERY_PAYLOAD_KEY` (and `IP_HASH_KEY`, `INTERNAL_API_TOKEN`, the passwords for convenience). Keep them in two places, test that
+you can read them, and update the copy whenever you rotate one. Never put them in the same place as `db.dump`.
+
+What is lost without each (the database restore itself still works):
+
+- **`MASTER_KEY`**: the private signing keys in `institution_keys` cannot be decrypted, so nothing can be **signed** under an
+  existing key: no issuing, no reissuing (a correction is a reissue). The api will not start in production without a
+  `MASTER_KEY`, so you must set a new one to run at all; with it every institution creates a fresh signing key (Keys, "Rotate key")
+  and issues again under that key. **Existing credentials still verify publicly**: verification uses only the public keys
+  (`/i/:slug/keys.json`) and the stored signatures, and the old keys stay listed. Treat the old keys as retired. Suspend and
+  revoke are recorded as events and do not sign anything, but plan as if the whole signing side is unavailable until the new
+  keys exist.
+- **`AUDIT_HEAD_*`**: the daily audit head can no longer be signed with the old key. Generate a new pair and add its public key
+  to `AUDIT_HEAD_PUBLIC_KEYS` next to the old one so old heads still verify. History is unaffected.
+- **`DELIVERY_PAYLOAD_KEY`**: queued (not yet sent) mail jobs cannot be opened; a few emails are lost. Nothing else.
+
 ## Security properties of this setup
 
 - **Restricted database roles.** api runs as `igaro_app`, worker as `igaro_worker`; neither is a superuser, owner or
@@ -146,7 +260,7 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production logs
 
 ## Not covered here
 
-Backups and the restore drill (T-064); alert emails and `/api/v1/ready` (T-065); several servers, a managed database or a CDN. The
+Alert emails and `/api/v1/ready` (T-065); several servers, a managed database or a CDN. The
 file keeps to what one server needs.
 
 ## Checking the files without a server
