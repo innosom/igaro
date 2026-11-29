@@ -1,5 +1,7 @@
 # Staging deployment and production hardening (T-047, ADR 0035)
 
+For a one-server production deployment with Compose and Caddy, see `docs/deploy/production.md` (T-063, ADR 0045).
+
 No real secrets belong in this repo. Generate every value per environment and keep it in the platform's secret store.
 
 ## Topology

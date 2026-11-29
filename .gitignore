@@ -19,3 +19,4 @@ node_modules
 node_modules/
 !.env.example
 !.env.staging.example
+!deploy/.env.production.example
