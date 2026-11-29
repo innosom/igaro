@@ -24,6 +24,7 @@ import { CalendarTimestamper, NoopTimestamper } from './ots.js';
 import { CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS, InvalidCardRenderJobError } from './card-render-job.js';
 import { ChromeCardRenderer, runCardRender, type CardRenderDeps } from './card-render.js';
 import { S3WorkerStorage } from './card-storage.js';
+import { createBrandLoader } from './mail-layout.js';
 import {
   HOLDER_DELIVERY_QUEUE,
   HOLDER_DELIVERY_QUEUE_OPTIONS,
@@ -246,6 +247,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       transport: opts.mail.transport,
       from: opts.mail.from,
       webBaseUrl: opts.mail.webBaseUrl,
+      ...(opts.mail.brand ? { brand: opts.mail.brand } : {}),
       logger,
     };
     await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
@@ -336,7 +338,16 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
     schema: config.pgbossSchema,
     logger,
     schemaMode: config.pgbossSchemaMode,
-    mail: { transport, from: config.smtp.from, webBaseUrl: config.webBaseUrl, ...(hd ? { key: hd.key } : {}) },
+    mail: {
+      transport,
+      from: config.smtp.from,
+      webBaseUrl: config.webBaseUrl,
+      ...(hd ? { key: hd.key } : {}),
+      brand: createBrandLoader({
+        pool: new pg.Pool({ connectionString: config.databaseUrl, max: 1 }),
+        storage: cr ? new S3WorkerStorage(cr.s3) : ib ? new S3WorkerStorage(ib.s3) : null,
+      }),
+    },
     ...(config.opsAlertEmail
       ? { opsAlert: { to: config.opsAlertEmail, pool: new pg.Pool({ connectionString: config.databaseUrl, max: 1 }) } }
       : {}),
