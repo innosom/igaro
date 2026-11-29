@@ -43,6 +43,17 @@ describe('brand assets', () => {
   });
 });
 
+describe('footer wording (ADR 0051)', () => {
+  it('never says "Verified" in the footer, which shows on failed results too', () => {
+    const ui = read('src/components/ui.tsx').toString();
+    const m = ui.match(/export function VerifiedByIgaro\(\)[\s\S]*?\n}\n/);
+    expect(m).not.toBeNull();
+    const jsx = m![0].split('return')[1] ?? '';
+    expect(jsx).toContain('Verification service by');
+    expect(jsx).not.toMatch(/Verified by/i);
+  });
+});
+
 describe('theme', () => {
   it('defines the brand colours and uses grey text on orange buttons', () => {
     const css = read('src/app/globals.css').toString();
