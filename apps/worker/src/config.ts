@@ -84,6 +84,23 @@ export interface WorkerConfig {
 type Env = Record<string, string | undefined>;
 
 const PLACEHOLDER = /replace[_-]?me|change[_-]?me|your[_-]|<.*>/i;
+// T-063: see the API's config.ts. Any production variable still holding the CHANGE_ME marker stops the start.
+const PLACEHOLDER_MARKER = /(?:replace|change)[_-]?me/i;
+
+export function assertNoPlaceholders(env: Env): void {
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && PLACEHOLDER_MARKER.test(value)) {
+      throw new ConfigError(`${name} still holds a placeholder value (CHANGE_ME): fill in every value before starting`);
+    }
+  }
+}
+
+/** T-063: http in production only with PRIVATE_NETWORK_HTTP=true and a loopback or single-label service host. */
+export function isPrivateHttpAllowed(env: Env, u: URL): boolean {
+  if (env.PRIVATE_NETWORK_HTTP !== 'true' || u.protocol !== 'http:') return false;
+  const h = u.hostname.toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || /^[a-z][a-z0-9_-]{0,62}$/.test(h);
+}
 
 function parseDbUrl(raw: string, name: string, env: Env): string {
   let u: URL;
@@ -127,6 +144,7 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
   if (nodeEnv !== 'development' && nodeEnv !== 'test' && nodeEnv !== 'production') {
     throw new ConfigError('NODE_ENV must be development, test or production');
   }
+  if (nodeEnv === 'production') assertNoPlaceholders(env);
   const dbName = env.WORKER_DATABASE_URL ? 'WORKER_DATABASE_URL' : 'APP_DATABASE_URL';
   const rawDb = env.WORKER_DATABASE_URL || env.APP_DATABASE_URL;
   if (!rawDb) throw new ConfigError('WORKER_DATABASE_URL or APP_DATABASE_URL is required');
@@ -195,7 +213,9 @@ function parseImportBatch(env: Env, nodeEnv: string): WorkerConfig['importBatch'
     throw new ConfigError('INTERNAL_API_URL is not a valid URL');
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new ConfigError('INTERNAL_API_URL must be http(s)');
-  if (nodeEnv === 'production' && u.protocol !== 'https:') throw new ConfigError('INTERNAL_API_URL must be https in production');
+  if (nodeEnv === 'production' && u.protocol !== 'https:' && !isPrivateHttpAllowed(env, u)) {
+    throw new ConfigError('INTERNAL_API_URL must be https in production');
+  }
   if (u.username || u.password || u.search || u.hash) {
     throw new ConfigError('INTERNAL_API_URL must not contain credentials, query or fragment');
   }
@@ -244,7 +264,9 @@ function parseS3(env: Env, nodeEnv: string): S3Config | undefined {
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new ConfigError('S3_ENDPOINT must be http(s)');
   if (u.username || u.password) throw new ConfigError('S3_ENDPOINT must not contain credentials');
-  if (nodeEnv === 'production' && u.protocol !== 'https:') throw new ConfigError('S3_ENDPOINT must use https in production');
+  if (nodeEnv === 'production' && u.protocol !== 'https:' && !isPrivateHttpAllowed(env, u)) {
+    throw new ConfigError('S3_ENDPOINT must use https in production');
+  }
   const fps = env.S3_FORCE_PATH_STYLE;
   if (fps !== undefined && fps !== '' && fps !== 'true' && fps !== 'false') {
     throw new ConfigError('S3_FORCE_PATH_STYLE must be true or false');

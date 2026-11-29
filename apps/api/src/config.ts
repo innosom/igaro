@@ -126,6 +126,29 @@ type Env = Record<string, string | undefined>;
 // igaro_app role so RLS applies (docs/dev-setup.md).
 const FORBIDDEN_DB_USERS = new Set(['postgres', 'root', 'admin', 'superuser', 'igaro']);
 const PLACEHOLDER = /replace[_-]?me|change[_-]?me|your[_-]|<.*>/i;
+// T-063: the shipped sample files mark every value to fill in with CHANGE_ME. In production ANY variable still holding
+// that marker stops the start, including ones this process would not otherwise read (a half-filled env file is a
+// mistake worth catching on every service). Only the variable name is reported.
+const PLACEHOLDER_MARKER = /(?:replace|change)[_-]?me/i;
+
+export function assertNoPlaceholders(env: Env): void {
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && PLACEHOLDER_MARKER.test(value)) {
+      throw new ConfigError(`${name} still holds a placeholder value (CHANGE_ME): fill in every value before starting`);
+    }
+  }
+}
+
+/**
+ * T-063: plain http is allowed in production ONLY on an explicit opt-in (PRIVATE_NETWORK_HTTP=true) and only to a
+ * loopback or single-label service name (a Compose service such as `s3`), never to a dotted or public host. It exists
+ * for the one-server deployment where S3 and the API sit on an internal-only Docker network.
+ */
+export function isPrivateHttpAllowed(env: Env, u: URL): boolean {
+  if (env.PRIVATE_NETWORK_HTTP !== 'true' || u.protocol !== 'http:') return false;
+  const h = u.hostname.toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || /^[a-z][a-z0-9_-]{0,62}$/.test(h);
+}
 
 function parseDbUrl(raw: string, env: Env): string {
   let u: URL;
@@ -220,7 +243,7 @@ function parseS3(env: Env, nodeEnv: string): S3Config | undefined {
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new ConfigError('S3_ENDPOINT must be http(s)');
   if (u.username || u.password) throw new ConfigError('S3_ENDPOINT must not contain credentials');
-  if (nodeEnv === 'production' && u.protocol !== 'https:') {
+  if (nodeEnv === 'production' && u.protocol !== 'https:' && !isPrivateHttpAllowed(env, u)) {
     throw new ConfigError('S3_ENDPOINT must use https in production');
   }
   const fps = env.S3_FORCE_PATH_STYLE;
@@ -256,6 +279,7 @@ export function loadConfig(env: Env = process.env): Config {
   if (nodeEnv !== 'development' && nodeEnv !== 'test' && nodeEnv !== 'production') {
     throw new ConfigError('NODE_ENV must be development, test or production');
   }
+  if (nodeEnv === 'production') assertNoPlaceholders(env);
   const rawUrl = env.APP_DATABASE_URL;
   if (!rawUrl) throw new ConfigError('APP_DATABASE_URL is required');
 

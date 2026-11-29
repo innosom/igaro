@@ -23,6 +23,8 @@
   },
   "devDependencies": {
     "@igaro/db": "workspace:^",
-    "@types/pg": "^8.23.1"
+    "@types/js-yaml": "^4.0.9",
+    "@types/pg": "^8.23.1",
+    "js-yaml": "^5.5.0"
   }
 }

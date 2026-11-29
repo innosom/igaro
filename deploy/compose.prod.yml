@@ -1,0 +1,282 @@
+# iGARO production stack for ONE server (T-063). Run it through deploy/first-start.sh and deploy/update.sh, which pass
+# `--env-file deploy/.env.production`. Copy deploy/.env.production.example to deploy/.env.production and fill in every value.
+#
+# Exposure: ONLY Caddy publishes ports (80, 443). Postgres, the S3 gateway, api, worker and web have no `ports:`.
+# Networks:
+#   edge          caddy <-> web (the only path from the internet)
+#   backend       INTERNAL (no route out): web, api, worker, postgres, s3. Fixed subnet so the worker has a fixed address.
+#   egress_api    api -> external S3 (drop it, with the S3 settings, when only the bundled s3 service is used)
+#   egress_worker worker -> SMTP relay, OpenTimestamps calendars, external S3
+# The api and the worker each have their OWN egress network on purpose: they must share exactly one network (backend), so
+# the worker always reaches the api from its fixed backend address, which INTERNAL_ALLOWED_CIDRS allows (ADR 0035).
+#
+# Database roles: api = igaro_app, worker = igaro_worker (restricted, RLS applies). The owner URL exists only in the
+# one-shot `tools` service (migrations, pg-boss setup, seed), which is not part of `up`.
+name: igaro-prod
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777,size=256m
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '5'
+
+x-s3-env: &s3-env
+  S3_ENDPOINT: ${S3_ENDPOINT:?set S3_ENDPOINT}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+  S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+
+services:
+  postgres:
+    <<: *hardened
+    image: postgres:16-alpine
+    # The postgres image writes to its data directory and /var/run; it cannot run read-only without more tmpfs.
+    read_only: false
+    cap_drop: []
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-igaro_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-igaro}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Bundled S3-compatible store (Versity S3 Gateway, POSIX backend). Optional: it only starts with the `bundled-s3`
+  # profile (COMPOSE_PROFILES=bundled-s3 in the env file). For an external S3 leave the profile off and set S3_ENDPOINT
+  # to its https URL.
+  s3:
+    <<: *hardened
+    profiles: [bundled-s3]
+    image: versity/versitygw:v1.0.18
+    # Same flags as the dev stack (the images' environment variable names differ between releases).
+    command: ['--access', '${S3_ACCESS_KEY:?set S3_ACCESS_KEY}', '--secret', '${S3_SECRET_KEY:?set S3_SECRET_KEY}', '--port', ':7070', 'posix', '/data']
+    read_only: false
+    cap_drop: []
+    volumes:
+      - s3data:/data
+    networks:
+      - backend
+
+  s3-init:
+    profiles: [bundled-s3]
+    image: busybox:1.36.1
+    environment:
+      S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET}
+    command: ['/bin/sh', '-c', 'mkdir -p "/data/$$S3_BUCKET"']
+    volumes:
+      - s3data:/data
+    restart: 'no'
+    networks:
+      - backend
+
+  api:
+    <<: *hardened
+    image: igaro/app:${IGARO_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: app
+      args:
+        API_URL: http://api:4000
+    command: ['node', 'apps/api/dist/server.js']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      PORT: '4000'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Restricted login (igaro_app), never the owner. Passwords are URL-safe (first-start.sh enforces it).
+      APP_DATABASE_URL: postgresql://igaro_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-igaro}
+      # Caddy -> web -> api: two trusted hops (ADR 0003, 0026). Web is told one hop (Caddy).
+      TRUST_PROXY: ${TRUST_PROXY:?set TRUST_PROXY}
+      COOKIE_SECURE: 'true'
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY}
+      IP_HASH_KEY: ${IP_HASH_KEY:?set IP_HASH_KEY}
+      DELIVERY_PAYLOAD_KEY: ${DELIVERY_PAYLOAD_KEY:?set DELIVERY_PAYLOAD_KEY}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}
+      # Only the worker's fixed address on the backend network may call /api/v1/internal/*.
+      INTERNAL_ALLOWED_CIDRS: 172.29.57.20/32
+      AUDIT_HEAD_PUBLIC_KEYS: ${AUDIT_HEAD_PUBLIC_KEYS:?set AUDIT_HEAD_PUBLIC_KEYS}
+      ACCOUNT_MAIL_QUEUE: pgboss
+      PGBOSS_SCHEMA: ${PGBOSS_SCHEMA:-pgboss}
+      PGBOSS_SCHEMA_MODE: external
+      # http only to single-label service names on the internal network (S3 gateway, api); see docs/deploy/production.md.
+      PRIVATE_NETWORK_HTTP: 'true'
+      <<: *s3-env
+    networks:
+      backend: {}
+      egress_api: {}
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    <<: *hardened
+    image: igaro/worker:${IGARO_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: worker
+      args:
+        API_URL: http://api:4000
+    command: ['node', 'apps/worker/dist/main.js']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    # Chrome keeps its own sandbox ON (CHROME_NO_SANDBOX is refused in production). Docker's default seccomp profile blocks
+    # the user-namespace calls the sandbox needs, so this one container runs without it. It still has no capabilities,
+    # no-new-privileges, a read-only root, no published port and no route to the database owner. See docs/deploy/production.md.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      HOME: /tmp
+      # Restricted login (igaro_worker). APP_DATABASE_URL is deliberately absent.
+      WORKER_DATABASE_URL: postgresql://igaro_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-igaro}
+      PGBOSS_SCHEMA: ${PGBOSS_SCHEMA:-pgboss}
+      PGBOSS_SCHEMA_MODE: external
+      WEB_BASE_URL: https://${DOMAIN:?set DOMAIN}
+      VERIFY_BASE_URL: https://${DOMAIN:?set DOMAIN}
+      SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_FROM: ${SMTP_FROM:?set SMTP_FROM}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      DELIVERY_PAYLOAD_KEY: ${DELIVERY_PAYLOAD_KEY:?set DELIVERY_PAYLOAD_KEY}
+      AUDIT_HEAD_SIGNING_KEY: ${AUDIT_HEAD_SIGNING_KEY:?set AUDIT_HEAD_SIGNING_KEY}
+      AUDIT_HEAD_WRAP_KEY: ${AUDIT_HEAD_WRAP_KEY:?set AUDIT_HEAD_WRAP_KEY}
+      AUDIT_HEAD_KEY_ID: ${AUDIT_HEAD_KEY_ID:?set AUDIT_HEAD_KEY_ID}
+      OTS_CALENDAR_URLS: ${OTS_CALENDAR_URLS:-https://alice.btc.calendar.opentimestamps.org,https://bob.btc.calendar.opentimestamps.org,https://finney.calendar.eternitywall.com}
+      INTERNAL_API_URL: http://api:4000/api/v1
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}
+      PRIVATE_NETWORK_HTTP: 'true'
+      CHROME_PATH: /usr/bin/chromium
+      <<: *s3-env
+    networks:
+      backend:
+        ipv4_address: 172.29.57.20
+      egress_worker: {}
+
+  web:
+    <<: *hardened
+    image: igaro/app:${IGARO_VERSION:-local}
+    command: ['node', 'node_modules/next/dist/bin/next', 'start', '-H', '0.0.0.0', '-p', '3000']
+    working_dir: /repo/apps/web
+    depends_on:
+      api:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /repo/apps/web/.next/cache:uid=1000,gid=1000,mode=0755,size=256m
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      # The rewrite destination is fixed at image build time (build arg API_URL); these are runtime values.
+      API_URL: http://api:4000
+      # Exactly one proxy (Caddy) in front of web (ADR 0026).
+      WEB_TRUST_PROXY_HOPS: '1'
+      # Origin the web server may fetch signed card URLs from (ADR 0032): the S3 endpoint.
+      STORAGE_PUBLIC_ORIGIN: ${S3_ENDPOINT:?set S3_ENDPOINT}
+    networks:
+      - edge
+      - backend
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # The ONLY service with published ports. Automatic HTTPS for DOMAIN (Let's Encrypt). Ports 80 and 443 (+443/udp, HTTP/3).
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    networks:
+      - edge
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+
+  # One-shot owner tools, run on demand by first-start.sh / update.sh (`docker compose run --rm tools <command>`).
+  # The only service that holds the owner (migration) credentials. Not started by `up`.
+  tools:
+    profiles: [tools]
+    image: igaro/app:${IGARO_VERSION:-local}
+    working_dir: /repo
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-igaro_owner}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-igaro}
+      PGBOSS_SCHEMA: ${PGBOSS_SCHEMA:-pgboss}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+networks:
+  edge: {}
+  backend:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.57.0/24
+  egress_api: {}
+  egress_worker: {}
+
+volumes:
+  pgdata:
+  s3data:
+  caddy_data:
+  caddy_config:

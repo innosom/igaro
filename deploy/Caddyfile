@@ -1,0 +1,26 @@
+# Caddy: automatic HTTPS (Let's Encrypt) for one domain; everything goes to the web app, which proxies /api/v1 and
+# /i/:slug/keys.json to the private API. /api/v1/internal/* is never proxied (the web rewrite excludes it, ADR 0035).
+#
+# NO `log` directive on purpose: Caddy logs no access lines unless asked, and request paths carry secrets
+# (/v/<verification token>, /h/<holder token>, invite and reset links). Do not add access logging here.
+{
+	email {$ACME_EMAIL}
+	# Do not expose the admin API on any interface.
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		-Server
+		# Next.js sets HSTS and the per-request CSP; Caddy adds nothing that could conflict with them.
+	}
+
+	# web is the only upstream. Caddy sets X-Forwarded-For to the real client address (it trusts no upstream proxy), which
+	# is what TRUST_PROXY / WEB_TRUST_PROXY_HOPS count.
+	reverse_proxy web:3000 {
+		health_uri /login
+		health_interval 15s
+	}
+}
