@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, type AuthMe } from '@/lib/api';
 import { areaAllowed } from '@/lib/platform';
-import { Alert, linkClass } from './ui';
+import { Alert, BrandLogo, linkClass } from './ui';
 
 const PLATFORM_NAV = [{ href: '/dashboard/platform', label: 'Institutions' }];
 
@@ -53,7 +53,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto max-w-6xl px-4 py-4 md:flex md:gap-6">
       <header className="mb-4 md:w-52 md:shrink-0">
-        <p className="text-sm font-semibold tracking-widest text-slate-700">iGARO</p>
+        <BrandLogo className="mb-3 h-8 w-auto" />
         <p className="mb-1 text-base font-bold text-slate-900">{isPlatform ? 'Platform administration' : me.institution?.name}</p>
         <p className="mb-3 break-all text-xs text-slate-700">{me.user.email}</p>
         <nav aria-label="Dashboard" className="flex flex-wrap gap-2 md:flex-col md:gap-1">
@@ -66,7 +66,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                 href={n.href}
                 aria-current={current ? 'page' : undefined}
                 className={`rounded-md px-3 py-2 text-sm font-medium ${
-                  current ? 'bg-blue-800 text-white' : 'text-blue-900 underline underline-offset-2'
+                  current ? 'bg-igaro-orange text-igaro-grey font-semibold' : 'text-igaro-grey underline decoration-igaro-orange decoration-2 underline-offset-4'
                 }`}
               >
                 {n.label}

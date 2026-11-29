@@ -8,6 +8,7 @@ import {
   statusText,
   type HolderData,
 } from '../../../lib/holder';
+import { VerifiedByIgaro } from '../../../components/ui';
 import { brandCss, formatDate, isSafeSlug, visitorIp } from '../../../lib/verify';
 
 // Private holder page (ADR 0023, 0031, 0032). The token in the URL is the holder's only credential:
@@ -74,6 +75,7 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
         This page is private to you. Anyone with this link can see and download your card, so do not share it. To let
         others check your credential, share its verification page instead.
       </p>
+      <VerifiedByIgaro />
     </main>
   );
 }
