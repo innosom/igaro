@@ -1,5 +1,14 @@
 @import 'tailwindcss';
 
+/* iGARO brand (docs/brand/README.md). Orange is for fills behind grey text, never for text on white.
+   Status colours (green / red / amber) are separate and are not defined here. */
+@theme {
+  --color-igaro-orange: #fbb03c;
+  --color-igaro-grey: #4d4d4d;
+  --color-igaro-light: #f5f5f5;
+  --font-sans: var(--font-montserrat), ui-sans-serif, system-ui, 'Segoe UI', Arial, sans-serif;
+}
+
 :root {
   color-scheme: light;
 }

@@ -15,6 +15,8 @@ import {
   type VerifyData,
 } from '../../../lib/verify';
 
+import { VerifiedByIgaro } from '../../../components/ui';
+
 // Rendered on the server per request: the result is visible without JavaScript and never cached.
 export const dynamic = 'force-dynamic';
 
@@ -78,6 +80,7 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
       <p className="mt-8 text-sm text-slate-700">
         Verify only at this iGARO address. A credential number printed on a card is never a way to look it up.
       </p>
+      <VerifiedByIgaro />
     </main>
   );
 }

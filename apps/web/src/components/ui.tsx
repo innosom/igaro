@@ -1,9 +1,24 @@
 import type { ReactNode } from 'react';
 
+/** The iGARO logo, served from the app itself (/igaro-logo.png, 1623x409). Min 24px tall (docs/brand). */
+export function BrandLogo({ className = 'h-8 w-auto' }: { className?: string }) {
+  return <img src="/igaro-logo.png" alt="iGARO" width={1623} height={409} className={className} />;
+}
+
+/** Small "Verification service by iGARO" mark (neutral wording: shown on every outcome, so it must never say "Verified") for the public verification and holder footers (iGARO brand, not the institution's). */
+export function VerifiedByIgaro() {
+  return (
+    <footer className="mt-8 flex items-center gap-2 border-t border-slate-300 pt-4 text-sm text-slate-700">
+      <span>Verification service by</span>
+      <BrandLogo className="h-6 w-auto" />
+    </footer>
+  );
+}
+
 export function AuthShell({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-8">
-      <p className="mb-2 text-sm font-semibold tracking-widest text-slate-700">iGARO</p>
+      <BrandLogo className="mb-6 h-10 w-auto" />
       <h1 className="mb-6 text-2xl font-bold text-slate-900">{title}</h1>
       <div className="rounded-lg border border-slate-300 bg-white p-5 shadow-sm">{children}</div>
     </main>
@@ -65,7 +80,7 @@ export function SubmitButton({ busy, children }: { busy: boolean; children: Reac
       type="submit"
       disabled={busy}
       aria-disabled={busy}
-      className="w-full rounded-md bg-blue-800 px-4 py-3 text-base font-semibold text-white hover:bg-blue-900 disabled:opacity-60"
+      className="w-full rounded-md bg-igaro-orange px-4 py-3 text-base font-semibold text-igaro-grey hover:brightness-95 disabled:opacity-60"
     >
       {busy ? 'Please wait...' : children}
     </button>
