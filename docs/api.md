@@ -74,6 +74,15 @@ Illegal transitions return 409. Idempotency-Key header supported on issue.
 
 All IA only, `Cache-Control: no-store`.
 
+## Health and readiness (no session, no rate limit, `Cache-Control: no-store`)
+| GET /health | `200 {status:"ok"}`: the process is up (liveness; container healthcheck) |
+| GET /ready | `200 {status:"ready", checks:{database, queue}}` or `503 {status:"unavailable", checks}` (readiness; for an external uptime monitor). `database` is `ok` or `fail` (a `SELECT 1` on the API's pool). `queue` is `ok` or `fail` (a read of the pg-boss queue table with the API's enqueue-only login), or `not_configured` when `ACCOUNT_MAIL_QUEUE` is not `pgboss` (not a failure). Each probe is cut off after 2 s and concurrent requests share one probe. The body holds only these fixed words: no host, URL, version, error text or secret. |
+
+Implemented (T-065, ADR 0047): `/ready` is public through the web proxy like `/health`.
+
+## Ops alerts (not an endpoint)
+With `OPS_ALERT_EMAIL` set (api and worker), the worker emails that address through its SMTP transport when verification returns VERIFICATION_FAILED, a card fails its integrity check (`GET /credentials/:id/card.*` or `GET /holder/:token/card.*`), or a worker job fails its last retry. The mail holds internal ids only (institution, credential, queue, job), never a token, salt, payload, holder data or IP, and at most one email is sent per credential (per queue when no credential is known) per hour, whatever the kind. A compromised key does not alert (a known condition). Unset = the structured error log line only, as before. The request path never waits for the alert and never fails because of it.
+
 ## Public (rate limited per IP and per token)
 | GET /verify/:verificationToken | `{result: VERIFIED|VALID_WITH_WARNING|SUSPENDED|REVOKED|SUPERSEDED|EXPIRED|NOT_FOUND|VERIFICATION_FAILED, institution, holder (per publicFields), type, status, issuedAt, expiresAt, supersededBy?, proof:{signedBy, kid, anchorStatus}}` |
 | GET /verify/:verificationToken/credential.json | `{payload, dataHash, signature, kid, publicKeysUrl}` for verify-cli |

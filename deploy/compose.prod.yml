@@ -111,6 +111,8 @@ services:
       COOKIE_SECURE: 'true'
       MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY}
       IP_HASH_KEY: ${IP_HASH_KEY:?set IP_HASH_KEY}
+      # Same value as the worker's. Empty = integrity failures are logged only (T-065, ADR 0047).
+      OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
       DELIVERY_PAYLOAD_KEY: ${DELIVERY_PAYLOAD_KEY:?set DELIVERY_PAYLOAD_KEY}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}
       # Only the worker's fixed address on the backend network may call /api/v1/internal/*.
@@ -169,6 +171,8 @@ services:
       SMTP_FROM: ${SMTP_FROM:?set SMTP_FROM}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      # Empty = ops alerts are logged only (T-065, ADR 0047).
+      OPS_ALERT_EMAIL: ${OPS_ALERT_EMAIL:-}
       DELIVERY_PAYLOAD_KEY: ${DELIVERY_PAYLOAD_KEY:?set DELIVERY_PAYLOAD_KEY}
       AUDIT_HEAD_SIGNING_KEY: ${AUDIT_HEAD_SIGNING_KEY:?set AUDIT_HEAD_SIGNING_KEY}
       AUDIT_HEAD_WRAP_KEY: ${AUDIT_HEAD_WRAP_KEY:?set AUDIT_HEAD_WRAP_KEY}

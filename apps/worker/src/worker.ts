@@ -35,6 +35,14 @@ import {
   IMPORT_BATCH_QUEUE_OPTIONS,
   InvalidImportBatchJobError,
 } from './import-batch-job.js';
+import { createOpsAlertHandler } from './ops-alert.js';
+import {
+  enqueueOpsAlert,
+  InvalidOpsAlertJobError,
+  OPS_ALERT_QUEUE,
+  OPS_ALERT_QUEUE_OPTIONS,
+  type OpsAlertJob,
+} from './ops-alert-job.js';
 import { failImportBatch, HttpImportApi, runImportBatch, type ImportBatchDeps } from './import-batch.js';
 
 export interface WorkerHandle {
@@ -63,6 +71,18 @@ export interface StartWorkerOptions {
   holderDelivery?: Pick<HolderDeliveryDeps, 'pool' | 'key' | 'assumeRole'>;
   /** import.batch (T-044, ADR 0034). Omitted = the job is not registered. */
   importBatch?: Omit<ImportBatchDeps, 'logger'>;
+  /**
+   * ops.alert (T-065, ADR 0047). `to` is OPS_ALERT_EMAIL; `pool` reads the pg-boss job table for the rolling one-hour
+   * dedupe. Omitted = no alert email: failures are only logged (as before).
+   */
+  opsAlert?: { to: string; pool: pg.Pool };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A UUID field of a job's data, or undefined. Nothing else of the data is ever read for an alert. */
+function idField(data: unknown, field: 'institutionId' | 'credentialId'): string | undefined {
+  const v = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)[field] : undefined;
+  return typeof v === 'string' && UUID.test(v) ? v : undefined;
 }
 
 export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandle> {
@@ -77,12 +97,78 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
   await boss.start();
   await boss.createQueue(ACCOUNT_MAIL_QUEUE, ACCOUNT_MAIL_QUEUE_OPTIONS);
 
+  // Ops alerts (T-065). A failed job alerts on its LAST attempt only ("fails repeatedly"); ids only, never job data.
+  const opsSchema = opts.schema ?? 'pgboss';
+  if (opts.opsAlert) await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
+  const alertFailedJob = async (
+    queue: string,
+    job: { id: string; data: unknown; retryCount: number; retryLimit: number },
+  ): Promise<void> => {
+    if (job.retryCount < job.retryLimit) return;
+    const alert: OpsAlertJob = {
+      kind: 'JOB_FAILED',
+      queue,
+      jobId: job.id,
+      institutionId: idField(job.data, 'institutionId'),
+      credentialId: idField(job.data, 'credentialId'),
+    };
+    logger.error(
+      { event: 'JOB_FAILED', alert: 'ops', queue, jobId: job.id, institutionId: alert.institutionId, credentialId: alert.credentialId },
+      'job failed repeatedly',
+    );
+    if (!opts.opsAlert) return;
+    try {
+      await enqueueOpsAlert(boss, alert);
+    } catch {
+      logger.error({ queue }, 'could not enqueue ops alert');
+    }
+  };
+
+  if (opts.opsAlert) {
+    const { to, pool } = opts.opsAlert;
+    const handle = createOpsAlertHandler({
+      transport: opts.mail.transport,
+      from: opts.mail.from,
+      to,
+      // Rolling one-hour rule: the producer throttle is slot-aligned, so also look at jobs that already completed.
+      recentlySent: async (key, jobId, windowSeconds) => {
+        const r = await pool.query(
+          `SELECT 1 FROM "${opsSchema}".job
+            WHERE name = $1 AND singleton_key = $2 AND id <> $3::uuid AND state = 'completed'
+              AND output->>'sent' = 'true' AND completed_on > now() - make_interval(secs => $4) LIMIT 1`,
+          [OPS_ALERT_QUEUE, key, jobId, windowSeconds],
+        );
+        return r.rows.length > 0;
+      },
+    });
+    await boss.work<unknown>(OPS_ALERT_QUEUE, { batchSize: 1, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      let result: { sent: boolean } | undefined;
+      for (const job of jobs) {
+        try {
+          const outcome = await handle(job.data, job.id);
+          logger.info({ jobId: job.id, queue: OPS_ALERT_QUEUE, outcome }, 'ops alert job done');
+          // Stored as the job output: only jobs that really sent open the one-hour window (skipped ones must not).
+          result = { sent: outcome === 'sent' };
+        } catch (err) {
+          if (err instanceof InvalidOpsAlertJobError) {
+            logger.error({ jobId: job.id, queue: OPS_ALERT_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          logger.warn({ jobId: job.id, queue: OPS_ALERT_QUEUE, retryCount: job.retryCount }, 'ops alert job failed, will retry');
+          throw err;
+        }
+      }
+      return result;
+    });
+    logger.info({ queue: OPS_ALERT_QUEUE }, 'ops alert job registered');
+  }
+
   const accountMailKey = opts.mail.key;
   if (!accountMailKey) logger.warn('DELIVERY_PAYLOAD_KEY not set: account.mail is not registered');
   const handle = accountMailKey ? createAccountMailHandler({ ...opts.mail, key: accountMailKey }) : undefined;
-  if (handle) await boss.work<unknown>(
+  if (handle) await boss.work(
     ACCOUNT_MAIL_QUEUE,
-    { batchSize: 1, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 },
+    { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 },
     async (jobs) => {
       for (const job of jobs) {
         try {
@@ -99,6 +185,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
             { jobId: job.id, queue: ACCOUNT_MAIL_QUEUE, retryCount: job.retryCount, err },
             'account mail job failed, will retry',
           );
+          await alertFailedJob(ACCOUNT_MAIL_QUEUE, job);
           throw err;
         }
       }
@@ -114,12 +201,17 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     // pg-boss schedules are keyed per queue (one schedule, one tick per cron slot). A duplicate or manual
     // run for the same UTC day is harmless: the job is idempotent per chain and day (unique constraint).
     await boss.schedule(AUDIT_DAILY_HEAD_QUEUE, cron ?? AUDIT_DAILY_HEAD_CRON, {}, { tz: 'UTC' });
-    await boss.work(AUDIT_DAILY_HEAD_QUEUE, { batchSize: 1, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+    await boss.work(AUDIT_DAILY_HEAD_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
       for (const job of jobs) {
-        const summary = await runAuditDailyHead({ ...deps, logger });
-        logger.info({ jobId: job.id, queue: AUDIT_DAILY_HEAD_QUEUE }, 'audit head job done');
-        // Fail (and retry with backoff) when any chain failed; completed chains are skipped next time.
-        if (summary.failures > 0) throw new Error(`audit head run had ${summary.failures} failure(s)`);
+        try {
+          const summary = await runAuditDailyHead({ ...deps, logger });
+          logger.info({ jobId: job.id, queue: AUDIT_DAILY_HEAD_QUEUE }, 'audit head job done');
+          // Fail (and retry with backoff) when any chain failed; completed chains are skipped next time.
+          if (summary.failures > 0) throw new Error(`audit head run had ${summary.failures} failure(s)`);
+        } catch (err) {
+          await alertFailedJob(AUDIT_DAILY_HEAD_QUEUE, job);
+          throw err;
+        }
       }
     });
     logger.info({ queue: AUDIT_DAILY_HEAD_QUEUE }, 'audit head job registered');
@@ -129,7 +221,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     const deps: CardRenderDeps = { ...opts.cardRender, logger };
     await boss.createQueue(CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS);
     // One render at a time: each job starts a browser, and 500-card imports must not exhaust memory.
-    await boss.work<unknown>(CARD_RENDER_QUEUE, { batchSize: 1, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+    await boss.work(CARD_RENDER_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
       for (const job of jobs) {
         try {
           const outcome = await runCardRender(deps, job.data);
@@ -140,6 +232,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
             continue;
           }
           logger.warn({ jobId: job.id, queue: CARD_RENDER_QUEUE, retryCount: job.retryCount, err }, 'card render job failed, will retry');
+          await alertFailedJob(CARD_RENDER_QUEUE, job);
           throw err;
         }
       }
@@ -156,7 +249,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       logger,
     };
     await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
-    await boss.work<unknown>(HOLDER_DELIVERY_QUEUE, { batchSize: 1, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+    await boss.work(HOLDER_DELIVERY_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
       for (const job of jobs) {
         try {
           // Only ids and outcome are logged: never job.data (sealed token and recipient).
@@ -171,6 +264,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
             continue;
           }
           logger.warn({ jobId: job.id, queue: HOLDER_DELIVERY_QUEUE, retryCount: job.retryCount, err }, 'holder delivery job failed, will retry');
+          await alertFailedJob(HOLDER_DELIVERY_QUEUE, job);
           throw err;
         }
       }
@@ -197,6 +291,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
             await failImportBatch(deps, job.data).catch(() => logger.error({ jobId: job.id, queue: IMPORT_BATCH_QUEUE }, 'could not mark import batch failed'));
           }
           logger.warn({ jobId: job.id, queue: IMPORT_BATCH_QUEUE, retryCount: job.retryCount, err }, 'import batch job failed');
+          await alertFailedJob(IMPORT_BATCH_QUEUE, job);
           throw err;
         }
       }
@@ -211,6 +306,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       await opts.auditHead?.pool.end();
       await opts.cardRender?.pool.end();
       await opts.holderDelivery?.pool.end();
+      await opts.opsAlert?.pool.end();
       logger.info('worker stopped');
     },
   };
@@ -232,6 +328,7 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
   if (!cr) logger.warn('S3_* or CHROME_PATH not set: card.render is not registered');
   const hd = config.holderDelivery;
   if (!hd) logger.warn('DELIVERY_PAYLOAD_KEY not set: email.deliver is not registered');
+  if (!config.opsAlertEmail) logger.warn('OPS_ALERT_EMAIL not set: ops alerts are logged only');
   const ib = config.importBatch;
   if (!ib) logger.warn('INTERNAL_API_URL/INTERNAL_API_TOKEN or S3_* not set: import.batch is not registered');
   return startWorker({
@@ -240,6 +337,9 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
     logger,
     schemaMode: config.pgbossSchemaMode,
     mail: { transport, from: config.smtp.from, webBaseUrl: config.webBaseUrl, ...(hd ? { key: hd.key } : {}) },
+    ...(config.opsAlertEmail
+      ? { opsAlert: { to: config.opsAlertEmail, pool: new pg.Pool({ connectionString: config.databaseUrl, max: 1 }) } }
+      : {}),
     ...(hd ? { holderDelivery: { pool: new pg.Pool({ connectionString: config.databaseUrl, max: 2 }), key: hd.key } } : {}),
     ...(ib
       ? { importBatch: { api: new HttpImportApi({ baseUrl: ib.apiUrl, token: ib.token }), storage: new S3WorkerStorage(ib.s3) } }

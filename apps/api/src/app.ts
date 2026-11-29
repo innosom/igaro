@@ -5,7 +5,7 @@ import { AccountService } from './account.js';
 import { DEFAULT_RATE_LIMIT, type Config } from './config.js';
 import type { Db } from './db.js';
 import { AppError, RateLimitedError } from './errors.js';
-import type { AccountMailQueue, CardRenderQueue, HolderDeliveryQueue, ImportBatchQueue } from './notifications.js';
+import type { AccountMailQueue, CardRenderQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
 import { registerCredentialImport } from './credential-import-routes.js';
 import type { ImportLimits, ImportRateLimit } from './credential-import.js';
 import { registerInternalImport } from './import-internal.js';
@@ -24,6 +24,7 @@ import type { ObjectStorage } from './storage.js';
 import { PublicLookupService, registerHolderView, registerPublicKeys } from './public-lookups.js';
 import { VerifyService, registerVerify } from './verify.js';
 import { hashIp, loggerOptions } from './logging.js';
+import { registerReady } from './ready.js';
 
 // Safe defaults when a caller (tests) does not pass cookie/session config: Secure cookie, 1 h idle, 12 h max.
 const DEFAULT_COOKIE: Config['cookie'] = {
@@ -54,6 +55,13 @@ export interface BuildAppOptions {
   holderDelivery?: HolderDeliveryQueue;
   /** Import batch jobs (T-043, ADR 0033). Omitted = the batch stays PENDING. */
   importBatch?: ImportBatchQueue;
+  /** Ops alert emails (T-065, ADR 0047). Omitted = integrity failures are logged only. */
+  opsAlerts?: OpsAlertQueue;
+  /**
+   * Readiness probe for the job queue (GET /ready). Resolves when the queue answers, rejects otherwise. Omitted = the
+   * queue is not configured (reported as "not_configured", not a failure).
+   */
+  queueCheck?: () => Promise<void>;
   /** Overrides for import limits and the per-institution import rate limit (tests). */
   importLimits?: Partial<ImportLimits>;
   importRateLimit?: ImportRateLimit;
@@ -118,7 +126,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   );
 
   const publicLookups = opts.db
-    ? new PublicLookupService({ db: opts.db, hashIp: (ip) => hashIp(ip, ipHashKey), rateLimit: opts.config.rateLimit?.verify, storage: opts.storage, log: app.log })
+    ? new PublicLookupService({ db: opts.db, hashIp: (ip) => hashIp(ip, ipHashKey), rateLimit: opts.config.rateLimit?.verify, storage: opts.storage, log: app.log, opsAlerts: opts.opsAlerts })
     : undefined;
   // Public keys live at the site root (/i/:slug/keys.json), outside /api/v1 (ADR 0023).
   if (publicLookups) registerPublicKeys(app, publicLookups);
@@ -126,6 +134,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   await app.register(
     async (api) => {
       api.get('/health', async () => ({ status: 'ok' }));
+      registerReady(api, opts.db, opts.queueCheck);
       if (opts.db) {
         const account = new AccountService(opts.db, {
           queue: opts.accountMail,
@@ -193,7 +202,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
             log: app.log,
           });
         }
-        registerCardEndpoints(api, { db: opts.db, storage: opts.storage, log: app.log });
+        registerCardEndpoints(api, { db: opts.db, storage: opts.storage, log: app.log, opsAlerts: opts.opsAlerts });
         registerCredentialQueries(api, new CredentialQueryService(opts.db, opts.config.auditHeadPublicKeys ?? {}));
         registerVerify(
           api,
@@ -203,6 +212,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
             log: app.log,
             hashIp: (ip) => hashIp(ip, ipHashKey),
             rateLimit: opts.config.rateLimit?.verify,
+            opsAlerts: opts.opsAlerts,
           }),
         );
         if (publicLookups) registerHolderView(api, publicLookups);

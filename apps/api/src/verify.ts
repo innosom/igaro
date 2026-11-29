@@ -13,6 +13,8 @@ import { DEFAULT_VERIFY_LIMIT } from './config.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
 import { PgRateLimiter } from './rate-limit.js';
 import type { ObjectStorage } from './storage.js';
+import type { OpsAlertQueue } from './notifications.js';
+import { raiseOpsAlert } from './ops-alert.js';
 
 export interface VerifyRateLimit {
   /** Requests per client IP (hashed) per window. */
@@ -64,6 +66,8 @@ export interface VerifyContext {
   log: FastifyBaseLogger;
   hashIp: (ip: string | undefined) => string | undefined;
   rateLimit?: VerifyRateLimit | undefined;
+  /** Ops alert email on VERIFICATION FAILED (T-065). Omitted = log only. */
+  opsAlerts?: OpsAlertQueue | undefined;
   now?: () => Date;
 }
 
@@ -199,6 +203,12 @@ export class VerifyService {
         },
         'verification integrity failure',
       );
+      // Email via the worker when OPS_ALERT_EMAIL is set (T-065): ids only, not awaited, never fails the request.
+      raiseOpsAlert(this.ctx.opsAlerts, this.ctx.log, {
+        kind: 'VERIFICATION_FAILED',
+        institutionId: loaded.cred.institution_id,
+        credentialId: loaded.cred.id,
+      });
     }
     // After the alert (T-054): a limiter failure or refusal must never suppress the ops alert.
     if (outcome.result === 'NOT_FOUND' || outcome.result === 'VERIFICATION_FAILED') await this.noteMiss(token);

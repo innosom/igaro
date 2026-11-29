@@ -251,7 +251,19 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production logs
 
 (Alias it: `alias igaro='docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production'`.)
 
-- Health: `https://DOMAIN/api/v1/health` (liveness). Point an external uptime monitor at it. A readiness endpoint arrives with T-065.
+- Health: `https://DOMAIN/api/v1/health` is liveness (the API process is up). `https://DOMAIN/api/v1/ready` is readiness: 200 only
+  when the database and the job queue both answer, otherwise 503; the body is fixed words with no secrets. Point an external
+  uptime monitor at `/ready` (alert on anything but 200). The worker has no endpoint: if it is down, jobs wait in the queue
+  and `docker compose ... ps` shows it.
+- Ops alert emails: set `OPS_ALERT_EMAIL` in `deploy/.env.production` (one address; empty = log only) and run
+  `igaro up -d api worker`. You get one email when a credential fails its integrity check on verification or when its card is
+  served (this means the stored row no longer matches its signature: treat it as an incident, compare with a backup and
+  look at the audit log), or when a background job (cards, mail, imports, the daily audit head) fails its last retry. The
+  mail has internal ids only and at most one per credential per hour. It uses the same SMTP settings as holder mail, so a
+  broken SMTP relay cannot alert you: monitor `/ready` from outside as well. The same events are always logged
+  (`alert: "ops"` lines in `logs api worker`).
+- The queue schema must be provisioned by the current release before the api or worker start (`pnpm db:pgboss`, which
+  `update.sh` runs): the new `ops.alert` queue is created there, and `/ready` reports `queue: fail` on an unprovisioned schema.
 - Certificates renew automatically; keep ports 80 and 443 open. State is in the `caddy_data` volume.
 - Data lives in the volumes `pgdata` and `s3data` (and `caddy_data`). `docker compose down` keeps them; `down -v` **deletes them**.
 - Add a second institution admin or reset the platform admin password through the dashboard, not the seed (the seed never
@@ -260,7 +272,7 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production logs
 
 ## Not covered here
 
-Alert emails and `/api/v1/ready` (T-065); several servers, a managed database or a CDN. The
+Several servers, a managed database or a CDN. The
 file keeps to what one server needs.
 
 ## Checking the files without a server

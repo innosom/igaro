@@ -5,7 +5,7 @@
 //
 // The contract lives in @igaro/worker (producer and consumer share it; the worker never imports the API,
 // so there is no cycle). It is re-exported here so API code keeps importing from './notifications.js'.
-import type { AccountMailJob, AccountMailQueue } from '@igaro/worker/producer';
+import type { AccountMailJob, AccountMailQueue, OpsAlertJob, OpsAlertQueue } from '@igaro/worker/producer';
 
 // Type-only on purpose: the runtime producer is loaded lazily by server.ts (only when the pg-boss
 // driver is configured), so tests and the default no-op path never load pg-boss.
@@ -84,6 +84,22 @@ export class MemoryImportBatchQueue implements ImportBatchQueue {
   async enqueue(job: { institutionId: string; batchId: string }): Promise<void> {
     if (this.fail) throw new Error('queue unavailable');
     this.jobs.push({ institutionId: job.institutionId, batchId: job.batchId });
+  }
+}
+
+/**
+ * Ops alert emails (T-065, ADR 0047). Ids only (institution, credential): never a token, salt, payload or IP.
+ * Dedupe (one email per credential per hour) happens in the queue and the worker, not here.
+ */
+export type { OpsAlertJob, OpsAlertQueue } from '@igaro/worker/producer';
+
+/** Records alerts in memory for tests; `fail` makes enqueue reject. */
+export class MemoryOpsAlertQueue implements OpsAlertQueue {
+  readonly jobs: OpsAlertJob[] = [];
+  fail = false;
+  async enqueue(job: OpsAlertJob): Promise<void> {
+    if (this.fail) throw new Error('queue unavailable');
+    this.jobs.push({ ...job });
   }
 }
 

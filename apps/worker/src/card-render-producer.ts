@@ -8,6 +8,8 @@ import { HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS } from './holder-d
 import { PgBossHolderDeliveryQueue } from './holder-delivery-producer.js';
 import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-job.js';
 import { PgBossImportBatchQueue } from './import-batch-producer.js';
+import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
+import { PgBossOpsAlertQueue } from './ops-alert-producer.js';
 import {
   CARD_RENDER_QUEUE,
   CARD_RENDER_QUEUE_OPTIONS,
@@ -36,6 +38,10 @@ export interface ConnectedProducerQueues {
   importBatch: PgBossImportBatchQueue;
   /** Present only when a delivery payload key was given (ADR 0030). */
   holderDelivery: PgBossHolderDeliveryQueue | undefined;
+  /** Ops alert emails (T-065, ADR 0047). Ids only. */
+  opsAlert: PgBossOpsAlertQueue;
+  /** Readiness probe: resolves when the queue schema answers, rejects otherwise. Reads only the queue table (enqueue grants suffice). */
+  ping(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -66,6 +72,7 @@ export async function connectProducerQueues(opts: {
     await boss.createQueue(ACCOUNT_MAIL_QUEUE, ACCOUNT_MAIL_QUEUE_OPTIONS);
     await boss.createQueue(CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS);
     await boss.createQueue(IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS);
+    await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
     if (opts.deliveryKey) await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
   }
   return {
@@ -73,6 +80,11 @@ export async function connectProducerQueues(opts: {
     cardRender: new PgBossCardRenderQueue(boss),
     importBatch: new PgBossImportBatchQueue(boss),
     holderDelivery: opts.deliveryKey ? new PgBossHolderDeliveryQueue(boss, opts.deliveryKey) : undefined,
+    opsAlert: new PgBossOpsAlertQueue(boss),
+    ping: async () => {
+      // A SELECT on the queue table: needs the schema installed and reachable, and nothing beyond enqueue grants.
+      if (!(await boss.getQueue(CARD_RENDER_QUEUE))) throw new Error('queue not provisioned');
+    },
     stop: () => boss.stop({ graceful: true, timeout: 5000 }),
   };
 }

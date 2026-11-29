@@ -79,6 +79,11 @@ export interface WorkerConfig {
    * no database grant for imports: all writes go through the API, the only component that signs.
    */
   importBatch: { s3: S3Config; apiUrl: string; token: string } | undefined;
+  /**
+   * OPS_ALERT_EMAIL (T-065, ADR 0047): where ops alert mail goes (verification integrity failure, card integrity failure,
+   * a job failing repeatedly). Unset = alerts are logged only.
+   */
+  opsAlertEmail: string | undefined;
 }
 
 type Env = Record<string, string | undefined>;
@@ -186,7 +191,18 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
     cardRender: parseCardRender(env, nodeEnv),
     holderDelivery: parseHolderDelivery(env, nodeEnv),
     importBatch: parseImportBatch(env, nodeEnv),
+    opsAlertEmail: parseOpsAlertEmail(env),
   };
+}
+
+export function parseOpsAlertEmail(env: Env): string | undefined {
+  const raw = env.OPS_ALERT_EMAIL?.trim();
+  if (!raw) return undefined;
+  if (PLACEHOLDER.test(raw)) throw new ConfigError('OPS_ALERT_EMAIL looks like a placeholder');
+  if (raw.length > 320 || !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(raw)) {
+    throw new ConfigError('OPS_ALERT_EMAIL must be a single email address');
+  }
+  return raw;
 }
 
 function parseSchemaMode(raw: string | undefined, nodeEnv: string): PgbossSchemaMode {
