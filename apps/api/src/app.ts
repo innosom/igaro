@@ -12,6 +12,7 @@ import { registerInternalImport } from './import-internal.js';
 import { registerCardEndpoints } from './card-endpoints.js';
 import { AuthService } from './auth.js';
 import { registerAuth } from './auth-routes.js';
+import { SessionAdminService, registerSessionAdmin } from './sessions-admin.js';
 import { InstitutionService, registerInstitutions } from './institutions.js';
 import { SigningKeyService, registerSigningKeys, type KeyChangeRateLimit } from './signing-keys.js';
 import { DEFAULT_LOGO_MAX_BYTES, registerInstitutionProfile } from './institution-profile.js';
@@ -141,15 +142,17 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           tokenTtl: opts.config.tokenTtl,
           log: app.log,
         });
-        registerAuth(
+        const authSvc = new AuthService(opts.db, {
+          cookie: opts.config.cookie ?? DEFAULT_COOKIE,
+          session: opts.config.session ?? DEFAULT_SESSION,
+          hashIp: (ip) => hashIp(ip, ipHashKey),
+        });
+        registerAuth(api, authSvc, account, opts.config.rateLimit ?? DEFAULT_RATE_LIMIT);
+        registerSessionAdmin(
           api,
-          new AuthService(opts.db, {
-            cookie: opts.config.cookie ?? DEFAULT_COOKIE,
-            session: opts.config.session ?? DEFAULT_SESSION,
-            hashIp: (ip) => hashIp(ip, ipHashKey),
-          }),
-          account,
-          opts.config.rateLimit ?? DEFAULT_RATE_LIMIT,
+          new SessionAdminService(opts.db, { hashIp: (ip) => hashIp(ip, ipHashKey) }),
+          app.log,
+          () => authSvc.clearCookie(),
         );
         registerInstitutions(
           api,

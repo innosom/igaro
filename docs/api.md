@@ -9,7 +9,9 @@ Conventions: JSON; session via httpOnly Secure cookie; mutating requests require
 | POST /auth/logout | any | |
 | GET /auth/me | any | user, role, institution |
 | POST /auth/invites/accept | invitee | token + new password |
-| POST /auth/password-reset | anyone | two modes: `{email}` request (always 202), `{token,password}` confirm |
+| POST /auth/password-reset | anyone | two modes: `{email}` request (always 202), `{token,password}` confirm; confirm deletes ALL of the user's sessions |
+| POST /auth/sessions/revoke-all | IA | "Sign out everywhere": body `{password}` (re-entry; 400 `PASSWORD_REQUIRED`, 403 `PASSWORD_INVALID`, 429 per-user limit 10/h). Deletes all of the caller's own sessions including the current one, clears the cookie, audited as `sessions.revoked_all` (metadata `{count, targetUserId}`). 200 `{revoked}` |
+| POST /users/:id/sessions/revoke | PA | ends all sessions of an institution admin by user id; unknown id, non-admin or platform user target: 404. Audited as `sessions.revoked_by_platform` on the target institution's chain (actor = platform user; metadata `{count, targetUserId}`). 200 `{revoked}` |
 
 ## Institutions (PA)
 | GET /institutions | list; `?limit` (1-200, default 50) and `?cursor`; returns `{items:[{id,name,slug,status,createdAt,updatedAt,activeKid}], nextCursor}` (ordered by creation; `nextCursor` null on the last page) |
