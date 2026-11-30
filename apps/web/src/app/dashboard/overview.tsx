@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, Stats } from '@/lib/dash-types';
-import { Card, Loading, PageTitle, StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
+import { Card, Loading,StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { linkClass } from '@/components/ui';
 

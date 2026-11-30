@@ -2,6 +2,7 @@
 // The Content-Security-Policy is per-request (nonce) and set in src/proxy.ts.
 import process from 'node:process';
 import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 
 const pkgVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
