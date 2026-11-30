@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
-/** The iGARO logo, served from the app itself (/igaro-logo.png, 1623x409). Min 24px tall (docs/brand). */
+/** The iGARO logo, served from the app itself (/igaro-logo.png, 2000x520). Min 24px tall (docs/brand). */
 export function BrandLogo({ className = 'h-8 w-auto' }: { className?: string }) {
-  return <img src="/igaro-logo.png" alt="iGARO" width={1623} height={409} className={className} />;
+  return <img src="/igaro-logo.png" alt="iGARO" width={2000} height={520} className={`object-contain ${className}`} />;
 }
 
 /** Small "Verification service by iGARO" mark (neutral wording: shown on every outcome, so it must never say "Verified") for the public verification and holder footers (iGARO brand, not the institution's). */
@@ -18,7 +18,7 @@ export function VerifiedByIgaro() {
 export function AuthShell({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-8">
-      <BrandLogo className="mb-6 h-10 w-auto" />
+      <BrandLogo className="mb-6 h-10 w-auto self-start" />
       <h1 className="mb-6 text-2xl font-bold text-slate-900">{title}</h1>
       <div className="rounded-lg border border-slate-300 bg-white p-5 shadow-sm">{children}</div>
     </main>
