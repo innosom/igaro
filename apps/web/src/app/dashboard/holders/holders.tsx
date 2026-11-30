@@ -125,7 +125,7 @@ export function HoldersView() {
             </div>
           </form>
           {editing !== 'new' && (
-            <div className="mt-4 border-t border-slate-300 pt-4">
+            <div className="mt-4 border-t border-line pt-4">
               <FilePicker
                 id="photo"
                 label={editing.hasPhoto ? 'Replace photo (PNG or JPEG, max 2 MB)' : 'Upload photo (PNG or JPEG, max 2 MB)'}

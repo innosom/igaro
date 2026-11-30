@@ -19,12 +19,13 @@ import {
   type ReadyState,
 } from '@/lib/shell';
 import { ICON_SIZE, Icon, IconButton } from './icons';
-import { Alert, linkClass } from './ui';
+import { ThemeSwitch } from './theme';
+import { Alert, btnBase, btnKind, linkClass } from './ui';
 
 const DOT: Record<ReadyState, string> = {
-  checking: 'bg-slate-500',
-  running: 'bg-green-700',
-  problem: 'bg-red-700',
+  checking: 'bg-muted',
+  running: 'bg-ok',
+  problem: 'bg-bad',
 };
 
 function storage(): Storage | undefined {
@@ -98,8 +99,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           href={n.href}
           aria-current={current ? 'page' : undefined}
           title={collapsed ? n.label : undefined}
-          className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-sm text-igaro-grey hover:bg-igaro-light ${
-            current ? 'bg-[#FEEBCB] font-semibold' : 'font-medium'
+          className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-sm text-ink hover:bg-subtle ${
+            current ? 'bg-nav-active font-semibold' : 'font-medium'
           }`}
         >
           <Icon name={n.icon} size={ICON_SIZE.row} />
@@ -110,8 +111,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex h-dvh flex-col bg-igaro-light text-slate-900">
-      <header className="flex h-16 shrink-0 items-center gap-2 bg-igaro-orange px-3 text-igaro-grey md:gap-4 md:px-4">
+    <div className="flex h-dvh flex-col bg-page text-ink">
+      <header className="topbar flex h-16 shrink-0 items-center gap-2 bg-igaro-orange px-3 text-igaro-grey md:gap-4 md:px-4">
         <IconButton
           icon="menu"
           label="Menu"
@@ -138,6 +139,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <span className="sr-only md:not-sr-only">Help</span>
           <span className="sr-only">(opens in a new tab)</span>
         </a>
+        <ThemeSwitch />
         <AccountMenu
           email={me.user.email}
           onDone={() => router.replace('/login')}
@@ -155,7 +157,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         )}
         <aside
           id="sidebar"
-          className={`fixed bottom-8 left-0 top-16 z-30 flex w-72 flex-col overflow-y-auto border-r border-slate-300 bg-white p-3 transition-transform md:static md:z-auto md:translate-x-0 md:transition-none ${
+          className={`fixed bottom-8 left-0 top-16 z-30 flex w-72 flex-col overflow-y-auto border-r border-line bg-panel p-3 transition-transform md:static md:z-auto md:translate-x-0 md:transition-none ${
             drawer ? 'translate-x-0' : '-translate-x-full'
           } ${collapsed ? 'md:w-[72px]' : 'md:w-[280px]'} md:shrink-0`}
         >
@@ -163,7 +165,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <ul className="space-y-1">{groups.main.map(link)}</ul>
             {groups.settings.length > 0 && (
               <>
-                <hr className="my-3 border-slate-300" />
+                <hr className="my-3 border-line" />
                 <ul aria-label="Settings" className="space-y-1">
                   {groups.settings.map(link)}
                 </ul>
@@ -175,7 +177,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             onClick={toggleCollapsed}
             aria-pressed={collapsed}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="mt-3 hidden items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-igaro-grey hover:bg-igaro-light md:flex"
+            className="mt-3 hidden items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-ink hover:bg-subtle md:flex"
           >
             <Icon name="collapse" size={ICON_SIZE.row} className={collapsed ? 'rotate-180' : ''} />
             <span className={collapsed ? 'sr-only' : ''}>{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</span>
@@ -199,9 +201,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-slate-300 bg-white px-3 text-xs text-slate-800">
+      <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-line bg-panel px-3 text-xs text-ink">
         <span role="status" className="flex items-center gap-1.5">
-          <Icon name="status" size={16} className="text-igaro-grey" />
+          <Icon name="status" size={16} className="text-muted" />
           <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${DOT[ready]}`} />
           {READY_LABEL[ready]}
         </span>
@@ -227,7 +229,7 @@ function SearchBox({ onGo }: { onGo: (href: string) => void }) {
         Search credentials by number or holder name
       </label>
       <div className="relative w-full">
-        <Icon name="search" size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-igaro-grey" />
+        <Icon name="search" size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
         <input
           id="shell-search"
           type="search"
@@ -235,7 +237,7 @@ function SearchBox({ onGo }: { onGo: (href: string) => void }) {
           maxLength={100}
           onChange={(e) => setText(e.target.value)}
           placeholder="Search credentials"
-          className="w-full rounded-md border border-igaro-grey bg-white py-2 pl-9 pr-3 text-sm text-slate-900"
+          className="w-full rounded-md border border-line-strong bg-panel py-2 pl-9 pr-3 text-sm text-ink"
         />
       </div>
     </form>
@@ -297,23 +299,23 @@ function AccountMenu({ email, onDone }: { email: string; onDone: () => void }) {
         <span className="sr-only">Account menu</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1 w-72 rounded-md border border-slate-300 bg-white p-3 text-sm text-slate-900 shadow-lg">
-          <p className="mb-1 text-xs text-slate-700">Signed in as</p>
+        <div className="absolute right-0 top-full z-40 mt-1 w-72 rounded-md border border-line bg-panel p-3 text-sm text-ink shadow-lg">
+          <p className="mb-1 text-xs text-muted">Signed in as</p>
           <p className="mb-3 break-all font-semibold">{email}</p>
-          <button type="button" onClick={signOut} className="mb-2 w-full rounded-md border border-slate-600 px-3 py-2 text-left font-semibold">
+          <button type="button" onClick={signOut} className="mb-2 w-full rounded-md border border-line-strong px-3 py-2 text-left font-semibold">
             Sign out
           </button>
           {!askPassword ? (
             <button
               type="button"
               onClick={() => setAskPassword(true)}
-              className="w-full rounded-md border border-slate-600 px-3 py-2 text-left font-semibold"
+              className="w-full rounded-md border border-line-strong px-3 py-2 text-left font-semibold"
             >
               Sign out everywhere
             </button>
           ) : (
             <form onSubmit={everywhere}>
-              <p className="mb-2 text-xs text-slate-700">Enter your password to end all your sessions on every device.</p>
+              <p className="mb-2 text-xs text-muted">Enter your password to end all your sessions on every device.</p>
               {error && <Alert kind="error">{error}</Alert>}
               <label htmlFor="revoke-password" className="mb-1 block font-medium">
                 Password
@@ -326,12 +328,12 @@ function AccountMenu({ email, onDone }: { email: string; onDone: () => void }) {
                 autoFocus
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="mb-2 block w-full rounded-md border border-slate-500 px-3 py-2"
+                className="mb-2 block w-full rounded-md border border-line-strong px-3 py-2"
               />
               <button
                 type="submit"
                 disabled={busy || !password}
-                className="w-full rounded-md border border-red-800 bg-red-800 px-3 py-2 font-semibold text-white disabled:opacity-60"
+                className={`w-full ${btnBase} ${btnKind.danger}`}
               >
                 {busy ? 'Please wait...' : 'Sign out everywhere'}
               </button>

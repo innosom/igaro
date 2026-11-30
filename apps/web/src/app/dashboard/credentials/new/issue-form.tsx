@@ -127,7 +127,7 @@ export function IssueForm() {
                 })),
               ]}
             />
-            {errors.holder && <p className="-mt-3 mb-3 text-sm font-medium text-red-800">! {errors.holder}</p>}
+            {errors.holder && <p className="-mt-3 mb-3 text-sm font-medium text-bad">! {errors.holder}</p>}
             <Select
               id="type"
               label="Credential type"
@@ -141,7 +141,7 @@ export function IssueForm() {
                 ...types.data.items.map((t) => ({ value: t.code, label: t.name })),
               ]}
             />
-            {errors.type && <p className="-mt-3 mb-3 text-sm font-medium text-red-800">! {errors.type}</p>}
+            {errors.type && <p className="-mt-3 mb-3 text-sm font-medium text-bad">! {errors.type}</p>}
             {type && (
               <>
                 <AttributeFields

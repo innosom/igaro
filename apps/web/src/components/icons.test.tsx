@@ -110,7 +110,7 @@ describe('credential row actions', () => {
   it('colours Revoke red and nothing else', () => {
     const html = renderToStaticMarkup(<RowActions id="abc" number="IG-1" status="ACTIVE" />);
     const anchors = html.split('<a ').slice(1);
-    const red = anchors.filter((a) => a.includes('text-red-700'));
+    const red = anchors.filter((a) => a.includes('text-bad'));
     expect(red).toHaveLength(1);
     expect(red[0]).toContain('Revoke');
   });

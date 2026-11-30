@@ -12,7 +12,9 @@ import {
   Layers,
   LayoutDashboard,
   Menu,
+  Monitor,
   MoreVertical,
+  Moon,
   Palette,
   PanelLeft,
   PauseCircle,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   ScrollText,
   Search,
+  Sun,
   Upload,
   Users,
   type LucideIcon,
@@ -29,7 +32,7 @@ import type { ReactNode } from 'react';
 /**
  * The one icon set for the whole app (lucide-react, ISC, bundled: no runtime requests).
  * Outline only: 2px stroke, rounded ends, never filled or multicolour. Colour comes from `currentColor`
- * (iGARO grey #4D4D4D via `text-igaro-grey`); Revoke is the only coloured one.
+ * (iGARO grey #4D4D4D in light, near-white in dark, via `text-ink`); Revoke is the only coloured one.
  * Icons are decorative (aria-hidden): the accessible name always comes from the label beside them.
  */
 export const ICONS = {
@@ -57,6 +60,9 @@ export const ICONS = {
   reissue: RefreshCw,
   revoke: Ban,
   more: MoreVertical,
+  sun: Sun,
+  moon: Moon,
+  monitor: Monitor,
 } as const satisfies Record<string, LucideIcon>;
 
 export type AnyIcon = keyof typeof ICONS;

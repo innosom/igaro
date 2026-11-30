@@ -13,13 +13,13 @@ export interface AttributeDef {
 export function statusClass(status: string): string {
   switch (status) {
     case 'ACTIVE':
-      return 'border-green-800 bg-green-50 text-green-900';
+      return 'border-ok-line bg-ok-soft text-ok';
     case 'SUSPENDED':
-      return 'border-amber-800 bg-amber-50 text-amber-900';
+      return 'border-warn-line bg-warn-soft text-warn';
     case 'REVOKED':
-      return 'border-red-800 bg-red-50 text-red-900';
+      return 'border-bad-line bg-bad-soft text-bad';
     default:
-      return 'border-slate-600 bg-slate-50 text-slate-900';
+      return 'border-line-strong bg-subtle text-ink';
   }
 }
 

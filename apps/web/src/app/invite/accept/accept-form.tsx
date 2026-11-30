@@ -65,7 +65,7 @@ export function AcceptInviteForm() {
 
   return (
     <AuthShell title="Accept invitation">
-      <p className="mb-4 text-sm text-slate-800">Choose a password to finish setting up your account.</p>
+      <p className="mb-4 text-sm text-ink">Choose a password to finish setting up your account.</p>
       <form onSubmit={onSubmit} noValidate>
         {formError && <Alert kind="error">{formError}</Alert>}
         <Field

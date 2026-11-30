@@ -75,7 +75,7 @@ export function AuditView() {
             </Alert>
           )}
           {chain.signedHeads.mismatchedDays.length > 0 && (
-            <p className="text-sm font-medium text-red-800">
+            <p className="text-sm font-medium text-bad">
               Mismatched head days: {chain.signedHeads.mismatchedDays.join(', ')}
             </p>
           )}

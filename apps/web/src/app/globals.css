@@ -9,8 +9,142 @@
   --font-sans: var(--font-montserrat), ui-sans-serif, system-ui, 'Segoe UI', Arial, sans-serif;
 }
 
+/* Theme tokens (T-073). Raw values live in :root (light) and in the dark blocks; the Tailwind names below point at them
+   with `inline`, so a utility such as bg-panel follows the active theme. Public pages /v and /h sit outside any
+   .dark / .theme-system scope and so always keep the light values. */
 :root {
   color-scheme: light;
+  --page: #f5f5f5;
+  --panel: #ffffff;
+  --subtle: #efefef;
+  --line: #d4d4d4;
+  --line-strong: #767676;
+  --ink: #333333;
+  --muted: #595959;
+  --nav-active: #feebcb;
+  --ok: #14532d;
+  --ok-soft: #f0fdf4;
+  --ok-line: #166534;
+  --warn: #78350f;
+  --warn-soft: #fffbeb;
+  --warn-line: #92400e;
+  --bad: #991b1b;
+  --bad-soft: #fef2f2;
+  --bad-line: #991b1b;
+  --btn-primary: #fbb03c;
+  --btn-primary-hover: #f5a52a;
+  --btn-primary-fg-hover: #333333;
+  --btn-primary-fg: #4d4d4d;
+  --btn-secondary: #ffffff;
+  --btn-secondary-hover: #efefef;
+  --btn-secondary-fg: #333333;
+  --btn-secondary-line: #767676;
+  --btn-danger: #b91c1c;
+  --btn-danger-hover: #991b1b;
+  --btn-danger-fg: #ffffff;
+  --focus: #4d4d4d;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-nav-active: var(--nav-active);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-line: var(--ok-line);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-line: var(--warn-line);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-bad-line: var(--bad-line);
+  --color-btn-primary: var(--btn-primary);
+  --color-btn-primary-hover: var(--btn-primary-hover);
+  --color-btn-primary-fg: var(--btn-primary-fg);
+  --color-btn-primary-fg-hover: var(--btn-primary-fg-hover);
+  --color-btn-secondary: var(--btn-secondary);
+  --color-btn-secondary-hover: var(--btn-secondary-hover);
+  --color-btn-secondary-fg: var(--btn-secondary-fg);
+  --color-btn-secondary-line: var(--btn-secondary-line);
+  --color-btn-danger: var(--btn-danger);
+  --color-btn-danger-hover: var(--btn-danger-hover);
+  --color-btn-danger-fg: var(--btn-danger-fg);
+  --color-focus: var(--focus);
+}
+
+/* Dark palette: page #1E1E1E, panels #2A2A2A, borders #3A3A3A, text #EDEDED, muted #B3B3B3.
+   .dark is an explicit choice; .theme-system follows the OS. Keep the two blocks identical (a test checks it). */
+.dark {
+  color-scheme: dark;
+  --page: #1e1e1e;
+  --panel: #2a2a2a;
+  --subtle: #333333;
+  --line: #3a3a3a;
+  --line-strong: #8a8a8a;
+  --ink: #ededed;
+  --muted: #b3b3b3;
+  --nav-active: #4a3a1e;
+  --ok: #86efac;
+  --ok-soft: #14281c;
+  --ok-line: #4ade80;
+  --warn: #fcd34d;
+  --warn-soft: #33290f;
+  --warn-line: #f59e0b;
+  --bad: #fca5a5;
+  --bad-soft: #3a1b1b;
+  --bad-line: #f87171;
+  --btn-primary: #fbb03c;
+  --btn-primary-hover: #f5a52a;
+  --btn-primary-fg-hover: #333333;
+  --btn-primary-fg: #4d4d4d;
+  --btn-secondary: #2a2a2a;
+  --btn-secondary-hover: #3a3a3a;
+  --btn-secondary-fg: #ededed;
+  --btn-secondary-line: #8a8a8a;
+  --btn-danger: #c62828;
+  --btn-danger-hover: #b71c1c;
+  --btn-danger-fg: #ffffff;
+  --focus: #fbb03c;
+}
+
+@media (prefers-color-scheme: dark) {
+  .theme-system {
+    color-scheme: dark;
+    --page: #1e1e1e;
+    --panel: #2a2a2a;
+    --subtle: #333333;
+    --line: #3a3a3a;
+    --line-strong: #8a8a8a;
+    --ink: #ededed;
+    --muted: #b3b3b3;
+    --nav-active: #4a3a1e;
+    --ok: #86efac;
+    --ok-soft: #14281c;
+    --ok-line: #4ade80;
+    --warn: #fcd34d;
+    --warn-soft: #33290f;
+    --warn-line: #f59e0b;
+    --bad: #fca5a5;
+    --bad-soft: #3a1b1b;
+    --bad-line: #f87171;
+    --btn-primary: #fbb03c;
+    --btn-primary-hover: #f5a52a;
+    --btn-primary-fg-hover: #333333;
+    --btn-primary-fg: #4d4d4d;
+    --btn-secondary: #2a2a2a;
+    --btn-secondary-hover: #3a3a3a;
+    --btn-secondary-fg: #ededed;
+    --btn-secondary-line: #8a8a8a;
+    --btn-danger: #c62828;
+    --btn-danger-hover: #b71c1c;
+    --btn-danger-fg: #ffffff;
+    --focus: #fbb03c;
+  }
 }
 
 body {
@@ -18,9 +152,14 @@ body {
   color: #0f172a;
 }
 
+/* One focus ring everywhere: 3px, grey on light and orange on dark (3:1 or more against the surface).
+   The orange top bar always uses grey, because orange on orange would vanish. */
 :focus-visible {
-  outline: 3px solid #1d4ed8;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+.topbar :focus-visible {
+  outline-color: #4d4d4d;
 }
 
 /* Verification page brand bar. Custom properties come from a nonce style tag with sanitised hex values. */

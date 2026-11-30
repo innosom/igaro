@@ -165,7 +165,7 @@ export function CredentialDetailView() {
               )}
             </div>
             {action && (
-              <form onSubmit={submit} noValidate className="mt-4 border-t border-slate-300 pt-4">
+              <form onSubmit={submit} noValidate className="mt-4 border-t border-line pt-4">
                 <h3 className="mb-2 font-semibold capitalize">{action}</h3>
                 {formError && <Alert kind="error">{formError}</Alert>}
                 {action === 'revoke' && (
@@ -210,7 +210,7 @@ export function CredentialDetailView() {
                       />
                       I understand this is final and cannot be undone.
                     </label>
-                    {errors.final && <p className="mt-1 text-sm font-medium text-red-800">! {errors.final}</p>}
+                    {errors.final && <p className="mt-1 text-sm font-medium text-bad">! {errors.final}</p>}
                   </div>
                 )}
                 <div className="flex gap-2">
