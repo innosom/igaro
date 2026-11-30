@@ -16,10 +16,17 @@ interface Page {
 
 export function CredentialList() {
   const params = useSearchParams();
-  const [q, setQ] = useState('');
+  const urlQ = params.get('q') ?? '';
+  const [q, setQ] = useState(urlQ);
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [type, setType] = useState('');
-  const [applied, setApplied] = useState({ q: '', status: params.get('status') ?? '', type: '' });
+  const [applied, setApplied] = useState({ q: urlQ, status: params.get('status') ?? '', type: '' });
+
+  // The top-bar search navigates here with ?q= while this page is already mounted.
+  useEffect(() => {
+    setQ(urlQ);
+    setApplied((a) => (a.q === urlQ ? a : { ...a, q: urlQ }));
+  }, [urlQ]);
   const [types, setTypes] = useState<CredentialType[]>([]);
   const [rows, setRows] = useState<CredentialRow[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);

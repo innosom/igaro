@@ -1,6 +1,9 @@
 // Same-origin proxy to the API (cookies stay first-party and httpOnly) plus security headers.
 // The Content-Security-Policy is per-request (nonce) and set in src/proxy.ts.
 import process from 'node:process';
+import { readFileSync } from 'node:fs';
+
+const pkgVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 const apiUrl = (process.env.API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
 
@@ -8,6 +11,8 @@ const apiUrl = (process.env.API_URL ?? 'http://localhost:4000').replace(/\/+$/, 
 const nextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // Shown in the dashboard status bar. Set NEXT_PUBLIC_APP_VERSION at build time to override.
+  env: { NEXT_PUBLIC_APP_VERSION: process.env.NEXT_PUBLIC_APP_VERSION ?? pkgVersion },
   async rewrites() {
     return [
       // /api/v1/internal/* (service-to-service, ADR 0035) is never proxied from the public origin.
