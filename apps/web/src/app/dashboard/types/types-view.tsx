@@ -94,7 +94,7 @@ export function TypesView() {
             <fieldset className="mb-4">
               <legend className="mb-1 text-sm font-medium">Attributes</legend>
               {attrs.map((a, i) => (
-                <div key={i} className="mb-3 grid gap-2 rounded border border-slate-300 p-2 sm:grid-cols-4">
+                <div key={i} className="mb-3 grid gap-2 rounded border border-line p-2 sm:grid-cols-4">
                   <Field id={`ak${i}`} label="Key" value={a.key} onChange={(v) => setAttr(i, { key: v })} />
                   <Field id={`al${i}`} label="Label" value={a.label} onChange={(v) => setAttr(i, { label: v })} />
                   <Select

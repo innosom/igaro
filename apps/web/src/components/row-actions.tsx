@@ -14,7 +14,7 @@ export function RowActions({ id, number, status }: { id: string; number: string;
     <div className="inline-flex items-center justify-end gap-0.5">
       {rowActionsFor(status).map((a) => {
         const text = `${a.label}: credential ${number}`;
-        const cls = `group relative inline-flex rounded-md p-1.5 hover:bg-igaro-light ${a.danger ? 'text-red-700' : 'text-igaro-grey'}`;
+        const cls = `group relative inline-flex rounded-md p-1.5 hover:bg-subtle ${a.danger ? 'text-bad' : 'text-ink'}`;
         const tip = (
           <span
             aria-hidden="true"

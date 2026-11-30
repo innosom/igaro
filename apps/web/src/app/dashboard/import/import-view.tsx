@@ -273,9 +273,9 @@ export function ImportView() {
 
 function Stat({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded border border-slate-300 p-2">
-      <dt className="text-xs text-slate-700">{label}</dt>
-      <dd className="text-lg font-bold text-slate-900">{value}</dd>
+    <div className="rounded border border-line p-2">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="text-lg font-bold text-ink">{value}</dd>
     </div>
   );
 }

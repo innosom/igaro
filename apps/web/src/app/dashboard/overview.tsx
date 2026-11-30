@@ -6,7 +6,7 @@ import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, Stats } from '@/lib/dash-types';
 import { Card, Loading,StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { RowActions } from '@/components/row-actions';
-import { linkClass } from '@/components/ui';
+import { btnBase, btnKind, linkClass } from '@/components/ui';
 
 const RECENT = 8;
 const load = () => api.get<Stats>('/dashboard/stats');
@@ -18,10 +18,10 @@ export function Overview() {
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold text-slate-900">Overview</h1>
+        <h1 className="text-2xl font-bold text-ink">Overview</h1>
         <Link
           href="/dashboard/credentials/new"
-          className="rounded-md bg-igaro-orange px-4 py-2 text-sm font-semibold text-igaro-grey hover:brightness-95"
+          className={`${btnBase} ${btnKind.primary}`}
         >
           Issue a credential
         </Link>
@@ -30,8 +30,8 @@ export function Overview() {
       {data && (
         <section aria-label={`Credentials: ${data.total} total`} className="mb-6">
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <li className="rounded-lg border border-slate-300 bg-white p-3 shadow-sm">
-              <p className="text-xs font-semibold text-slate-700">TOTAL</p>
+            <li className="rounded-lg border border-line bg-panel p-3 shadow-sm">
+              <p className="text-xs font-semibold text-muted">TOTAL</p>
               <p className="mt-1 text-2xl font-bold">
                 <Link className={linkClass} href="/dashboard/credentials">
                   {data.total}
@@ -39,7 +39,7 @@ export function Overview() {
               </p>
             </li>
             {STATUSES.filter((s) => s !== 'DRAFT').map((s) => (
-              <li key={s} className="rounded-lg border border-slate-300 bg-white p-3 shadow-sm">
+              <li key={s} className="rounded-lg border border-line bg-panel p-3 shadow-sm">
                 <StatusChip status={s} />
                 <p className="mt-1 text-2xl font-bold">
                   <Link className={linkClass} href={`/dashboard/credentials${buildQuery({ status: s })}`}>

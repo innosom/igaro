@@ -37,7 +37,7 @@ describe('brand assets', () => {
   it('shows the logo on the login shell and dashboard, and the footer mark on public pages', () => {
     expect(read('src/components/ui.tsx').toString()).toContain('/igaro-logo.png');
     expect(read('src/components/dashboard-shell.tsx').toString()).toContain('/igaro-icon.png');
-    expect(read('src/components/ui.tsx').toString()).toContain('<BrandLogo className="mb-6');
+    expect(read('src/components/ui.tsx').toString()).toContain('<BrandLogo className="h-10 w-auto"');
     expect(read('src/app/v/[token]/page.tsx').toString()).toContain('<VerifiedByIgaro');
     expect(read('src/app/h/[token]/page.tsx').toString()).toContain('<VerifiedByIgaro');
   });
@@ -59,7 +59,10 @@ describe('theme', () => {
     const css = read('src/app/globals.css').toString();
     expect(css).toContain('--color-igaro-orange: #fbb03c');
     expect(css).toContain('--color-igaro-grey: #4d4d4d');
-    expect(read('src/components/ui.tsx').toString()).toMatch(/bg-igaro-orange[^"]*text-igaro-grey/);
+    // The primary button is a theme token pair: orange fill, grey text (T-073).
+    expect(css).toContain('--btn-primary: #fbb03c');
+    expect(css).toContain('--btn-primary-fg: #4d4d4d');
+    expect(read('src/components/ui.tsx').toString()).toMatch(/primary: '[^']*bg-btn-primary[^']*text-btn-primary-fg/);
   });
 
   it('never uses brand orange as a text colour', () => {

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ThemeScope } from '@/components/theme-scope';
 import { AcceptInviteForm } from './accept-form';
 
 export const metadata: Metadata = {
@@ -8,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function AcceptInvitePage() {
-  return <AcceptInviteForm />;
+  return (
+    <ThemeScope>
+      <AcceptInviteForm />
+    </ThemeScope>
+  );
 }

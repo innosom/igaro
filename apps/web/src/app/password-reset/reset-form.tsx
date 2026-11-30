@@ -43,7 +43,7 @@ function RequestForm() {
         <Alert kind="info">{NEUTRAL_RESET_MESSAGE}</Alert>
       ) : (
         <form onSubmit={onSubmit} noValidate>
-          <p className="mb-4 text-sm text-slate-800">
+          <p className="mb-4 text-sm text-ink">
             Enter your email address and we will send you a reset link.
           </p>
           <Field

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { describeError } from '@/lib/api';
 import { statusClass } from '@/lib/dashboard';
-import { Alert } from './ui';
+import { Alert, btnBase, btnKind } from './ui';
 
 /** Loads data on mount and whenever `load` changes. `load` must be memoised by the caller. */
 export function useLoad<T>(load: () => Promise<T>) {
@@ -32,13 +32,13 @@ export function useLoad<T>(load: () => Promise<T>) {
 }
 
 export function PageTitle({ children }: { children: ReactNode }) {
-  return <h1 className="mb-4 text-2xl font-bold text-slate-900">{children}</h1>;
+  return <h1 className="mb-4 text-2xl font-bold text-ink">{children}</h1>;
 }
 
 export function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <section className="mb-6 rounded-lg border border-slate-300 bg-white p-4 shadow-sm">
-      {title && <h2 className="mb-3 text-lg font-semibold text-slate-900">{title}</h2>}
+    <section className="mb-6 rounded-lg border border-line bg-panel p-4 shadow-sm">
+      {title && <h2 className="mb-3 text-lg font-semibold text-ink">{title}</h2>}
       {children}
     </section>
   );
@@ -60,17 +60,13 @@ export function Btn(props: {
   disabled?: boolean;
 }) {
   const kind = props.kind ?? 'secondary';
-  const cls = {
-    primary: 'bg-blue-800 text-white hover:bg-blue-900 border-blue-800',
-    secondary: 'bg-white text-slate-900 border-slate-600 hover:bg-slate-100',
-    danger: 'bg-red-800 text-white hover:bg-red-900 border-red-800',
-  }[kind];
+  const cls = btnKind[kind];
   return (
     <button
       type={props.type ?? 'button'}
       onClick={props.onClick}
       disabled={props.disabled}
-      className={`rounded-md border px-3 py-2 text-sm font-semibold disabled:opacity-60 ${cls}`}
+      className={`${btnBase} ${cls}`}
     >
       {props.children}
     </button>
@@ -86,14 +82,14 @@ export function Select(props: {
 }) {
   return (
     <div className="mb-4">
-      <label htmlFor={props.id} className="mb-1 block text-sm font-medium text-slate-900">
+      <label htmlFor={props.id} className="mb-1 block text-sm font-medium text-ink">
         {props.label}
       </label>
       <select
         id={props.id}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="block w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-base text-slate-900"
+        className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink"
       >
         {props.options.map((o) => (
           <option key={o.value} value={o.value}>
@@ -107,7 +103,7 @@ export function Select(props: {
 
 export function Loading({ error, loading }: { error: string | null; loading: boolean }) {
   if (error) return <Alert kind="error">{error}</Alert>;
-  if (loading) return <p className="text-sm text-slate-700">Loading...</p>;
+  if (loading) return <p className="text-sm text-muted">Loading...</p>;
   return null;
 }
 
@@ -120,7 +116,7 @@ export function FilePicker(props: {
 }) {
   return (
     <div className="mb-4">
-      <label htmlFor={props.id} className="mb-1 block text-sm font-medium text-slate-900">
+      <label htmlFor={props.id} className="mb-1 block text-sm font-medium text-ink">
         {props.label}
       </label>
       <input
@@ -156,7 +152,7 @@ export function FileInput(props: {
     .join(' ');
   return (
     <div className="mb-4">
-      <label htmlFor={props.id} className="mb-1 block text-sm font-medium text-slate-900">
+      <label htmlFor={props.id} className="mb-1 block text-sm font-medium text-ink">
         {props.label}
       </label>
       <input
@@ -171,12 +167,12 @@ export function FileInput(props: {
         className="block w-full text-sm"
       />
       {props.hint && (
-        <p id={`${props.id}-hint`} className="mt-1 text-sm text-slate-700">
+        <p id={`${props.id}-hint`} className="mt-1 text-sm text-muted">
           {props.hint}
         </p>
       )}
       {props.error && (
-        <p id={`${props.id}-error`} className="mt-1 text-sm font-medium text-red-800">
+        <p id={`${props.id}-error`} className="mt-1 text-sm font-medium text-bad">
           <span aria-hidden="true">! </span>
           {props.error}
         </p>
@@ -186,5 +182,5 @@ export function FileInput(props: {
 }
 
 export const tableCls = 'w-full text-left text-sm';
-export const thCls = 'border-b border-slate-400 px-2 py-2 font-semibold text-slate-900';
-export const tdCls = 'border-b border-slate-200 px-2 py-2 align-top';
+export const thCls = 'border-b border-line px-2 py-2 font-semibold text-ink';
+export const tdCls = 'border-b border-line px-2 py-2 align-top';
