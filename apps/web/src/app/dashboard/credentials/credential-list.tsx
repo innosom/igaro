@@ -7,6 +7,7 @@ import { api, describeError } from '@/lib/api';
 import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, CredentialType } from '@/lib/dash-types';
 import { Btn, Card, PageTitle, Select, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
+import { RowActions } from '@/components/row-actions';
 import { Alert, Field, linkClass } from '@/components/ui';
 
 interface Page {
@@ -108,6 +109,7 @@ export function CredentialList() {
               <th className={thCls}>Status</th>
               <th className={thCls}>Issued</th>
               <th className={thCls}>Expires</th>
+              <th className={`${thCls} text-right`}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -126,6 +128,9 @@ export function CredentialList() {
                 </td>
                 <td className={tdCls}>{formatDate(r.issuedAt)}</td>
                 <td className={tdCls}>{formatDate(r.expiresAt)}</td>
+                <td className={`${tdCls} text-right`}>
+                  <RowActions id={r.id} number={r.credentialNumber} status={r.status} />
+                </td>
               </tr>
             ))}
           </tbody>

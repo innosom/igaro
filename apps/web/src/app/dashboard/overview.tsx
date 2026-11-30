@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, Stats } from '@/lib/dash-types';
 import { Card, Loading,StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
-import { Icon } from '@/components/icons';
+import { RowActions } from '@/components/row-actions';
 import { linkClass } from '@/components/ui';
 
 const RECENT = 8;
@@ -79,13 +79,7 @@ export function Overview() {
                     </td>
                     <td className={tdCls}>{formatDate(r.issuedAt)}</td>
                     <td className={`${tdCls} text-right`}>
-                      <Link
-                        href={`/dashboard/credentials/${r.id}`}
-                        className="inline-flex rounded-md p-1.5 text-igaro-grey hover:bg-igaro-light"
-                      >
-                        <Icon name="view" />
-                        <span className="sr-only">View credential {r.credentialNumber}</span>
-                      </Link>
+                      <RowActions id={r.id} number={r.credentialNumber} status={r.status} />
                     </td>
                   </tr>
                 ))}
