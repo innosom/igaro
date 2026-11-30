@@ -36,7 +36,7 @@ describe('brand assets', () => {
 
   it('shows the logo on the login shell and dashboard, and the footer mark on public pages', () => {
     expect(read('src/components/ui.tsx').toString()).toContain('/igaro-logo.png');
-    expect(read('src/components/dashboard-shell.tsx').toString()).toContain('<BrandLogo');
+    expect(read('src/components/dashboard-shell.tsx').toString()).toContain('/igaro-icon.png');
     expect(read('src/components/ui.tsx').toString()).toContain('<BrandLogo className="mb-6');
     expect(read('src/app/v/[token]/page.tsx').toString()).toContain('<VerifiedByIgaro');
     expect(read('src/app/h/[token]/page.tsx').toString()).toContain('<VerifiedByIgaro');

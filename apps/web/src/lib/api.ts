@@ -90,6 +90,11 @@ export function createApiClient(opts: ApiClientOptions = {}) {
         csrfToken = null;
       }
     },
+    /** "Sign out everywhere" (T-069): needs the password again; ends every session including this one. */
+    async logoutEverywhere(password: string): Promise<void> {
+      await request('POST', '/auth/sessions/revoke-all', { password });
+      csrfToken = null;
+    },
     /** Generic same-origin calls for the dashboard. Paths are relative to /api/v1. */
     get: <T>(path: string) => request<T>('GET', path) as Promise<T>,
     post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body) as Promise<T>,
