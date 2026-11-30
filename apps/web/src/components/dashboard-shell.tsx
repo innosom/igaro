@@ -18,7 +18,7 @@ import {
   type NavItem,
   type ReadyState,
 } from '@/lib/shell';
-import { Icon } from './icons';
+import { ICON_SIZE, Icon, IconButton } from './icons';
 import { Alert, linkClass } from './ui';
 
 const DOT: Record<ReadyState, string> = {
@@ -102,7 +102,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             current ? 'bg-[#FEEBCB] font-semibold' : 'font-medium'
           }`}
         >
-          <Icon name={n.icon} />
+          <Icon name={n.icon} size={ICON_SIZE.row} />
           <span className={collapsed ? 'md:sr-only' : ''}>{n.label}</span>
         </Link>
       </li>
@@ -112,16 +112,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-dvh flex-col bg-igaro-light text-slate-900">
       <header className="flex h-16 shrink-0 items-center gap-2 bg-igaro-orange px-3 text-igaro-grey md:gap-4 md:px-4">
-        <button
-          type="button"
+        <IconButton
+          icon="menu"
+          label="Menu"
           onClick={() => setDrawer((d) => !d)}
-          aria-label="Menu"
           aria-expanded={drawer}
           aria-controls="sidebar"
-          className="rounded-md p-2 hover:bg-black/10 md:hidden"
-        >
-          <Icon name="menu" className="h-6 w-6" />
-        </button>
+          className="md:hidden"
+        />
         <Link href={isPlatform ? '/dashboard/platform' : '/dashboard'} className="flex items-center gap-2 rounded-md">
           <img src="/igaro-icon.png" alt="" width={32} height={32} className="h-8 w-8 rounded" />
           <span className="text-xl font-bold">iGARO</span>
@@ -136,7 +134,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           rel="noopener noreferrer"
           className="flex items-center gap-1 rounded-md p-2 text-sm font-semibold hover:bg-black/10"
         >
-          <Icon name="help" />
+          <Icon name="help" size={ICON_SIZE.bar} />
           <span className="sr-only md:not-sr-only">Help</span>
           <span className="sr-only">(opens in a new tab)</span>
         </a>
@@ -179,7 +177,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             className="mt-3 hidden items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-igaro-grey hover:bg-igaro-light md:flex"
           >
-            <Icon name="chevron" className={`h-5 w-5 ${collapsed ? 'rotate-180' : ''}`} />
+            <Icon name="collapse" size={ICON_SIZE.row} className={collapsed ? 'rotate-180' : ''} />
             <span className={collapsed ? 'sr-only' : ''}>{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</span>
           </button>
         </aside>
@@ -203,6 +201,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
       <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-slate-300 bg-white px-3 text-xs text-slate-800">
         <span role="status" className="flex items-center gap-1.5">
+          <Icon name="status" size={16} className="text-igaro-grey" />
           <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${DOT[ready]}`} />
           {READY_LABEL[ready]}
         </span>
@@ -228,7 +227,7 @@ function SearchBox({ onGo }: { onGo: (href: string) => void }) {
         Search credentials by number or holder name
       </label>
       <div className="relative w-full">
-        <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-igaro-grey" />
+        <Icon name="search" size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-igaro-grey" />
         <input
           id="shell-search"
           type="search"
@@ -294,7 +293,7 @@ function AccountMenu({ email, onDone }: { email: string; onDone: () => void }) {
         aria-haspopup="true"
         className="flex items-center gap-1 rounded-md p-2 text-sm font-semibold hover:bg-black/10"
       >
-        <Icon name="user" className="h-6 w-6" />
+        <Icon name="user" size={ICON_SIZE.bar} />
         <span className="sr-only">Account menu</span>
       </button>
       {open && (
