@@ -4,7 +4,7 @@ The owner's logo (2026-11-29). These files are the source for every iGARO surfac
 
 | File | Use |
 |---|---|
-| `igaro-logo.png` | Full logo (mark + wordmark), transparent background, 1623 x 409 |
+| `igaro-logo.png` | Full logo (mark + wordmark), 2000 x 520 (about 3.85 : 1); always scale by height with width auto, never stretch |
 | `igaro-icon.png`, `igaro-icon-512.png` | The mark alone (person + check on orange): favicon, app icon, small spaces |
 
 ## Colours
