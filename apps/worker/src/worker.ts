@@ -23,6 +23,9 @@ import {
 import { CalendarTimestamper, NoopTimestamper } from './ots.js';
 import { CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS, InvalidCardRenderJobError } from './card-render-job.js';
 import { ChromeCardRenderer, runCardRender, type CardRenderDeps } from './card-render.js';
+import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS, InvalidDesignAssetJobError } from './design-asset-job.js';
+import { failDesignAsset, runDesignAssetProcess, sweepFailedDesignAssets, type DesignAssetDeps } from './design-asset.js';
+import { ChromeDesignAssetRenderer } from './design-asset-render.js';
 import { S3WorkerStorage } from './card-storage.js';
 import { createBrandLoader } from './mail-layout.js';
 import {
@@ -68,6 +71,8 @@ export interface StartWorkerOptions {
   auditHead?: Omit<AuditHeadDeps, 'logger'> & { cron?: string };
   /** card.render (T-039). Omitted = the job is not registered. */
   cardRender?: Omit<CardRenderDeps, 'logger'>;
+  /** design.asset.process (T-076, ADR 0052). Same Chrome and storage as card.render. Omitted = the job is not registered. */
+  designAsset?: Omit<DesignAssetDeps, 'logger'>;
   /** email.deliver (T-041, ADR 0030). Uses `mail` for transport, sender and web URL. Omitted = the job is not registered. */
   holderDelivery?: Pick<HolderDeliveryDeps, 'pool' | 'key' | 'assumeRole'>;
   /** import.batch (T-044, ADR 0034). Omitted = the job is not registered. */
@@ -100,6 +105,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
 
   // Ops alerts (T-065). A failed job alerts on its LAST attempt only ("fails repeatedly"); ids only, never job data.
   const opsSchema = opts.schema ?? 'pgboss';
+  let sweepTimer: NodeJS.Timeout | undefined;
   if (opts.opsAlert) await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
   const alertFailedJob = async (
     queue: string,
@@ -241,6 +247,44 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     logger.info({ queue: CARD_RENDER_QUEUE }, 'card render job registered');
   }
 
+  if (opts.designAsset) {
+    const deps: DesignAssetDeps = { ...opts.designAsset, logger };
+    await boss.createQueue(DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS);
+    // One at a time: each job starts a browser. Only ids, the outcome and a fixed rejection code are logged.
+    await boss.work(DESIGN_ASSET_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          const outcome = await runDesignAssetProcess(deps, job.data);
+          logger.info({ jobId: job.id, queue: DESIGN_ASSET_QUEUE, outcome }, 'design asset job done');
+        } catch (err) {
+          if (err instanceof InvalidDesignAssetJobError) {
+            logger.error({ jobId: job.id, queue: DESIGN_ASSET_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          if (job.retryCount >= job.retryLimit) {
+            // Last attempt: end the asset (REJECTED, source deleted) so it does not stay PROCESSING forever.
+            await failDesignAsset(deps, job.data).catch(() => logger.error({ jobId: job.id, queue: DESIGN_ASSET_QUEUE }, 'could not end design asset'));
+          }
+          logger.warn({ jobId: job.id, queue: DESIGN_ASSET_QUEUE, retryCount: job.retryCount }, 'design asset job failed');
+          await alertFailedJob(DESIGN_ASSET_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: DESIGN_ASSET_QUEUE }, 'design asset job registered');
+    // Sweep: a job that expired or died without running our last-attempt branch must not leave a PROCESSING row and a
+    // quarantined source forever. At start and every 5 minutes; idempotent.
+    const sweep = (): void => {
+      sweepFailedDesignAssets(deps, opsSchema).then(
+        (n) => (n > 0 ? logger.info({ queue: DESIGN_ASSET_QUEUE, swept: n }, 'design asset sweep') : undefined),
+        () => logger.warn({ queue: DESIGN_ASSET_QUEUE }, 'design asset sweep failed'),
+      );
+    };
+    sweep();
+    sweepTimer = setInterval(sweep, 5 * 60_000);
+    sweepTimer.unref();
+  }
+
   if (opts.holderDelivery) {
     const deps: HolderDeliveryDeps = {
       ...opts.holderDelivery,
@@ -307,6 +351,8 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       await boss.stop({ graceful: true, timeout: 10000 });
       await opts.auditHead?.pool.end();
       await opts.cardRender?.pool.end();
+      if (sweepTimer) clearInterval(sweepTimer);
+      await opts.designAsset?.pool.end();
       await opts.holderDelivery?.pool.end();
       await opts.opsAlert?.pool.end();
       logger.info('worker stopped');
@@ -363,6 +409,15 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
             renderer: new ChromeCardRenderer({ executablePath: cr.chromePath, noSandbox: cr.chromeNoSandbox }),
             verifyBaseUrl: cr.verifyBaseUrl,
             bleedMm: cr.bleedMm,
+          },
+        }
+      : {}),
+    ...(cr
+      ? {
+          designAsset: {
+            pool: new pg.Pool({ connectionString: config.databaseUrl, max: 2 }),
+            storage: new S3WorkerStorage(cr.s3),
+            renderer: new ChromeDesignAssetRenderer({ executablePath: cr.chromePath, noSandbox: cr.chromeNoSandbox }),
           },
         }
       : {}),

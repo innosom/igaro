@@ -10,6 +10,8 @@ import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-j
 import { PgBossImportBatchQueue } from './import-batch-producer.js';
 import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { PgBossOpsAlertQueue } from './ops-alert-producer.js';
+import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
+import { PgBossDesignAssetQueue } from './design-asset-producer.js';
 import {
   CARD_RENDER_QUEUE,
   CARD_RENDER_QUEUE_OPTIONS,
@@ -40,6 +42,8 @@ export interface ConnectedProducerQueues {
   holderDelivery: PgBossHolderDeliveryQueue | undefined;
   /** Ops alert emails (T-065, ADR 0047). Ids only. */
   opsAlert: PgBossOpsAlertQueue;
+  /** Branding asset processing (T-076, ADR 0052). Ids only. */
+  designAsset: PgBossDesignAssetQueue;
   /** Readiness probe: resolves when the queue schema answers, rejects otherwise. Reads only the queue table (enqueue grants suffice). */
   ping(): Promise<void>;
   stop(): Promise<void>;
@@ -73,6 +77,7 @@ export async function connectProducerQueues(opts: {
     await boss.createQueue(CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS);
     await boss.createQueue(IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS);
     await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
+    await boss.createQueue(DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS);
     if (opts.deliveryKey) await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
   }
   return {
@@ -81,6 +86,7 @@ export async function connectProducerQueues(opts: {
     importBatch: new PgBossImportBatchQueue(boss),
     holderDelivery: opts.deliveryKey ? new PgBossHolderDeliveryQueue(boss, opts.deliveryKey) : undefined,
     opsAlert: new PgBossOpsAlertQueue(boss),
+    designAsset: new PgBossDesignAssetQueue(boss),
     ping: async () => {
       // A SELECT on the queue table: needs the schema installed and reachable, and nothing beyond enqueue grants.
       if (!(await boss.getQueue(CARD_RENDER_QUEUE))) throw new Error('queue not provisioned');

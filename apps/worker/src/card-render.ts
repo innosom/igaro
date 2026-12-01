@@ -8,7 +8,8 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
-import puppeteer, { type Browser } from 'puppeteer-core';
+import type { Browser } from 'puppeteer-core';
+import { launchLockedChrome, type ChromeOptions } from './chrome.js';
 import { fitPdfMediaBox } from './pdf-box.js';
 import { cardStorageKeys, parseCardRenderJobData, type CardRenderJob } from './card-render-job.js';
 import type { WorkerObjectStorage } from './card-storage.js';
@@ -29,13 +30,7 @@ export interface CardRenderer {
   render(html: string, kind: CardKind, opts?: { bleedMm?: number }): Promise<RenderedCard>;
 }
 
-export interface ChromeOptions {
-  /** Absolute path to the Chrome/Chromium executable (env CHROME_PATH). */
-  executablePath: string;
-  /** Needed in some containers (no user namespaces). Off by default (env CHROME_NO_SANDBOX=true). */
-  noSandbox?: boolean;
-  timeoutMs?: number;
-}
+export type { ChromeOptions };
 
 /** One short-lived browser per job: no state is shared between credentials or tenants. */
 export class ChromeCardRenderer implements CardRenderer {
@@ -47,22 +42,7 @@ export class ChromeCardRenderer implements CardRenderer {
     const spec = printSpec(kind, opts.bleedMm);
     let browser: Browser | undefined;
     try {
-      browser = await puppeteer.launch({
-        executablePath: this.opts.executablePath,
-        headless: true,
-        timeout,
-        args: [
-          '--disable-gpu',
-          '--disable-dev-shm-usage',
-          '--disable-extensions',
-          '--no-first-run',
-          '--no-default-browser-check',
-          '--disable-background-networking',
-          // Defence in depth: nothing resolves, in addition to request interception below.
-          '--host-resolver-rules=MAP * ~NOTFOUND',
-          ...(this.opts.noSandbox ? ['--no-sandbox'] : []),
-        ],
-      });
+      browser = await launchLockedChrome(this.opts, timeout);
       const page = await browser.newPage();
       page.setDefaultTimeout(timeout);
       await page.setJavaScriptEnabled(false);
@@ -136,7 +116,8 @@ interface Row {
   card_title: string | null;
 }
 
-async function inTenantScope<T>(deps: CardRenderDeps, institutionId: string, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+/** One transaction in one tenant's RLS scope (also used by design.asset.process). */
+export async function inTenantScope<T>(deps: { pool: Pool; assumeRole?: string | undefined }, institutionId: string, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await deps.pool.connect();
   try {
     await c.query('BEGIN');

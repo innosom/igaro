@@ -346,11 +346,63 @@ Decisions the sections above left open, taken while building the API and data la
   and Memory implementations. Nothing consumes them yet.
 
 ### Deferred
-- T-076: the `design.asset.process` consumer (and the pg-boss producer for it); T-077: the `card.rerender_scope` and
+- (T-076 done, see "Implemented (T-076)" below.) T-077: the `card.rerender_scope` and
   `card.preview` consumers and the pg-boss producers, the layout engine, and `server.ts` wiring of the three queues (defaults to
   Noop, so publishing works today but nothing re-renders). Rate limits are fixed defaults (30/30/60 per hour); the
   `RATE_LIMIT_BRANDING_*` env settings are not read yet. Duplicate JSON keys in a template cannot be detected after parsing
   (Fastify's parser already rejects `__proto__`); the last duplicate wins.
+
+## Implemented (T-076)
+The `design.asset.process {institutionId, assetId}` consumer, in `apps/worker` (`design-asset*.ts`; registered next to
+`card.render`, so it needs the same `S3_*` and Chrome settings and the `igaro_worker` login):
+- Wiring: queue and options in `design-asset-job.ts` (singleton key `design.asset:<assetId>`, 3 retries with backoff),
+  producer `PgBossDesignAssetQueue` (returned by `connectProducerQueues` as `designAsset`), queue added to `PGBOSS_QUEUES`
+  (external schema mode), and `apps/api/src/server.ts` now passes it as `designAssetQueue` when `ACCOUNT_MAIL_QUEUE=pgboss`.
+  The `card.rerender_scope` and `card.preview` producers stay with T-077.
+- Flow: read the tenant-scoped row (column grants of the migration were enough; the worker reads no file name, sha256 or
+  rejection code), re-check the magic bytes against the recorded `source_type`, process, write the output, `UPDATE ... WHERE
+  status = 'PROCESSING'`, delete the source. The source is deleted on READY, on every REJECTED outcome, for a missing or
+  already finished row, and by `failDesignAsset` on the last failed attempt; an infrastructure error keeps it for the retry. If
+  the admin deleted the asset while it was processing, the fresh output is deleted too. Logs carry ids, the outcome and the
+  fixed rejection code only.
+- Chrome (`design-asset-render.ts`, launcher shared with card.render in `chrome.ts`): every request is answered from memory on
+  a fake origin and everything else is aborted; each document has a CSP. Rasters and the SANITISED SVG are drawn by an `<img>`
+  with JavaScript disabled and screenshotted (SVG as an image cannot run script or load anything either). Intrinsic size is
+  read from the DOM through CDP, and must equal the header size (or its transpose, EXIF rotation), otherwise `IMAGE_INVALID`.
+- Sizes: BACKGROUND is `object-fit: cover` on a white page (backgrounds are flattened so luminance is defined everywhere) at the
+  300 dpi sizes of section (d); LOGO and LOGO_DARK keep their alpha, rasters are never enlarged, SVG logos scale to fit 1200 x
+  1200. Animated PNG and WebP are rewritten to their first frame before Chrome sees them.
+- SVG (`design-asset-svg.ts`): a small strict XML tokenizer, the rejection list of (d) (everything on it is `SVG_UNSAFE`,
+  including inside comments and CDATA for DOCTYPE/ENTITY), then re-serialisation from an element and attribute allow-list
+  (unknown elements and attributes, such as editor metadata, are dropped; `a`, `title`, `desc`, `metadata` are dropped too).
+  CSS (style attribute and element) must contain only `url(#fragment)`, no backslash escapes, and no at-rule except `@media`
+  (stricter than the ADR's `@import`). Over 1 MB is `IMAGE_TOO_LARGE`; not well-formed, no usable size, nesting over 50 or over
+  10 000 elements is `SVG_INVALID`. The root gets explicit pixel width, height and a viewBox.
+- PDF: pinned `pdfjs-dist` 6.5.438 (exact version, legacy minified build, with its CMaps, standard fonts, wasm and ICC data,
+  all served from the dependency through the interception layer) runs on the page's main thread (no worker, no extra origin).
+  The only script is a constant inline harness allowed by CSP hash, plus the two pdf.js modules by exact URL (`'wasm-unsafe-eval'`
+  is allowed for pdf.js's bundled JPX/JBIG2/colour wasm); annotations are not rendered (`AnnotationMode.DISABLE`), so PDF
+  JavaScript, actions, forms, links and attachments never run. The page is the effective page box of page 1 (pdf.js `view`, the
+  CropBox clipped to the MediaBox). Encrypted: an `/Encrypt` name (also `#xx`-escaped) in the bytes, or pdf.js reporting a
+  password, is `PDF_ENCRYPTED`. More than 100 pages, a page over 1200 mm, a render over 30 s (hard timer, the browser is
+  killed) or a renderer crash is `PDF_TOO_COMPLEX`; a file pdf.js cannot read is `PDF_INVALID`.
+- Raster limits are re-checked from the file header (6000 px a side, 36 MP, 10 MB) before Chrome: `IMAGE_TOO_LARGE`.
+- QR: `jsqr` 1.4.0 (pure JS) runs on the 300 dpi output, then on 2x and 4x box-downscaled copies, and refuses a BACKGROUND
+  with a decodable code (`ASSET_CONTAINS_QR`). Logos are not scanned.
+- Luminance grid: computed from the output PNG with the same WCAG formula as `@igaro/card-design` (a test compares them), over the
+  trim box only, cells of 1 mm (CR80) or 2 mm (A4), the last cell partial.
+- A job that fails for an infrastructure reason on its last attempt ends the asset as REJECTED with the code of its type
+  (`PDF_TOO_COMPLEX` for a PDF, `SVG_INVALID` for an SVG, else `IMAGE_INVALID`) so it never stays PROCESSING (the API allows
+  five at a time). The admin can upload again.
+- Review fixes: style text and every other text node is written ESCAPED (no CDATA or `&#x..;` can become `url(` or `@import` in
+  Chrome after the check); a backslash in any attribute value (except `xmlns*`) is `SVG_UNSAFE`; at most 200 `use` elements and a
+  `use` may not target a `use` or anything containing one. Image and SVG renders have the same hard timer as PDFs (browser
+  killed; `IMAGE_INVALID` / `SVG_INVALID`), Chrome has an explicit `protocolTimeout` (120 s). A sweep (at start and every 5 min)
+  reads FAILED `design.asset.process` jobs of the last day from the pg-boss table (worker role owns that schema; no new
+  grant) and ends any asset still PROCESSING with its source deleted. Deletes happen only when a row matched; a fresh output is
+  removed unless the row is READY; pdf.js data file names cannot start with a dot.
+- Not covered: an EXIF-rotated JPEG is rotated by Chrome as the viewer would show it; no output-side content moderation beyond
+  the QR rule (threat model T20).
 
 ## Not done here (Phase 1/2 or later)
 Logo on the public verification page (needs a public logo route), per-card record of which design version rendered it,

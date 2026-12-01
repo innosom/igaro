@@ -39,6 +39,26 @@ export { runCardRender, ChromeCardRenderer, type CardRenderer, type CardRenderDe
 export { renderCardHtml, qrSvg, type CardModel } from './card-template.js';
 export { S3WorkerStorage, MemoryWorkerStorage, type WorkerObjectStorage } from './card-storage.js';
 
+export * from './design-asset-job.js';
+export { PgBossDesignAssetQueue, type DesignAssetQueue } from './design-asset-producer.js';
+export {
+  runDesignAssetProcess,
+  processUpload,
+  failDesignAsset,
+  sweepFailedDesignAssets,
+  DESIGN_ASSET_MAX_BYTES,
+  type DesignAssetDeps,
+  type DesignAssetOutcome,
+} from './design-asset.js';
+export {
+  ChromeDesignAssetRenderer,
+  DesignAssetReject,
+  CANVAS_OUTPUT,
+  type DesignAssetRenderer,
+  type RejectionCode,
+} from './design-asset-render.js';
+export { sanitiseSvg } from './design-asset-svg.js';
+
 export * from './import-batch-job.js';
 export {
   runImportBatch,
