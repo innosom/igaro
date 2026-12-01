@@ -115,6 +115,12 @@ model Institution {
   logoKey        String?           @map("logo_key")
   primaryColor   String            @default("#1d4ed8") @map("primary_color")
   secondaryColor String            @default("#0f172a") @map("secondary_color")
+  accentColor     String           @default("#1d4ed8") @map("accent_color")
+  textColor       String           @default("#0f172a") @map("text_color")
+  backgroundColor String           @default("#ffffff") @map("background_color")
+  headingFont     String           @default("noto-sans") @map("heading_font")
+  bodyFont        String           @default("noto-sans") @map("body_font")
+  logoDarkKey     String?          @map("logo_dark_key")
   cardTitle      String?           @map("card_title")
   publicFields   Json              @default("[]") @map("public_fields")
   status         InstitutionStatus @default(ACTIVE)
@@ -135,6 +141,9 @@ model Institution {
   auditHeadHashes  AuditHeadHash[]
   auditHeadTimestamps AuditHeadTimestamp[]
   importBatches    ImportBatch[]
+  designAssets     DesignAsset[]
+  cardDesigns      CardDesign[]
+  cardDesignPreviews CardDesignPreview[]
 
   @@map("institutions")
 }
@@ -253,6 +262,8 @@ model CredentialType {
 
   institution Institution  @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   credentials Credential[]
+  cardDesigns CardDesign[]
+  cardDesignPreviews CardDesignPreview[]
 
   @@unique([institutionId, code])
   @@unique([institutionId, id])
@@ -488,4 +499,124 @@ model RateLimitCounter {
 
   @@index([resetAt])
   @@map("rate_limit_counters")
+}
+
+// Branding studio (T-075, ADR 0052). Partial unique indexes (one DRAFT / one PUBLISHED per slot), the immutability
+// trigger, CHECKs, RLS and grants live in migration 20261201000000_branding_studio.
+enum DesignAssetPurpose {
+  LOGO
+  LOGO_DARK
+  BACKGROUND
+
+  @@map("design_asset_purpose")
+}
+
+enum DesignCanvas {
+  CR80_LANDSCAPE
+  CR80_PORTRAIT
+  A4_LANDSCAPE
+  A4_PORTRAIT
+
+  @@map("design_canvas")
+}
+
+enum DesignSourceType {
+  PNG
+  JPEG
+  WEBP
+  SVG
+  PDF
+
+  @@map("design_source_type")
+}
+
+enum DesignAssetStatus {
+  PROCESSING
+  READY
+  REJECTED
+
+  @@map("design_asset_status")
+}
+
+enum CardDesignStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+
+  @@map("card_design_status")
+}
+
+enum CardPreviewStatus {
+  PENDING
+  READY
+  FAILED
+
+  @@map("card_preview_status")
+}
+
+model DesignAsset {
+  id               String             @id @default(uuid()) @db.Uuid
+  institutionId    String             @map("institution_id") @db.Uuid
+  purpose          DesignAssetPurpose
+  canvas           DesignCanvas?
+  sourceType       DesignSourceType   @map("source_type")
+  status           DesignAssetStatus  @default(PROCESSING)
+  rejectionCode    String?            @map("rejection_code")
+  originalFilename String?            @map("original_filename")
+  widthPx          Int?               @map("width_px")
+  heightPx         Int?               @map("height_px")
+  sha256           String?            @db.Char(64)
+  outputKey        String?            @map("output_key")
+  luminanceGrid    Json?              @map("luminance_grid")
+  createdById      String?            @map("created_by") @db.Uuid
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt      DateTime?          @map("processed_at") @db.Timestamptz(6)
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([institutionId, status])
+  @@map("design_assets")
+}
+
+model CardDesign {
+  id               String           @id @default(uuid()) @db.Uuid
+  institutionId    String           @map("institution_id") @db.Uuid
+  kind             CredentialKind
+  credentialTypeId String?          @map("credential_type_id") @db.Uuid
+  version          Int
+  status           CardDesignStatus @default(DRAFT)
+  revision         Int              @default(1)
+  template         Json
+  templateSha256   String           @map("template_sha256") @db.Char(64)
+  createdById      String?          @map("created_by") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+  publishedById    String?          @map("published_by") @db.Uuid
+  publishedAt      DateTime?        @map("published_at") @db.Timestamptz(6)
+  archivedAt       DateTime?        @map("archived_at") @db.Timestamptz(6)
+
+  institution    Institution     @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  credentialType CredentialType? @relation(fields: [institutionId, credentialTypeId], references: [institutionId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([institutionId, createdAt])
+  @@map("card_designs")
+}
+
+model CardDesignPreview {
+  id               String            @id @default(uuid()) @db.Uuid
+  institutionId    String            @map("institution_id") @db.Uuid
+  kind             CredentialKind
+  credentialTypeId String?           @map("credential_type_id") @db.Uuid
+  template         Json
+  status           CardPreviewStatus @default(PENDING)
+  warnings         Json              @default("[]")
+  createdById      String?           @map("created_by") @db.Uuid
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime          @default(dbgenerated("(CURRENT_TIMESTAMP + '01:00:00'::interval)")) @map("expires_at") @db.Timestamptz(6)
+
+  institution    Institution     @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  credentialType CredentialType? @relation(fields: [institutionId, credentialTypeId], references: [institutionId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([institutionId, createdAt])
+  @@map("card_design_previews")
 }

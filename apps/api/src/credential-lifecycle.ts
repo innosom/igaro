@@ -280,6 +280,8 @@ export function registerCredentialLifecycle(
       const body = parseLifecycleBody(req.body, reasonRequired);
       const out = await svc.change(scope, req.params.id, action, body, req.ip);
       log.info({ event: `credential.${path}`, actorId: scope.userId, institutionId: scope.institutionId, credentialId: out.id }, 'credential status changed');
+      // A reinstated card is ACTIVE again: render it now so it picks up the current design (ADR 0052). Failure is logged only.
+      if (action === 'REINSTATE') await enqueueCardAfterCommit(cardRender, log, { institutionId: scope.institutionId, credentialId: out.id });
       return reply.status(200).send(out);
     });
   };
