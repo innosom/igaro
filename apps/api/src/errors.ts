@@ -3,6 +3,8 @@ export class AppError extends Error {
     readonly statusCode: number,
     readonly code: string,
     message: string,
+    /** Additive, fixed-vocabulary members of the error envelope (e.g. `details`, `draftId`). Never client input. */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'AppError';

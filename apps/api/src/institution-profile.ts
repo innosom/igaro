@@ -6,7 +6,9 @@ import multipart from '@fastify/multipart';
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import { appendAudit } from './audit.js';
+import { enqueueRerenderAfterCommit, loadTheme, publishedDesignBreaks, themeBreaksDesign } from './branding-common.js';
 import { assertInstitutionActive } from './institution-guard.js';
+import type { CardRerenderQueue } from './notifications.js';
 import type { AuthSession } from './auth.js';
 import type { Db, TenantSession } from './db.js';
 import { AppError, NotFoundError } from './errors.js';
@@ -177,6 +179,12 @@ export class InstitutionProfileRepository {
       );
       const row = r.rows[0];
       if (!row) throw new NotFoundError();
+      if (patch.primaryColor !== undefined || patch.secondaryColor !== undefined) {
+        // The same colours drive designs (ADR 0052 (a)): refuse a change that would break a published design.
+        const theme = await loadTheme(c);
+        const breaks = theme ? await publishedDesignBreaks(c, theme) : [];
+        if (breaks.length > 0) throw themeBreaksDesign(breaks); // rolls the UPDATE back
+      }
       await this.audit(c, 'institution.updated', { fields: Object.keys(patch) });
       return toProfile(row);
     });
@@ -214,6 +222,8 @@ export interface ProfileRoutesOptions {
   logoMaxBytes: number;
   log: FastifyBaseLogger;
   hashIp?: (ip: string | undefined) => string | undefined;
+  /** Re-render the institution's cards after a colour or card title change (ADR 0052). Omitted = nothing is queued. */
+  cardRerender?: CardRerenderQueue | undefined;
 }
 
 export function registerInstitutionProfile(app: FastifyInstance, o: ProfileRoutesOptions): void {
@@ -234,6 +244,9 @@ export function registerInstitutionProfile(app: FastifyInstance, o: ProfileRoute
       { event: 'institution.updated', actorId: scope.userId, institutionId: scope.institutionId, fields: Object.keys(patch) },
       'institution profile updated',
     );
+    if (patch.cardTitle !== undefined || patch.primaryColor !== undefined || patch.secondaryColor !== undefined) {
+      await enqueueRerenderAfterCommit(o.cardRerender, o.log, { institutionId: scope.institutionId, kind: null, credentialTypeId: null });
+    }
     return out;
   });
 

@@ -41,6 +41,43 @@ export class MemoryCardRenderQueue implements CardRenderQueue {
 }
 
 /**
+ * Branding studio jobs (T-075, ADR 0052). Ids only. The consumers are the worker's `card.rerender_scope` (T-077),
+ * `design.asset.process` (T-076) and `card.preview` (T-077) jobs; until they exist the Noop queues drop the jobs.
+ */
+export interface CardRerenderQueue {
+  /** `kind: null` = every kind of the institution (a theme change). */
+  enqueue(job: { institutionId: string; kind: 'ID_CARD' | 'CERTIFICATE' | null; credentialTypeId: string | null }): Promise<void>;
+}
+export interface DesignAssetQueue {
+  enqueue(job: { institutionId: string; assetId: string }): Promise<void>;
+}
+export interface CardPreviewQueue {
+  enqueue(job: { institutionId: string; previewId: string }): Promise<void>;
+}
+
+class NoopQueue {
+  async enqueue(): Promise<void> {
+    // intentionally empty
+  }
+}
+export class NoopCardRerenderQueue extends NoopQueue implements CardRerenderQueue {}
+export class NoopDesignAssetQueue extends NoopQueue implements DesignAssetQueue {}
+export class NoopCardPreviewQueue extends NoopQueue implements CardPreviewQueue {}
+
+/** Records jobs in memory for tests; `fail` makes enqueue reject. */
+export class MemoryJobQueue<T> {
+  readonly jobs: T[] = [];
+  fail = false;
+  async enqueue(job: T): Promise<void> {
+    if (this.fail) throw new Error('queue unavailable');
+    this.jobs.push({ ...job });
+  }
+}
+export class MemoryCardRerenderQueue extends MemoryJobQueue<{ institutionId: string; kind: 'ID_CARD' | 'CERTIFICATE' | null; credentialTypeId: string | null }> implements CardRerenderQueue {}
+export class MemoryDesignAssetQueue extends MemoryJobQueue<{ institutionId: string; assetId: string }> implements DesignAssetQueue {}
+export class MemoryCardPreviewQueue extends MemoryJobQueue<{ institutionId: string; previewId: string }> implements CardPreviewQueue {}
+
+/**
  * Holder delivery email jobs (T-041, ADR 0030). The job carries the RAW holder token and the recipient: the pg-boss
  * implementation seals them (AES-256-GCM) before they reach the queue. Implementations must never log them.
  */

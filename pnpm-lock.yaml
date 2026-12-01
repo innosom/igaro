@@ -38,6 +38,9 @@ importers:
       '@fastify/multipart':
         specifier: ^9
         version: 9.4.0
+      '@igaro/card-design':
+        specifier: workspace:^
+        version: link:../../packages/card-design
       '@igaro/core':
         specifier: workspace:^
         version: link:../../packages/core
@@ -143,6 +146,12 @@ importers:
       smtp-server:
         specifier: ^3.21.7
         version: 3.21.7
+
+  packages/card-design:
+    dependencies:
+      '@igaro/core':
+        specifier: workspace:^
+        version: link:../core
 
   packages/core: {}
 

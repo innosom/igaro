@@ -315,6 +315,43 @@ previews 60 per hour with at most 3 pending. All in the Postgres limiter (ADR 00
 - Re-rendering a large institution takes time (one Chrome at a time); old cards remain valid meanwhile.
 - Adding a font is a migration (CHECK list) plus files in the package.
 
+## Implementation notes (T-075)
+Decisions the sections above left open, taken while building the API and data layer:
+- Migration `20261201000000_branding_studio`: theme columns (backfilled as in (a)), `design_assets`, `card_designs` (with the
+  immutability trigger and partial unique indexes), `card_design_previews`, RLS ENABLE+FORCE on all three, column-level grants.
+  The API role has SELECT/INSERT/DELETE on assets (no UPDATE: the worker owns status and output columns) and UPDATE on the listed
+  `card_designs` columns; the worker role gets the column grants named in the migration. `credential_types` rows with designs
+  cannot be deleted (composite FK RESTRICT; the existing delete maps it to 409).
+- Colour references: five refs are not enough to write a header bar whose text is readable on ANY theme colour, so the package
+  adds `theme.onPrimary`, `theme.onSecondary`, `theme.onAccent` (black or white, whichever has the higher ratio; 4.58:1 or more).
+  The built-in layouts use them; the renderer (T-077) must resolve them with the same `resolveColour`.
+- Luminance grid (T-076 writes it, publish rule reads it): `{cellMm, cols, rows, min: int[], max: int[]}`, row-major, covering the
+  TRIM box (not the bleed), values 0..10000. A background asset without a usable grid makes every text element over it
+  `LOW_CONTRAST` (contrast cannot be proved).
+- Logo asset ids are not stored: `logoAssetId` is derived by matching `institutions.logo_key` to `design_assets.output_key`
+  (keys are unique per asset). A logo set through the legacy `POST /institution/logo` therefore reports `logoAssetId: null`.
+- A theme PATCH that changes nothing writes no audit entry and queues no re-render. `PATCH /institution` (colours, card title)
+  now also runs the `THEME_BREAKS_DESIGN` check (colours) and queues the same re-render.
+- Publish re-validates the stored template (assets may have been deleted or rejected since the save) and applies the publish rules
+  in the same transaction; a design copied from an older version has a deleted background asset cleared instead of failing.
+- Slot lock: `pg_advisory_xact_lock('igaro.design-slot:<institution>:<kind>:<type|*>')`. Revert on a slot with no published design
+  is a no-op without audit; previews are not audited. The error envelope gained optional `details` and `draftId` members.
+- Previews: the API validates, stores the template in `card_design_previews` (expires after 1 hour; at most 3 PENDING; 60 per hour),
+  and enqueues `card.preview {institutionId, previewId}`. If the queue rejects the job the row becomes FAILED and the API answers
+  503 `QUEUE_UNAVAILABLE`. Output keys are `institutions/<id>/design-previews/<previewId>.png` and `-back.png`.
+- Uploads: stage 1 only (magic bytes, 10 MB cap, header dimensions, SVG at most 1 MB, quotas, quarantine key
+  `institutions/<id>/design-assets/<assetId>/source`, `design.asset.process` enqueue). If the job cannot be queued the row and the
+  source object are removed (and `design_asset.deleted` is audited).
+- Queue interfaces `CardRerenderQueue`, `DesignAssetQueue`, `CardPreviewQueue` exist in `apps/api/src/notifications.ts` with Noop
+  and Memory implementations. Nothing consumes them yet.
+
+### Deferred
+- T-076: the `design.asset.process` consumer (and the pg-boss producer for it); T-077: the `card.rerender_scope` and
+  `card.preview` consumers and the pg-boss producers, the layout engine, and `server.ts` wiring of the three queues (defaults to
+  Noop, so publishing works today but nothing re-renders). Rate limits are fixed defaults (30/30/60 per hour); the
+  `RATE_LIMIT_BRANDING_*` env settings are not read yet. Duplicate JSON keys in a template cannot be detected after parsing
+  (Fastify's parser already rejects `__proto__`); the last duplicate wins.
+
 ## Not done here (Phase 1/2 or later)
 Logo on the public verification page (needs a public logo route), per-card record of which design version rendered it,
 custom fonts upload, rotation of elements, multi-page certificates, back-side PNG downloads, AI/PSD/CDR import.

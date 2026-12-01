@@ -42,6 +42,9 @@ export const TENANT_TABLES = [
   'audit_head_timestamps',
   'import_batches',
   'import_rows',
+  'design_assets',
+  'card_designs',
+  'card_design_previews',
 ] as const;
 export type TenantTable = (typeof TENANT_TABLES)[number];
 
@@ -72,6 +75,9 @@ export interface TenantFixture {
   headTimestampId: string;
   batchId: string;
   rowId: string;
+  assetId: string;
+  designId: string;
+  previewId: string;
   /** id of the seeded row in each tenant table */
   rowIds: Record<TenantTable, string>;
 }
@@ -103,6 +109,9 @@ function fixture(prefix: string, tag: string): TenantFixture {
     batchId: mkId(prefix, 13),
     rowId: mkId(prefix, 14),
     headTimestampId: mkId(prefix, 15),
+    assetId: mkId(prefix, 16),
+    designId: mkId(prefix, 17),
+    previewId: mkId(prefix, 18),
   };
   return {
     ...f,
@@ -123,6 +132,9 @@ function fixture(prefix: string, tag: string): TenantFixture {
       audit_head_timestamps: f.headTimestampId,
       import_batches: f.batchId,
       import_rows: f.rowId,
+      design_assets: f.assetId,
+      card_designs: f.designId,
+      card_design_previews: f.previewId,
     },
   };
 }
@@ -348,6 +360,19 @@ async function seed(c: pg.Client, tenants: TenantFixture[]): Promise<void> {
         `INSERT INTO import_rows (id, institution_id, batch_id, row_number, data) VALUES ($1,$2,$3,1,'{}')`,
         [f.rowId, i, f.batchId],
       );
+      await c.query(`INSERT INTO design_assets (id, institution_id, purpose, source_type) VALUES ($1,$2,'LOGO','PNG')`, [
+        f.assetId,
+        i,
+      ]);
+      await c.query(
+        `INSERT INTO card_designs (id, institution_id, kind, version, template, template_sha256)
+         VALUES ($1,$2,'ID_CARD',1,'{}',repeat('a',64))`,
+        [f.designId, i],
+      );
+      await c.query(`INSERT INTO card_design_previews (id, institution_id, kind, template) VALUES ($1,$2,'ID_CARD','{}')`, [
+        f.previewId,
+        i,
+      ]);
     }
     await c.query('COMMIT');
   } catch (e) {
@@ -450,6 +475,22 @@ export function insertForTenant(
         sql: `INSERT INTO import_rows (id, institution_id, batch_id, row_number, data) VALUES ($1,$2,$3,2,'{}')`,
         params: [newId, t.institutionId, t.batchId],
       };
+    case 'design_assets':
+      return {
+        sql: `INSERT INTO design_assets (id, institution_id, purpose, source_type) VALUES ($1,$2,'LOGO','PNG')`,
+        params: [newId, t.institutionId],
+      };
+    case 'card_designs':
+      return {
+        sql: `INSERT INTO card_designs (id, institution_id, kind, version, status, template, template_sha256, published_at, archived_at)
+              VALUES ($1,$2,'ID_CARD',2,'ARCHIVED','{}',repeat('b',64),now(),now())`,
+        params: [newId, t.institutionId],
+      };
+    case 'card_design_previews':
+      return {
+        sql: `INSERT INTO card_design_previews (id, institution_id, kind, template) VALUES ($1,$2,'ID_CARD','{}')`,
+        params: [newId, t.institutionId],
+      };
   }
 }
 
@@ -471,4 +512,7 @@ export const MUTABLE_ASSIGNMENT: Record<TenantTable, string | undefined> = {
   audit_head_timestamps: undefined,
   import_batches: `total_rows = 999`,
   import_rows: `error = 'pwned'`,
+  design_assets: undefined,
+  card_designs: `revision = 99`,
+  card_design_previews: undefined,
 };

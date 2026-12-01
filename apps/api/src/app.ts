@@ -5,7 +5,11 @@ import { AccountService } from './account.js';
 import { DEFAULT_RATE_LIMIT, type Config } from './config.js';
 import type { Db } from './db.js';
 import { AppError, RateLimitedError } from './errors.js';
-import type { AccountMailQueue, CardRenderQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import { BrandingLimiter, type BrandingRateLimits } from './branding-common.js';
+import { registerBrandingTheme } from './branding-theme.js';
+import { registerCardDesigns } from './card-designs.js';
+import { DEFAULT_DESIGN_ASSET_MAX_BYTES, registerDesignAssets } from './design-assets.js';
 import { registerCredentialImport } from './credential-import-routes.js';
 import type { ImportLimits, ImportRateLimit } from './credential-import.js';
 import { registerInternalImport } from './import-internal.js';
@@ -56,6 +60,14 @@ export interface BuildAppOptions {
   holderDelivery?: HolderDeliveryQueue;
   /** Import batch jobs (T-043, ADR 0033). Omitted = the batch stays PENDING. */
   importBatch?: ImportBatchQueue;
+  /** Branding studio jobs (T-075, ADR 0052); consumers are the worker's T-076/T-077 jobs. Omitted = nothing is queued. */
+  cardRerender?: CardRerenderQueue;
+  designAssetQueue?: DesignAssetQueue;
+  cardPreviewQueue?: CardPreviewQueue;
+  /** Per-institution branding limits (defaults 30/h writes, 30/h uploads, 60/h previews). */
+  brandingRateLimit?: Partial<BrandingRateLimits>;
+  /** Largest design upload in bytes (default 10 MB). */
+  designAssetMaxBytes?: number;
   /** Ops alert emails (T-065, ADR 0047). Omitted = integrity failures are logged only. */
   opsAlerts?: OpsAlertQueue;
   /**
@@ -88,7 +100,7 @@ function fastifyTrustProxy(
   return v;
 }
 
-const errBody = (code: string, message: string) => ({ error: { code, message } });
+const errBody = (code: string, message: string, extra?: Record<string, unknown>) => ({ error: { code, message, ...extra } });
 
 export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> {
   const ipHashKey = opts.config.ipHashKey ?? randomBytes(32);
@@ -106,7 +118,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
       void reply.header('Retry-After', String(err.retryAfterSeconds));
     }
     if (err instanceof AppError) {
-      return reply.status(err.statusCode).send(errBody(err.code, err.message));
+      return reply.status(err.statusCode).send(errBody(err.code, err.message, err.extra));
     }
     const status = (err as FastifyError).statusCode;
     if (status && status >= 400 && status < 500) {
@@ -177,7 +189,12 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           logoMaxBytes: opts.config.logoMaxBytes ?? DEFAULT_LOGO_MAX_BYTES,
           log: app.log,
           hashIp: (ip) => hashIp(ip, ipHashKey),
+          cardRerender: opts.cardRerender,
         });
+        const branding = new BrandingLimiter(opts.db, opts.brandingRateLimit);
+        registerBrandingTheme(api, { db: opts.db, storage: opts.storage, limiter: branding, rerender: opts.cardRerender, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
+        registerDesignAssets(api, { db: opts.db, storage: opts.storage, queue: opts.designAssetQueue, limiter: branding, maxBytes: opts.designAssetMaxBytes ?? DEFAULT_DESIGN_ASSET_MAX_BYTES, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
+        registerCardDesigns(api, { db: opts.db, storage: opts.storage, limiter: branding, rerender: opts.cardRerender, previewQueue: opts.cardPreviewQueue, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
         registerCredentialTypes(api, { db: opts.db, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
         const credentialOpts = { masterKey: opts.config.masterKey, hashIp: (ip: string | undefined) => hashIp(ip, ipHashKey) };
         const delivery = opts.holderDelivery ? { queue: opts.holderDelivery, db: opts.db } : undefined;

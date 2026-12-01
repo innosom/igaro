@@ -29,6 +29,9 @@ const TENANT_TABLES = [
   'audit_head_timestamps',
   'import_batches',
   'import_rows',
+  'design_assets',
+  'card_designs',
+  'card_design_previews',
 ];
 
 let n = 0;
