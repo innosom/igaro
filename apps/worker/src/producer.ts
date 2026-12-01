@@ -5,6 +5,8 @@ export * from './card-render-job.js';
 export * from './holder-delivery-job.js';
 export * from './import-batch-job.js';
 export * from './ops-alert-job.js';
+export * from './design-asset-job.js';
+export { PgBossDesignAssetQueue, type DesignAssetQueue } from './design-asset-producer.js';
 export { PgBossOpsAlertQueue } from './ops-alert-producer.js';
 export { PgBossImportBatchQueue, type ImportBatchQueue } from './import-batch-producer.js';
 export { PgBossHolderDeliveryQueue } from './holder-delivery-producer.js';

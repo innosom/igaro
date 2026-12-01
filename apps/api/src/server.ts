@@ -10,6 +10,7 @@ import {
   NoopImportBatchQueue,
   type AccountMailQueue,
   type CardRenderQueue,
+  type DesignAssetQueue,
   type HolderDeliveryQueue,
   type ImportBatchQueue,
   type OpsAlertQueue,
@@ -29,6 +30,9 @@ let cardRender: CardRenderQueue = new NoopCardRenderQueue();
 let holderDelivery: HolderDeliveryQueue = new NoopHolderDeliveryQueue();
 let importBatch: ImportBatchQueue = new NoopImportBatchQueue();
 let opsAlerts: OpsAlertQueue | undefined;
+// Branding asset processing (T-076, ADR 0052). Undefined = the upload route's own default (drops the job).
+// card.rerender_scope and card.preview producers arrive with T-077.
+let designAssetQueue: DesignAssetQueue | undefined;
 let queueCheck: (() => Promise<void>) | undefined;
 let stopQueue: (() => Promise<void>) | undefined;
 if (config.accountMail.driver === 'pgboss') {
@@ -56,6 +60,7 @@ if (config.accountMail.driver === 'pgboss') {
   else console.warn('DELIVERY_PAYLOAD_KEY not set: invite and password reset mail is not queued');
   cardRender = q.cardRender;
   importBatch = q.importBatch;
+  designAssetQueue = q.designAsset;
   // Without DELIVERY_PAYLOAD_KEY (allowed outside production) no holder email is queued.
   if (q.holderDelivery) holderDelivery = q.holderDelivery;
   stopQueue = q.stop;
@@ -65,7 +70,7 @@ if (config.accountMail.driver === 'pgboss') {
 }
 
 const storage = config.s3 ? new S3ObjectStorage(config.s3) : undefined;
-const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, storage, opsAlerts, ...(queueCheck ? { queueCheck } : {}) });
+const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, storage, opsAlerts, ...(designAssetQueue ? { designAssetQueue } : {}), ...(queueCheck ? { queueCheck } : {}) });
 app.addHook('onClose', async () => {
   await stopQueue?.();
   await db.close();
