@@ -6,6 +6,7 @@
 - `apps/worker` pg-boss (queue in Postgres): emails, card render (headless Chrome), CSV+ZIP import, daily head hash + OpenTimestamps.
 - `packages/core`: JCS, SHA-256, Ed25519, AES-256-GCM wrap, lifecycle rules, verification algorithm, audit-chain helpers, AnchorService.
 - `packages/db`: Prisma schema, migrations, RLS, triggers, grants.
+- `packages/card-design` (ADR 0052): card/certificate template schema `igaro.card-design.v1`, validator, contrast maths, bundled font list, built-in layouts, layout engine. Shared by API (validation), worker (render) and web (editor preview). Display only: never touches the signed payload or QR content.
 - `tools/verify-cli`: independent verifier, no iGARO API calls.
 - Infra: PostgreSQL, MinIO/S3 (private; short-lived signed links), Resend/SES (Mailpit locally).
 
