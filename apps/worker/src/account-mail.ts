@@ -7,7 +7,7 @@ import {
   openAccountMailJobData,
   type AccountMailJob,
 } from './account-mail-job.js';
-import { brandAttachments, buttonLink, wrapHtml, type BrandLoader, type MailBrand } from './mail-layout.js';
+import { platformAttachments, platformButton, wrapPlatformHtml, type BrandLoader } from './mail-layout.js';
 
 export interface RenderedMail {
   subject: string;
@@ -27,7 +27,7 @@ export function buildLink(webBaseUrl: string, job: AccountMailJob): string {
   return `${webBaseUrl.replace(/\/+$/, '')}${path}#token=${job.token}`;
 }
 
-export function renderAccountMail(job: AccountMailJob, webBaseUrl: string, brand?: MailBrand | null): RenderedMail {
+export function renderAccountMail(job: AccountMailJob, webBaseUrl: string): RenderedMail {
   const link = buildLink(webBaseUrl, job);
   const when = job.expiresAt.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
   if (job.kind === 'INVITE') {
@@ -42,14 +42,13 @@ export function renderAccountMail(job: AccountMailJob, webBaseUrl: string, brand
         `This link works once and expires at ${when}.`,
         'If you did not expect this invitation, ignore this email.',
       ].join('\n'),
-      html: wrapHtml(
+      html: wrapPlatformHtml(
         [
           '<p>You have been invited to administer an institution on iGARO.</p>',
-          buttonLink(link, 'Set your password and activate your account', brand),
+          platformButton(link, 'Set your password and activate your account'),
           `<p>This link works once and expires at ${escapeHtml(when)}.</p>`,
           '<p>If you did not expect this invitation, ignore this email.</p>',
         ].join('\n'),
-        brand,
         'You have been invited to iGARO',
       ),
     };
@@ -65,14 +64,13 @@ export function renderAccountMail(job: AccountMailJob, webBaseUrl: string, brand
       `This link works once and expires at ${when}.`,
       'If you did not ask for this, ignore this email; your password is unchanged.',
     ].join('\n'),
-    html: wrapHtml(
+    html: wrapPlatformHtml(
       [
         '<p>We received a request to reset your iGARO password.</p>',
-        buttonLink(link, 'Choose a new password', brand),
+        platformButton(link, 'Choose a new password'),
         `<p>This link works once and expires at ${escapeHtml(when)}.</p>`,
         '<p>If you did not ask for this, ignore this email; your password is unchanged.</p>',
       ].join('\n'),
-      brand,
       'Reset your iGARO password',
     ),
   };
@@ -86,7 +84,7 @@ export interface AccountMailHandlerDeps {
   webBaseUrl: string;
   /** DELIVERY_PAYLOAD_KEY: opens the sealed {to, token} in the job (ADR 0038). */
   key: Buffer;
-  /** Loads the institution's name, colours and inline logo for INVITE mail. Omitted = iGARO default look. */
+  /** Ignored since brand v1.0 (T-081): account mail is always iGARO-branded. Kept so callers still compile. */
   brand?: BrandLoader;
   now?: () => Date;
 }
@@ -105,8 +103,7 @@ export function createAccountMailHandler(deps: AccountMailHandlerDeps) {
     const job = openAccountMailJobData(data, deps.key);
     // An expired token is useless; sending it would only confuse the recipient.
     if (job.expiresAt.getTime() <= now().getTime()) return 'skipped_expired';
-    const brand = job.kind === 'INVITE' && deps.brand ? await deps.brand(job.institutionId).catch(() => null) : null;
-    const mail = renderAccountMail(job, deps.webBaseUrl, brand);
+    const mail = renderAccountMail(job, deps.webBaseUrl);
     try {
       await deps.transport.sendMail({
         from: deps.from,
@@ -114,7 +111,7 @@ export function createAccountMailHandler(deps: AccountMailHandlerDeps) {
         subject: mail.subject,
         text: mail.text,
         html: mail.html,
-        attachments: brandAttachments(brand),
+        attachments: platformAttachments(),
       });
     } catch {
       throw new MailSendError();
