@@ -482,3 +482,13 @@ export function sampleCardData(opts: {
 
 /** Sentinel for the type scope select: a design for every type of the kind. */
 export const ALL_TYPES = '*';
+
+/**
+ * Font size (mm) for an empty or hidden element's placeholder label so the text fits inside its own box:
+ * at most 2.4 mm, at most half the box height, and narrow enough that the label (about 0.55 em per character)
+ * fits the box width with a small margin. Never below 0.8 mm; anything still too long is clipped by the canvas.
+ */
+export function ghostFontSize(label: string, width: number, height: number): number {
+  const byWidth = (Math.max(width - 1, 0.5) / Math.max(label.length, 1)) / 0.55;
+  return Math.max(0.8, Math.min(2.4, height * 0.5, byWidth));
+}

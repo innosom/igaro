@@ -25,7 +25,7 @@ import {
   type SnapResult,
 } from '@/lib/studio-geometry';
 import { PT_TO_MM, QR_MODULES, anchorX, baselineY, fitText, gridSpacing, previewQrModules } from '@/lib/studio-render';
-import { elementLabel, fontStack, lockedRatio, type SideName } from '@/lib/studio';
+import { elementLabel, fontStack, ghostFontSize, lockedRatio, type SideName } from '@/lib/studio';
 
 export interface CanvasProps {
   template: Template;
@@ -162,15 +162,32 @@ export function DesignCanvas(p: CanvasProps) {
         <PlacedView key={x.id} item={x} logoUrl={p.logoUrl} logoDarkUrl={p.logoDarkUrl} />
       ))}
 
-      {ghosts.map((g) => (
-        <g key={g.id} aria-hidden="true">
-          <rect x={g.x} y={g.y} width={g.width} height={g.height} fill="none" stroke="#6b7280" strokeWidth={0.25} strokeDasharray="1 1" />
-          <text x={g.x + 0.6} y={g.y + Math.min(3, g.height)} fontSize={Math.min(2.4, Math.max(1.4, g.height * 0.6))} fill="#374151">
-            {g.hidden ? 'Hidden: ' : 'No data: '}
-            {elementLabel(g)}
-          </text>
-        </g>
-      ))}
+      {ghosts.map((g) => {
+        // The placeholder label stays inside its own box: sized to fit the box's width and height, centred, and
+        // clipped, so an empty slot (e.g. no logo uploaded) never runs over the elements next to it.
+        const label = g.hidden ? `Hidden: ${elementLabel(g)}` : `${elementLabel(g)} (empty)`;
+        const fontSize = ghostFontSize(label, g.width, g.height);
+        const clipId = `ghost-clip-${p.side}-${g.id}`;
+        return (
+          <g key={g.id} aria-hidden="true">
+            <clipPath id={clipId}>
+              <rect x={g.x} y={g.y} width={g.width} height={g.height} />
+            </clipPath>
+            <rect x={g.x} y={g.y} width={g.width} height={g.height} fill="none" stroke="#6b7280" strokeWidth={0.25} strokeDasharray="1 1" />
+            <text
+              x={g.x + g.width / 2}
+              y={g.y + g.height / 2}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize={fontSize}
+              fill="#374151"
+              clipPath={`url(#${clipId})`}
+            >
+              {label}
+            </text>
+          </g>
+        );
+      })}
 
       {/* guides */}
       {p.showGrid && (
