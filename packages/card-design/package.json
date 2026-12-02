@@ -10,6 +10,11 @@
       "types": "./src/index.ts",
       "igaro-src": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./src/browser.ts",
+      "igaro-src": "./src/browser.ts",
+      "default": "./dist/browser.js"
     }
   },
   "scripts": {

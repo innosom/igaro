@@ -9,7 +9,7 @@ import {
   type HolderData,
 } from '../../../lib/holder';
 import { VerifiedByIgaro } from '../../../components/ui';
-import { brandCss, formatDate, isSafeSlug, visitorIp } from '../../../lib/verify';
+import { brandThemeCss, formatDate, isSafeSlug, visitorIp } from '../../../lib/verify';
 
 // Private holder page (ADR 0023, 0031, 0032). The token in the URL is the holder's only credential:
 // server-rendered per request, never cached, never indexed, no Referer, and never written to a log here.
@@ -57,7 +57,7 @@ export default async function HolderPage({ params }: { params: Promise<{ token: 
 
   const d = outcome.data;
   return (
-    <Shell nonce={nonce} css={brandCss(d.institution)} institution={d.institution.cardTitle ?? d.institution.name}>
+    <Shell nonce={nonce} css={brandThemeCss(d.institution)} institution={d.institution.cardTitle ?? d.institution.name}>
       <Credential d={d} token={token} />
     </Shell>
   );
@@ -65,7 +65,7 @@ export default async function HolderPage({ params }: { params: Promise<{ token: 
 
 function Shell(props: { nonce?: string; css: string; institution?: string; children: React.ReactNode }) {
   return (
-    <main className="brand mx-auto min-h-screen w-full max-w-xl px-4 pb-10">
+    <main className="brand brand-body mx-auto min-h-screen w-full max-w-xl px-4 pb-10">
       {props.css && <style nonce={props.nonce} dangerouslySetInnerHTML={{ __html: props.css }} />}
       <header className="brand-bar -mx-4 mb-4 border-b-4 px-4 py-3">
         <p className="text-sm font-semibold tracking-widest">{props.institution ?? 'iGARO credential'}</p>
@@ -100,8 +100,8 @@ function Credential({ d, token }: { d: HolderData; token: string }) {
   const verifyPath = '/v/' + encodeURIComponent(c.verificationToken);
   return (
     <>
-      <section aria-labelledby="holder-h" className="rounded-lg border border-slate-400 bg-white p-4">
-        <h1 id="holder-h" className="text-2xl font-extrabold text-slate-950">
+      <section aria-labelledby="holder-h" className="brand-panel rounded-lg border border-slate-400 bg-white p-4">
+        <h1 id="holder-h" className="brand-heading text-2xl font-extrabold">
           {d.holderName}
         </h1>
         <dl className="mt-2">
@@ -116,8 +116,8 @@ function Credential({ d, token }: { d: HolderData; token: string }) {
         </p>
       </section>
 
-      <section aria-labelledby="dl-h" className="mt-6 rounded-lg border border-slate-400 bg-white p-4">
-        <h2 id="dl-h" className="text-lg font-bold text-slate-950">
+      <section aria-labelledby="dl-h" className="brand-panel mt-6 rounded-lg border border-slate-400 bg-white p-4">
+        <h2 id="dl-h" className="brand-heading text-lg font-bold">
           Downloads
         </h2>
         {png || pdf ? (
@@ -160,8 +160,8 @@ function Credential({ d, token }: { d: HolderData; token: string }) {
         )}
       </section>
 
-      <section aria-labelledby="share-h" className="mt-6 rounded-lg border border-slate-400 bg-white p-4">
-        <h2 id="share-h" className="text-lg font-bold text-slate-950">
+      <section aria-labelledby="share-h" className="brand-panel mt-6 rounded-lg border border-slate-400 bg-white p-4">
+        <h2 id="share-h" className="brand-heading text-lg font-bold">
           Share and verify
         </h2>
         <p className="mt-2 text-base text-slate-950">

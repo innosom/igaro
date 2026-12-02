@@ -167,4 +167,17 @@ body {
   background: var(--brand, #1e3a8a);
   color: var(--brand-fg, #ffffff);
   border-color: var(--brand-accent, #475569);
+  font-family: var(--brand-heading-font, inherit);
+}
+/* Institution theme on the holder page (T-078, ADR 0052): body font for the page, heading font and a readable heading
+   colour for headings, the accent colour on the top edge of each panel. The /v result banner never uses these. */
+.brand-body {
+  font-family: var(--brand-body-font, inherit);
+}
+.brand-heading {
+  font-family: var(--brand-heading-font, inherit);
+  color: var(--brand-ink, #020617);
+}
+.brand-panel {
+  border-top: 4px solid var(--brand-accent, #475569);
 }

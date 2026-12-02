@@ -1,5 +1,5 @@
-import { BrandingForm } from './branding-form';
+import { BrandingStudio } from '@/components/studio/branding-studio';
 
 export default function BrandingPage() {
-  return <BrandingForm />;
+  return <BrandingStudio />;
 }

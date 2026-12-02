@@ -4,7 +4,7 @@ import process from 'node:process';
 import {
   RESULT_VIEWS,
   UNAVAILABLE_VIEW,
-  brandCss,
+  brandThemeCss,
   buildProofRows,
   fetchVerification,
   formatDate,
@@ -47,7 +47,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
   const d = outcome.data;
   const view = RESULT_VIEWS[d.result];
   return (
-    <Shell nonce={nonce} css={brandCss(d.institution)} institution={d.institution?.cardTitle ?? d.institution?.name}>
+    <Shell nonce={nonce} css={brandThemeCss(d.institution)} institution={d.institution?.cardTitle ?? d.institution?.name}>
       <Banner view={view} role={d.result === 'VERIFIED' ? 'status' : 'alert'} />
       {d.result === 'SUPERSEDED' && d.supersededBy && (
         <p className="mt-4 text-lg font-semibold">

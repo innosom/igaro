@@ -3,6 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
+import { FONT_IDS } from '@igaro/card-design/browser';
 
 export const RESULTS = [
   'VERIFIED',
@@ -25,7 +26,7 @@ export interface VerifyData {
     cardTitle: string | null;
     primaryColor: string | null;
     secondaryColor: string | null;
-  } | null;
+  } & PublicTheme | null;
   holder: {
     fullName: string;
     idNumber: string | null;
@@ -117,6 +118,7 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
       cardTitle: str(inst.cardTitle, 200),
       primaryColor: str(inst.primaryColor, 20),
       secondaryColor: str(inst.secondaryColor, 20),
+      ...parsePublicTheme(inst),
     },
     holder: {
       fullName,
@@ -205,6 +207,71 @@ export async function fetchVerification(token: string, deps: FetchDeps = {}): Pr
   } catch {
     return { kind: 'unavailable' };
   }
+}
+
+// ---- Institution theme on public pages (ADR 0052 (a), T-078) ----
+
+/** The optional theme fields the API adds to `institution` (additive). Missing or invalid values are null. */
+export interface PublicTheme {
+  accentColor: string | null;
+  textColor: string | null;
+  backgroundColor: string | null;
+  headingFont: string | null;
+  bodyFont: string | null;
+}
+
+const PUBLIC_FONT_IDS: readonly string[] = FONT_IDS;
+const HEX_ANY = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/;
+
+/** Reads the theme fields defensively: a colour must be a hex value, a font must be one of the bundled font ids. */
+export function parsePublicTheme(inst: Record<string, unknown>): PublicTheme {
+  const hex = (v: unknown): string | null => (typeof v === 'string' && HEX_ANY.test(v.trim()) ? sanitizeHex(v, '#000000') : null);
+  const font = (v: unknown): string | null => (typeof v === 'string' && PUBLIC_FONT_IDS.includes(v) ? v : null);
+  return {
+    accentColor: hex(inst.accentColor),
+    textColor: hex(inst.textColor),
+    backgroundColor: hex(inst.backgroundColor),
+    headingFont: font(inst.headingFont),
+    bodyFont: font(inst.bodyFont),
+  };
+}
+
+const FONT_FAMILY: Record<string, string> = {
+  montserrat: "'Montserrat'",
+  inter: "'Inter'",
+  roboto: "'Roboto'",
+  lato: "'Lato'",
+  'open-sans': "'Open Sans'",
+  poppins: "'Poppins'",
+  'noto-sans': "'Noto Sans'",
+  merriweather: "'Merriweather'",
+  'playfair-display': "'Playfair Display'",
+  amiri: "'Amiri'",
+};
+
+/** Fallback chain as in the card renderer (chosen font, Noto Sans, Amiri), then the page's own font. Whitelisted names only. */
+export function fontStackCss(id: string | null | undefined): string {
+  const fam = id && Object.hasOwn(FONT_FAMILY, id) ? FONT_FAMILY[id]! : null;
+  const chain = [...new Set([fam, "'Noto Sans'", "'Amiri'"].filter((x): x is string => x !== null))];
+  return chain.join(', ') + ', var(--font-sans), ui-sans-serif, system-ui, sans-serif';
+}
+
+/**
+ * CSS custom properties for the institution theme on /v and /h: the header colours and fonts, and (holder page) a
+ * heading colour that is only taken from the theme when it reads on white (4.5:1). Only sanitised hex values and
+ * whitelisted font names reach the CSS. The verification result banner never uses these (ADR 0052 R5).
+ */
+export function brandThemeCss(
+  inst: ({ primaryColor: string | null; secondaryColor: string | null } & Partial<PublicTheme>) | null,
+): string {
+  const p = sanitizeHex(inst?.primaryColor, DEFAULT_PRIMARY);
+  const accent = sanitizeHex(inst?.accentColor ?? inst?.secondaryColor, DEFAULT_SECONDARY);
+  const ink = sanitizeHex(inst?.textColor, '#0f172a');
+  const safeInk = contrastRatio(ink, '#ffffff') >= 4.5 ? ink : '#0f172a';
+  return (
+    `.brand{--brand:${p};--brand-fg:${readableOn(p)};--brand-accent:${accent};--brand-ink:${safeInk};` +
+    `--brand-heading-font:${fontStackCss(inst?.headingFont)};--brand-body-font:${fontStackCss(inst?.bodyFont)}}`
+  );
 }
 
 // ---- Colours ----
