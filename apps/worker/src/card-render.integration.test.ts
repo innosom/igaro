@@ -12,8 +12,12 @@ import { cardStorageKeys } from './card-render-job.js';
 import { MemoryWorkerStorage } from './card-storage.js';
 import { findChrome } from './config.js';
 import { createLogger } from './logger.js';
-import { CARD_SIZE, renderCardHtml } from './card-template.js';
+import { createFontLoader } from './card-fonts.js';
+import { composeCardHtml } from './card-compose.js';
+import { BUILT_INS, cloneTemplate } from '@igaro/card-design';
 import { pdfPages } from './test-pdf.js';
+import { decodeQrFromPng } from './test-qr.js';
+import { decodePng } from './design-asset-image.js';
 
 const chrome = findChrome();
 const url = process.env.DATABASE_URL;
@@ -62,7 +66,7 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
   const TOKEN = randomBytes(16).toString('base64url');
   const seen: string[] = [];
   const fake: CardRenderer = {
-    render: (html) => (seen.push(html), Promise.resolve({ png: Buffer.from('PNG'), pdf: Buffer.from('PDF'), blockedRequests: 0 })),
+    render: (req) => (seen.push(req.html), Promise.resolve({ png: Buffer.from('PNG'), backPng: null, pdf: Buffer.from('PDF'), blockedRequests: 0, fit: { shrunk: 0, truncated: 0 } })),
   };
   let credId: string;
   let holderId: string;
@@ -72,6 +76,7 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
     storage,
     renderer,
     verifyBaseUrl: 'https://verify.igaro.app',
+    fonts: createFontLoader({ dir: '/nonexistent-card-fonts' }),
     logger,
     assumeRole: 'igaro_worker',
   });
@@ -136,10 +141,10 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
     const keys = cardStorageKeys(h.A.institutionId, credId);
     expect(keys.png.startsWith(`institutions/${h.A.institutionId}/`)).toBe(true);
     expect(storage.objects.has(keys.png) && storage.objects.has(keys.pdf)).toBe(true);
-    expect(seen[0]).toContain('class="photo" alt="" src="data:image/png');
+    expect(seen[0]).toContain('<img class="pi" alt="" src="data:image/png');
     expect(seen[0]).toContain('Ada &lt;b&gt;Lovelace&lt;/b&gt;');
     expect(seen[0]).toContain('Campus &lt;i&gt;Pass&lt;/i&gt;');
-    expect(seen[0]).toContain('--primary: #b91c1c');
+    expect(seen[0]).toContain('background:#b91c1c'); // the theme primary reaches the built-in default design's header
     const tok = (await h.owner.query<{ t: string }>(`SELECT verification_token AS t FROM credentials WHERE id = $1`, [credId])).rows[0]!.t;
     expect(seen[0]).not.toContain(tok); // the token is only inside the QR modules, never as text
     expect(lines.join('\n')).not.toContain(tok);
@@ -149,8 +154,8 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
     const id = await addCredential(sha(Buffer.from('the photo as issued')));
     seen.length = 0;
     expect(await runCardRender(deps(fake), { institutionId: h.A.institutionId, credentialId: id })).toBe('rendered');
-    expect(seen[0]).toContain('class="photo ph"');
-    expect(seen[0]).not.toContain('class="photo" alt=""');
+    expect(seen[0]).toContain('class="pi ph"');
+    expect(seen[0]).not.toContain('<img class="pi"');
   });
 
   it('is tenant scoped: another institution cannot render this credential, and the DB read is column limited', async () => {
@@ -176,6 +181,21 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
       // CI containers often lack user namespaces. Only the test's own trusted HTML is loaded, so this is safe here.
       noSandbox: process.env.CHROME_NO_SANDBOX !== 'false',
     });
+    const doc = (kind: 'ID_CARD' | 'CERTIFICATE', bleedMm?: number) => {
+      const template = cloneTemplate(BUILT_INS.find((b) => b.id === (kind === 'ID_CARD' ? 'id-classic' : 'cert-classic'))!.template);
+      return {
+        template,
+        html: composeCardHtml({
+          template,
+          theme: { primaryColor: '#123456', secondaryColor: '#654321', accentColor: '#123456', textColor: '#111111', backgroundColor: '#ffffff', headingFont: 'noto-sans', bodyFont: 'noto-sans' },
+          data: { institutionName: 'U', cardTitle: null, typeName: 'T', holderName: 'A', idNumber: 'S-1', credentialNumber: 'N', issuedAt: null, expiresAt: null, attributes: { Programme: 'Mathematics' }, attributeLabels: {} },
+          verifyUrl: `https://verify.igaro.app/v/${TOKEN}`,
+          images: { logo: null, logoDark: null, photo: { mime: 'image/png', bytes: photo }, frontBg: null, backBg: null },
+          bleedMm: bleedMm ?? 0,
+          fonts: createFontLoader({ dir: '/nonexistent-card-fonts' }),
+        }).html,
+      };
+    };
 
     it('renders a real PNG and PDF end to end', async () => {
       const id = await addCredential(sha(photo));
@@ -185,27 +205,27 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
       const png = storage.objects.get(keys.png)!.body;
       const pdf = storage.objects.get(keys.pdf)!.body;
       expect(png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
-      expect(png.readUInt32BE(16)).toBe(856 * 2); // IHDR width at device scale 2
-      expect(png.readUInt32BE(20)).toBe(540 * 2);
+      // 300 dpi trim size of a CR80 card (85.6 x 54 mm)
+      expect(Math.abs(png.readUInt32BE(16) - 1011)).toBeLessThanOrEqual(1);
+      expect(Math.abs(png.readUInt32BE(20) - 638)).toBeLessThanOrEqual(1);
       expect(png.length).toBeGreaterThan(5_000);
       expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
       expect(pdf.length).toBeGreaterThan(1_000);
+      // the QR of the stored PNG holds exactly the verification URL of THIS credential (token read back from the DB)
+      const tok = (await h.owner.query<{ t: string }>(`SELECT verification_token AS t FROM credentials WHERE id = $1`, [id])).rows[0]!.t;
+      expect(decodeQrFromPng(png)).toBe(`https://verify.igaro.app/v/${tok}`);
     }, 60000);
 
     it('prints the ID card as CR80 landscape and the certificate as A4 landscape (T-067)', async () => {
-      const m = (kind: 'ID_CARD' | 'CERTIFICATE', bleedMm?: number) => ({
-        kind, institutionName: 'U', cardTitle: null, primaryColor: '#123456', secondaryColor: '#654321',
-        logo: null, photo: { mime: 'image/png' as const, bytes: photo }, holderName: 'A', idNumber: 'S-1', credentialTypeName: 'T',
-        credentialNumber: 'N', issuedAt: null, expiresAt: null, attributes: { Programme: 'Mathematics' },
-        verifyUrl: `https://verify.igaro.app/v/${TOKEN}`, bleedMm,
-      });
       const size = async (kind: 'ID_CARD' | 'CERTIFICATE', bleedMm?: number) => {
-        const r = await renderer.render(renderCardHtml(m(kind, bleedMm)), kind, { bleedMm });
-        const pages = pdfPages(r.pdf);
+        const { template, html } = doc(kind, bleedMm);
+        const r = await renderer.render({ html, canvas: template.canvas, bleedMm: bleedMm ?? 0, hasBack: false, pdf: true });
+        const pages = pdfPages(r.pdf!);
         expect(pages).toHaveLength(1);
-        // PNG is unchanged by bleed: always the design size at device scale 2
-        expect(r.png.readUInt32BE(16)).toBe(CARD_SIZE[kind].width * 2);
-        expect(r.png.readUInt32BE(20)).toBe(CARD_SIZE[kind].height * 2);
+        // PNG is unchanged by bleed: always the 300 dpi trim size
+        const px = decodePng(r.png);
+        expect(Math.abs(px.width - (kind === 'ID_CARD' ? 1011 : 3508))).toBeLessThanOrEqual(1);
+        expect(Math.abs(px.height - (kind === 'ID_CARD' ? 638 : 2480))).toBeLessThanOrEqual(1);
         return pages[0]!;
       };
       const tol = 0.05; // PDF points are written with 2 decimals (fitPdfMediaBox)
@@ -231,16 +251,13 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
       try {
         // Raw HTML (not the template) that tries to load a remote image and stylesheet.
         const html = `<!doctype html><html><body><img src="http://127.0.0.1:${port}/a.png"><link rel="stylesheet" href="http://127.0.0.1:${port}/s.css"><p>x</p></body></html>`;
-        // JS is disabled and the page has no CSP here, so only interception and the resolver rules stop it.
-        const r = await renderer.render(html, 'ID_CARD');
+        // The page has no CSP here, so only interception and the resolver rules stop it.
+        const r = await renderer.render({ html, canvas: 'CR80_LANDSCAPE', bleedMm: 0, hasBack: false, pdf: false });
         expect(hits).toBe(0);
         expect(r.blockedRequests).toBeGreaterThanOrEqual(1);
-        // the real template never produces a blocked request
-        const ok = await renderer.render(renderCardHtml({
-          kind: 'CERTIFICATE', institutionName: 'U', cardTitle: null, primaryColor: '#123456', secondaryColor: '#654321',
-          logo: null, photo: { mime: 'image/png', bytes: photo }, holderName: 'A', idNumber: null, credentialTypeName: 'T',
-          credentialNumber: 'N', issuedAt: null, expiresAt: null, attributes: {}, verifyUrl: `https://verify.igaro.app/v/${TOKEN}`,
-        }), 'CERTIFICATE');
+        // the real document never produces a blocked request
+        const d = doc('CERTIFICATE');
+        const ok = await renderer.render({ html: d.html, canvas: d.template.canvas, bleedMm: 0, hasBack: false, pdf: true });
         expect(ok.blockedRequests).toBe(0);
         expect(ok.png.length).toBeGreaterThan(5_000);
       } finally {

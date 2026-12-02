@@ -12,6 +12,8 @@ import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { PgBossOpsAlertQueue } from './ops-alert-producer.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
 import { PgBossDesignAssetQueue } from './design-asset-producer.js';
+import { CARD_PREVIEW_QUEUE, CARD_PREVIEW_QUEUE_OPTIONS, CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS } from './card-design-job.js';
+import { PgBossCardPreviewQueue, PgBossCardRerenderQueue } from './card-design-producer.js';
 import {
   CARD_RENDER_QUEUE,
   CARD_RENDER_QUEUE_OPTIONS,
@@ -44,6 +46,10 @@ export interface ConnectedProducerQueues {
   opsAlert: PgBossOpsAlertQueue;
   /** Branding asset processing (T-076, ADR 0052). Ids only. */
   designAsset: PgBossDesignAssetQueue;
+  /** Re-render fan-out after a publish, revert or theme change (T-077, ADR 0052). Ids only. */
+  cardRerender: PgBossCardRerenderQueue;
+  /** Design preview render (T-077, ADR 0052). Ids only. */
+  cardPreview: PgBossCardPreviewQueue;
   /** Readiness probe: resolves when the queue schema answers, rejects otherwise. Reads only the queue table (enqueue grants suffice). */
   ping(): Promise<void>;
   stop(): Promise<void>;
@@ -78,6 +84,8 @@ export async function connectProducerQueues(opts: {
     await boss.createQueue(IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS);
     await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
     await boss.createQueue(DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS);
+    await boss.createQueue(CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS);
+    await boss.createQueue(CARD_PREVIEW_QUEUE, CARD_PREVIEW_QUEUE_OPTIONS);
     if (opts.deliveryKey) await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
   }
   return {
@@ -87,6 +95,8 @@ export async function connectProducerQueues(opts: {
     holderDelivery: opts.deliveryKey ? new PgBossHolderDeliveryQueue(boss, opts.deliveryKey) : undefined,
     opsAlert: new PgBossOpsAlertQueue(boss),
     designAsset: new PgBossDesignAssetQueue(boss),
+    cardRerender: new PgBossCardRerenderQueue(boss),
+    cardPreview: new PgBossCardPreviewQueue(boss),
     ping: async () => {
       // A SELECT on the queue table: needs the schema installed and reachable, and nothing beyond enqueue grants.
       if (!(await boss.getQueue(CARD_RENDER_QUEUE))) throw new Error('queue not provisioned');

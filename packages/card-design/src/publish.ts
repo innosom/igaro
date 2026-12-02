@@ -148,6 +148,22 @@ export function publishIssues(t: Template, ctx: PublishContext): Issue[] {
     }
   }
 
+  // The verification notice is a required, readable line (reviewer M2, T-075): nothing drawn after it (z-order) may sit on
+  // it. A rect without a fill is transparent and does not count; touching edges are allowed. (The QR is drawn last, so a
+  // QR on the notice is already QR_OVERLAP.)
+  for (const side of ['front', 'back'] as const) {
+    const els = t[side]?.elements ?? [];
+    els.forEach((n, ni) => {
+      if (n.type !== 'verifyNotice' || n.hidden) return;
+      const nb = box(n);
+      for (let j = ni + 1; j < els.length; j++) {
+        const o = els[j]!;
+        if (o.hidden || o.type === 'qr' || (o.type === 'rect' && o.fill === null)) continue;
+        if (intersects(nb, box(o))) out.push({ path: `${side}.elements[${j}]`, code: 'NOTICE_COVERED', elementId: o.id });
+      }
+    });
+  }
+
   // Required elements.
   const all = [...t.front.elements, ...(t.back?.elements ?? [])];
   const visible = (type: string, els: Element[]): boolean => els.some((e) => e.type === type && !e.hidden);

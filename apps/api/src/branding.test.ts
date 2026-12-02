@@ -459,6 +459,32 @@ describe.skipIf(!url)('branding studio API (needs Postgres)', () => {
       await resetDesigns();
     });
 
+    it('B5b: theme.primary used as the QR colour: primary #ffffff is 409 QR_LOW_CONTRAST on both PATCH routes', async () => {
+      await resetTheme();
+      await resetDesigns();
+      const t = tpl('id-classic');
+      (t.front.elements.find((e) => e.type === 'qr') as { color: string }).color = 'theme.primary';
+      const d = await createDraft(a, { kind: 'ID_CARD', from: { template: t } });
+      expect((await publish(a, d.id, d.revision)).statusCode).toBe(200);
+      const n = await auditCount();
+
+      for (const [path, body] of [
+        ['/theme', { primaryColor: '#ffffff' }],
+        ['', { primaryColor: '#ffffff' }],
+      ] as const) {
+        const r = await call(a, 'PATCH', path, body);
+        expect(r.statusCode, path).toBe(409);
+        expect(errCode(r)).toBe('THEME_BREAKS_DESIGN');
+        const details = (r.json() as { error: { details: { designId: string; elementId?: string; code: string }[] } }).error.details;
+        expect(details).toEqual(expect.arrayContaining([expect.objectContaining({ designId: d.id, elementId: 'qr', code: 'QR_LOW_CONTRAST' })]));
+      }
+      expect((await call(a, 'GET', '/theme')).json()).toMatchObject({ primaryColor: '#1d4ed8' }); // unchanged
+      expect(await auditCount()).toBe(n);
+      expect((await call(a, 'PATCH', '/theme', { primaryColor: '#000080' })).statusCode).toBe(200);
+      await resetTheme();
+      await resetDesigns();
+    });
+
     it('PATCH /institution queues a re-render for colour and card title changes', async () => {
       await resetTheme();
       expect((await call(a, 'PATCH', '', { cardTitle: 'Campus card' })).statusCode).toBe(200);

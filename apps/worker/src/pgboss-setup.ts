@@ -21,6 +21,7 @@ import { HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS } from './holder-d
 import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-job.js';
 import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
+import { CARD_PREVIEW_QUEUE, CARD_PREVIEW_QUEUE_OPTIONS, CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS } from './card-design-job.js';
 
 const IDENT = /^[a-z_][a-z0-9_]{0,62}$/;
 const q = (ident: string): string => `"${ident}"`;
@@ -33,6 +34,8 @@ export const PGBOSS_QUEUES: readonly { name: string; options: object }[] = [
   { name: HOLDER_DELIVERY_QUEUE, options: HOLDER_DELIVERY_QUEUE_OPTIONS },
   { name: OPS_ALERT_QUEUE, options: OPS_ALERT_QUEUE_OPTIONS },
   { name: DESIGN_ASSET_QUEUE, options: DESIGN_ASSET_QUEUE_OPTIONS },
+  { name: CARD_RERENDER_QUEUE, options: CARD_RERENDER_QUEUE_OPTIONS },
+  { name: CARD_PREVIEW_QUEUE, options: CARD_PREVIEW_QUEUE_OPTIONS },
 ];
 
 export interface PgbossSetupOptions {

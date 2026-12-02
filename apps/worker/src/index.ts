@@ -36,7 +36,12 @@ export * from './holder-delivery-job.js';
 export { PgBossHolderDeliveryQueue } from './holder-delivery-producer.js';
 export { runHolderDelivery, renderHolderMail, holderLink, type HolderDeliveryDeps } from './holder-delivery.js';
 export { runCardRender, ChromeCardRenderer, type CardRenderer, type CardRenderDeps } from './card-render.js';
-export { renderCardHtml, qrSvg, type CardModel } from './card-template.js';
+export { qrSvg } from './card-template.js';
+export { composeCardHtml, type ComposeInput } from './card-compose.js';
+export * from './card-design-job.js';
+export { PgBossCardRerenderQueue, PgBossCardPreviewQueue } from './card-design-producer.js';
+export { runCardRerender, type CardRerenderDeps, type CardRerenderResult } from './card-rerender.js';
+export { runCardPreview, failCardPreview, sweepExpiredPreviews, type CardPreviewDeps } from './card-preview.js';
 export { S3WorkerStorage, MemoryWorkerStorage, type WorkerObjectStorage } from './card-storage.js';
 
 export * from './design-asset-job.js';
