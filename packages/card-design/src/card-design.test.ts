@@ -190,6 +190,26 @@ describe('publish rules', () => {
     expect(issues(inv)).toContain('QR_LOW_CONTRAST');
   });
 
+  it('the verification notice may not be covered by an element drawn after it (reviewer M2)', () => {
+    const t = idCard();
+    const notice = t.front.elements.find((e) => e.type === 'verifyNotice')! as { x: number; y: number; width: number; height: number };
+    const cover = { id: 'cover', type: 'rect', x: notice.x, y: notice.y - 1, width: 10, height: 1.1, hidden: false, fill: '#ffffff', stroke: null, strokeWidth: 0.1, radius: 0 } as const;
+    t.front.elements.push({ ...cover }); // 0.1 mm into the notice, drawn after it
+    expect(issues(t)).toContain('NOTICE_COVERED');
+    const touching = idCard();
+    touching.front.elements.push({ ...cover, height: 1 }); // touching edges only
+    expect(issues(touching)).toEqual([]);
+    const transparent = idCard();
+    transparent.front.elements.push({ ...cover, fill: null }); // an unfilled rect does not hide anything
+    expect(issues(transparent)).toEqual([]);
+    const below = idCard(); // drawn BEFORE the notice: a background panel is fine
+    below.front.elements.unshift({ ...cover });
+    expect(issues(below)).toEqual([]);
+    const hiddenCover = idCard();
+    hiddenCover.front.elements.push({ ...cover, hidden: true });
+    expect(issues(hiddenCover)).toEqual([]);
+  });
+
   it('font sizes: holder name 5.5 pt fails, 6 passes', () => {
     const t = idCard();
     const name = t.front.elements.find((e) => e.type === 'holderName')! as { size: number };

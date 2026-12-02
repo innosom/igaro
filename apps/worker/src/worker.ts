@@ -22,7 +22,17 @@ import {
 } from './audit-head.js';
 import { CalendarTimestamper, NoopTimestamper } from './ots.js';
 import { CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS, InvalidCardRenderJobError } from './card-render-job.js';
-import { ChromeCardRenderer, runCardRender, type CardRenderDeps } from './card-render.js';
+import { ChromeCardRenderer, defaultFonts, runCardRender, type CardRenderDeps } from './card-render.js';
+import {
+  CARD_PREVIEW_QUEUE,
+  CARD_PREVIEW_QUEUE_OPTIONS,
+  CARD_RERENDER_QUEUE,
+  CARD_RERENDER_QUEUE_OPTIONS,
+  InvalidCardPreviewJobError,
+  InvalidCardRerenderJobError,
+} from './card-design-job.js';
+import { runCardRerender, type CardRerenderDeps } from './card-rerender.js';
+import { failCardPreview, runCardPreview, sweepExpiredPreviews, type CardPreviewDeps } from './card-preview.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS, InvalidDesignAssetJobError } from './design-asset-job.js';
 import { failDesignAsset, runDesignAssetProcess, sweepFailedDesignAssets, type DesignAssetDeps } from './design-asset.js';
 import { ChromeDesignAssetRenderer } from './design-asset-render.js';
@@ -106,6 +116,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
   // Ops alerts (T-065). A failed job alerts on its LAST attempt only ("fails repeatedly"); ids only, never job data.
   const opsSchema = opts.schema ?? 'pgboss';
   let sweepTimer: NodeJS.Timeout | undefined;
+  let previewSweepTimer: NodeJS.Timeout | undefined;
   if (opts.opsAlert) await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
   const alertFailedJob = async (
     queue: string,
@@ -245,6 +256,70 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       }
     });
     logger.info({ queue: CARD_RENDER_QUEUE }, 'card render job registered');
+
+    // card.rerender_scope (T-077): fan-out of card.render jobs after a publish, revert or theme change. Cheap, DB only.
+    const rerenderDeps: CardRerenderDeps = { pool: deps.pool, sender: boss, logger, ...(deps.assumeRole ? { assumeRole: deps.assumeRole } : {}) };
+    await boss.createQueue(CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS);
+    await boss.work(CARD_RERENDER_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          const result = await runCardRerender(rerenderDeps, job.data);
+          logger.info({ jobId: job.id, queue: CARD_RERENDER_QUEUE, ...result }, 'card rerender job done');
+        } catch (err) {
+          if (err instanceof InvalidCardRerenderJobError) {
+            logger.error({ jobId: job.id, queue: CARD_RERENDER_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          logger.warn({ jobId: job.id, queue: CARD_RERENDER_QUEUE, retryCount: job.retryCount }, 'card rerender job failed, will retry');
+          await alertFailedJob(CARD_RERENDER_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: CARD_RERENDER_QUEUE }, 'card rerender job registered');
+
+    // card.preview (T-077): same Chrome and storage as card.render, one at a time.
+    const previewDeps: CardPreviewDeps = {
+      pool: deps.pool,
+      storage: deps.storage,
+      renderer: deps.renderer,
+      verifyBaseUrl: deps.verifyBaseUrl,
+      ...(deps.fonts ? { fonts: deps.fonts } : {}),
+      logger,
+      ...(deps.assumeRole ? { assumeRole: deps.assumeRole } : {}),
+    };
+    await boss.createQueue(CARD_PREVIEW_QUEUE, CARD_PREVIEW_QUEUE_OPTIONS);
+    await boss.work(CARD_PREVIEW_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          const outcome = await runCardPreview(previewDeps, job.data);
+          logger.info({ jobId: job.id, queue: CARD_PREVIEW_QUEUE, outcome }, 'card preview job done');
+        } catch (err) {
+          if (err instanceof InvalidCardPreviewJobError) {
+            logger.error({ jobId: job.id, queue: CARD_PREVIEW_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          if (job.retryCount >= job.retryLimit) {
+            // Last attempt: end the preview (FAILED) so the dashboard stops waiting.
+            await failCardPreview(previewDeps, job.data).catch(() => logger.error({ jobId: job.id, queue: CARD_PREVIEW_QUEUE }, 'could not end card preview'));
+          }
+          logger.warn({ jobId: job.id, queue: CARD_PREVIEW_QUEUE, retryCount: job.retryCount }, 'card preview job failed');
+          await alertFailedJob(CARD_PREVIEW_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: CARD_PREVIEW_QUEUE }, 'card preview job registered');
+    // Previews live one hour: at start and every 10 minutes remove expired rows and their output objects.
+    const sweepPreviews = (): void => {
+      sweepExpiredPreviews(previewDeps).then(
+        (n) => (n > 0 ? logger.info({ queue: CARD_PREVIEW_QUEUE, swept: n }, 'card preview sweep') : undefined),
+        () => logger.warn({ queue: CARD_PREVIEW_QUEUE }, 'card preview sweep failed'),
+      );
+    };
+    sweepPreviews();
+    previewSweepTimer = setInterval(sweepPreviews, 10 * 60_000);
+    previewSweepTimer.unref();
   }
 
   if (opts.designAsset) {
@@ -352,6 +427,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       await opts.auditHead?.pool.end();
       await opts.cardRender?.pool.end();
       if (sweepTimer) clearInterval(sweepTimer);
+      if (previewSweepTimer) clearInterval(previewSweepTimer);
       await opts.designAsset?.pool.end();
       await opts.holderDelivery?.pool.end();
       await opts.opsAlert?.pool.end();
@@ -409,6 +485,7 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
             renderer: new ChromeCardRenderer({ executablePath: cr.chromePath, noSandbox: cr.chromeNoSandbox }),
             verifyBaseUrl: cr.verifyBaseUrl,
             bleedMm: cr.bleedMm,
+            fonts: defaultFonts(logger, cr.fontDir),
           },
         }
       : {}),

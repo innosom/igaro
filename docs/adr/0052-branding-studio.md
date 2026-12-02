@@ -404,6 +404,15 @@ The `design.asset.process {institutionId, assetId}` consumer, in `apps/worker` (
 - Not covered: an EXIF-rotated JPEG is rotated by Chrome as the viewer would show it; no output-side content moderation beyond
   the QR rule (threat model T20).
 
+## Implemented (T-077) - recommended options taken under the owner's standing permission
+- Layout engine in `packages/card-design/src/layout.ts`; QR always last on an opaque white tile; a resolved QR colour under 4.5:1 against white is drawn `#000000`.
+- Card pages run with JavaScript disabled; text-fit runs via the DevTools protocol. CSP `font-src data:; script-src 'none'`.
+- Design resolution: published for the type, else the kind, else built-in; invalid stored templates fall back to built-in; an unusable background is dropped.
+- `card.rerender_scope` fans out one `card.render` per ACTIVE credential (singleton `card.render:<id>`); `card.preview` renders sample data with a "SAMPLE - NOT VALID" watermark, swept every 10 minutes.
+- Publish rule `NOTICE_COVERED` added. Dark logo on dark fills; one logo serves both if only one exists.
+- 300 dpi PNG via CDP clip scale 3.125 (exact 1011x638); PDF is trim plus bleed, one page per side.
+- Open: font files (`packages/card-design/fonts/<id>/<id>-<subset>-<400|700>.woff2` plus licences, or `CARD_FONT_DIR`) are not committed yet; host fonts are used and a warning is logged.
+
 ## Not done here (Phase 1/2 or later)
 Logo on the public verification page (needs a public logo route), per-card record of which design version rendered it,
 custom fonts upload, rotation of elements, multi-page certificates, back-side PNG downloads, AI/PSD/CDR import.

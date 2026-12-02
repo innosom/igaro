@@ -275,7 +275,7 @@ export function luminanceGrid(img: Rgba, trimWmm: number, trimHmm: number, bleed
 }
 
 /** Box-average downscale by an integer factor (helps jsQR find large, soft-edged codes). */
-function downscale(img: Rgba, f: number): Rgba {
+export function downscale(img: Rgba, f: number): Rgba {
   const w = Math.floor(img.width / f);
   const h = Math.floor(img.height / f);
   const data = new Uint8Array(w * h * 4);
@@ -293,6 +293,12 @@ function downscale(img: Rgba, f: number): Rgba {
     }
   }
   return { width: w, height: h, data };
+}
+
+/** The text of the first QR code jsQR finds in the image as it is (no inversion), or null. Used by tests (T-077). */
+export function decodeQrText(img: Rgba): string | null {
+  const r = jsQR(new Uint8ClampedArray(img.data.buffer, img.data.byteOffset, img.data.byteLength), img.width, img.height, { inversionAttempts: 'dontInvert' }) as { data?: unknown } | null;
+  return r && typeof r.data === 'string' ? r.data : null;
 }
 
 /** True when a QR code can be decoded anywhere in the image (full size, then 2x and 4x smaller). */

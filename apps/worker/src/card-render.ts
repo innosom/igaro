@@ -1,7 +1,8 @@
-// card.render (T-039, ADR 0028). Reads one credential inside one tenant's RLS scope, builds the card from
-// the SIGNED payload (name, id number, dates, attributes) plus the institution's branding, accepts the holder
-// photo only if SHA-256(stored bytes) equals payload.holder.photoSha256, renders PNG and PDF with headless
-// Chrome and writes both to private storage under institutions/<institution>/credentials/<credential>/.
+// card.render (T-039, ADR 0028; published designs T-077, ADR 0052). Reads one credential inside one tenant's RLS
+// scope, builds the card from the SIGNED payload (name, id number, dates, attributes) plus the institution's theme,
+// draws it with the PUBLISHED design of the credential's type or kind (else the built-in default), accepts the holder
+// photo only if SHA-256(stored bytes) equals payload.holder.photoSha256, renders PNG and PDF with headless Chrome and
+// writes both to private storage under institutions/<institution>/credentials/<credential>/.
 //
 // The worker never signs and never touches key material: the credential columns it can read exclude the
 // signature, hash and holder token hash (migration 20261127000000). Logs carry ids and outcomes only.
@@ -9,25 +10,44 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
 import type { Browser } from 'puppeteer-core';
+import { CANVAS_SIZES_MM, type Canvas } from '@igaro/card-design';
 import { launchLockedChrome, type ChromeOptions } from './chrome.js';
 import { fitPdfMediaBox } from './pdf-box.js';
 import { cardStorageKeys, parseCardRenderJobData, type CardRenderJob } from './card-render-job.js';
 import type { WorkerObjectStorage } from './card-storage.js';
-import { CARD_SIZE, printSpec, renderCardHtml, sniffImage, type CardImage, type CardKind, type CardModel } from './card-template.js';
+import { CSS_PX_PER_MM, PAGE_GAP_MM, PNG_SCALE, printSpec, sniffImage, type CardImage, type CardKind } from './card-template.js';
+import { FIT_SCRIPT } from './card-design-html.js';
+import { composeCardHtml } from './card-compose.js';
+import { createFontLoader, type FontLoader } from './card-fonts.js';
+import { loadAssetPng, loadLogo, resolveDesign, themeFromRow, type DesignSource } from './card-design-load.js';
 
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+
+export interface RenderRequest {
+  html: string;
+  canvas: Canvas;
+  /** Print bleed in mm; applies to the PDF of a CR80 canvas only (the PNG is never bled). */
+  bleedMm: number;
+  /** A second page (the back side) is drawn and returned as `backPng` (and as page 2 of the PDF). */
+  hasBack: boolean;
+  /** Skip the PDF (previews). */
+  pdf: boolean;
+}
 
 export interface RenderedCard {
+  /** Front side at 300 dpi. */
   png: Buffer;
-  pdf: Buffer;
+  backPng: Buffer | null;
+  /** Print PDF: one page per side, page = trim + bleed. Null when not requested. */
+  pdf: Buffer | null;
   /** Requests the page tried to make that were aborted (anything that is not a data: URL). */
   blockedRequests: number;
+  /** Text boxes that were shrunk, and that were truncated with an ellipsis at their smallest size. */
+  fit: { shrunk: number; truncated: number };
 }
 
 export interface CardRenderer {
-  /** bleedMm applies to the PDF of an ID_CARD only; the PNG is never bled. */
-  render(html: string, kind: CardKind, opts?: { bleedMm?: number }): Promise<RenderedCard>;
+  render(req: RenderRequest): Promise<RenderedCard>;
 }
 
 export type { ChromeOptions };
@@ -36,42 +56,69 @@ export type { ChromeOptions };
 export class ChromeCardRenderer implements CardRenderer {
   constructor(private readonly opts: ChromeOptions) {}
 
-  async render(html: string, kind: CardKind, opts: { bleedMm?: number } = {}): Promise<RenderedCard> {
+  async render(req: RenderRequest): Promise<RenderedCard> {
     const timeout = this.opts.timeoutMs ?? 30_000;
-    const { width, height } = CARD_SIZE[kind];
-    const spec = printSpec(kind, opts.bleedMm);
+    const trim = CANVAS_SIZES_MM[req.canvas];
+    const spec = printSpec(req.canvas, req.bleedMm);
+    const wPx = trim.width * CSS_PX_PER_MM;
+    const hPx = trim.height * CSS_PX_PER_MM;
     let browser: Browser | undefined;
     try {
       browser = await launchLockedChrome(this.opts, timeout);
       const page = await browser.newPage();
       page.setDefaultTimeout(timeout);
       await page.setJavaScriptEnabled(false);
-      await page.setViewport({ width, height, deviceScaleFactor: 2 });
+      // Page JavaScript is DISABLED (Emulation.setScriptExecutionDisabled), on top of the document CSP (script-src 'none'):
+      // no <script>, inline handler or javascript: URL in a document can run. The text fitter is not a page script; it is
+      // a constant string evaluated through the DevTools protocol (Runtime.evaluate), which is not subject to that switch.
+      // Device scale 1; the 300 dpi comes from the screenshot clip scale, which keeps the output at exactly
+      // round(trim_mm / 25.4 * 300) pixels (a device scale factor would round the clip up to whole CSS px).
+      await page.setViewport({ width: Math.ceil(wPx), height: Math.ceil(hPx), deviceScaleFactor: 1 });
       let blocked = 0;
       await page.setRequestInterception(true);
-      page.on('request', (req) => {
-        const u = req.url();
-        if (u.startsWith('data:') || u === 'about:blank') void req.continue();
+      page.on('request', (r) => {
+        const u = r.url();
+        if (u.startsWith('data:') || u === 'about:blank') void r.continue();
         else {
           blocked += 1;
-          void req.abort('blockedbyclient');
+          void r.abort('blockedbyclient');
         }
       });
-      await page.setContent(html, { waitUntil: 'load', timeout });
-      const png = Buffer.from(await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width, height } }));
-      const rawPdf = Buffer.from(
-        await page.pdf({
-          width: `${spec.widthMm}mm`,
-          height: `${spec.heightMm}mm`,
-          scale: spec.scale,
-          printBackground: true,
-          pageRanges: '1',
-          margin: { top: 0, right: 0, bottom: 0, left: 0 },
-        }),
-      );
-      // Chrome rounds the paper size up to whole pixels; make the page exactly the print size.
-      const pdf = fitPdfMediaBox(rawPdf, spec.widthMm, spec.heightMm);
-      return { png, pdf, blockedRequests: blocked };
+      await page.setContent(req.html, { waitUntil: 'load', timeout });
+      // Straight through the DevTools protocol: puppeteer rounds a clip to whole CSS px, which would make the output
+      // up to 2 px off the 300 dpi trim size (1011 x 638 for a CR80 card).
+      const cdp = await page.createCDPSession();
+      const ev = await cdp.send('Runtime.evaluate', { expression: FIT_SCRIPT, awaitPromise: true, returnByValue: true });
+      const fitValue = ev.result.value as { shrunk?: unknown; truncated?: unknown } | undefined;
+      if (ev.exceptionDetails || !fitValue || typeof fitValue.shrunk !== 'number' || typeof fitValue.truncated !== 'number') {
+        throw new Error('card text fit did not run');
+      }
+      const fit = { shrunk: fitValue.shrunk, truncated: fitValue.truncated };
+      const shot = async (side: 0 | 1): Promise<Buffer> => {
+        const r = await cdp.send('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+          clip: { x: 0, y: side * (trim.height + PAGE_GAP_MM) * CSS_PX_PER_MM, width: wPx, height: hPx, scale: PNG_SCALE },
+        });
+        return Buffer.from(r.data, 'base64');
+      };
+      const png = await shot(0);
+      const backPng = req.hasBack ? await shot(1) : null;
+      let pdf: Buffer | null = null;
+      if (req.pdf) {
+        const rawPdf = Buffer.from(
+          await page.pdf({
+            width: `${spec.widthMm}mm`,
+            height: `${spec.heightMm}mm`,
+            scale: 1,
+            printBackground: true,
+            margin: { top: 0, right: 0, bottom: 0, left: 0 },
+          }),
+        );
+        // Chrome rounds the paper size up to whole pixels; make every page exactly the print size.
+        pdf = fitPdfMediaBox(rawPdf, spec.widthMm, spec.heightMm);
+      }
+      return { png, backPng, pdf, blockedRequests: blocked, fit };
     } finally {
       await browser?.close().catch(() => undefined);
     }
@@ -86,9 +133,16 @@ export interface CardRenderDeps {
   verifyBaseUrl: string;
   /** Print bleed for ID card PDFs in mm (config CARD_BLEED_MM, default 0). */
   bleedMm?: number;
+  /** Bundled fonts (default: packages/card-design/fonts, or CARD_FONT_DIR). */
+  fonts?: FontLoader;
   logger: Logger;
   /** Tests connect as the owner and switch with SET LOCAL ROLE. Production connects as igaro_worker. */
   assumeRole?: string;
+}
+
+/** Font loader that reports a missing bundle file once per file (fixed text, no path). */
+export function defaultFonts(logger: Logger, dir?: string): FontLoader {
+  return createFontLoader({ ...(dir ? { dir } : {}), onMissing: (file) => logger.warn({ file }, 'bundled font file missing, host fonts used') });
 }
 
 export type CardRenderOutcome = 'rendered' | 'skipped_not_active';
@@ -105,14 +159,21 @@ interface Row {
   status: string;
   payload: unknown;
   verification_token: string;
+  type_id?: string | null;
   type_name: string;
   attribute_schema: unknown;
   kind: CardKind;
   photo_key: string | null;
   inst_name: string;
   logo_key: string | null;
+  logo_dark_key?: string | null;
   primary_color: string;
   secondary_color: string;
+  accent_color?: string | null;
+  text_color?: string | null;
+  background_color?: string | null;
+  heading_font?: string | null;
+  body_font?: string | null;
   card_title: string | null;
 }
 
@@ -207,11 +268,14 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
   const job = parseCardRenderJobData(data);
   const { logger } = deps;
 
-  const row = await inTenantScope(deps, job.institutionId, async (c) => {
+  // One transaction: the credential, the institution theme and the design that is PUBLISHED right now (renders always
+  // use the design published at render time, not at issue time - ADR 0052 (c)).
+  const loaded = await inTenantScope(deps, job.institutionId, async (c) => {
     const r = await c.query<Row>(
-      `SELECT c.credential_number, c.status, c.payload, c.verification_token,
+      `SELECT c.credential_number, c.status, c.payload, c.verification_token, c.type_id,
               t.name AS type_name, t.kind, t.attribute_schema, h.photo_key,
-              i.name AS inst_name, i.logo_key, i.primary_color, i.secondary_color, i.card_title
+              i.name AS inst_name, i.logo_key, i.logo_dark_key, i.primary_color, i.secondary_color, i.accent_color,
+              i.text_color, i.background_color, i.heading_font, i.body_font, i.card_title
          FROM credentials c
          JOIN credential_holders h ON h.institution_id = c.institution_id AND h.id = c.holder_id
          JOIN credential_types t ON t.institution_id = c.institution_id AND t.id = c.type_id
@@ -219,13 +283,17 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
         WHERE c.id = $1 AND c.institution_id = $2`,
       [job.credentialId, job.institutionId],
     );
-    return r.rows[0];
+    const found = r.rows[0];
+    if (!found || found.status !== 'ACTIVE') return { row: found, design: undefined };
+    return { row: found, design: await resolveDesign(c, job.institutionId, found.kind, found.type_id ?? null, logger) };
   });
+  const row = loaded.row;
   if (!row) throw new CardRenderNotFoundError();
-  if (row.status !== 'ACTIVE') {
+  if (row.status !== 'ACTIVE' || !loaded.design) {
     logger.info({ institutionId: job.institutionId, credentialId: job.credentialId, status: row.status }, 'card render skipped');
     return 'skipped_not_active';
   }
+  const design = loaded.design;
 
   const view = readSignedView(row.payload, job);
   const photoBytes = row.photo_key ? await deps.storage.get(row.photo_key, PHOTO_MAX_BYTES) : null;
@@ -234,36 +302,58 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
     // Old credential whose holder photo was replaced, missing object or tampering: render without a photo.
     logger.warn({ institutionId: job.institutionId, credentialId: job.credentialId, photo: 'omitted' }, 'card photo omitted');
   }
-  const logo = logoIfImage(row.logo_key && row.logo_key.startsWith(`institutions/${job.institutionId}/logo/`)
-      ? await deps.storage.get(row.logo_key, LOGO_MAX_BYTES)
-      : null);
+  const [logo, logoDark, frontBg, backBg] = await Promise.all([
+    loadLogo(deps.storage, job.institutionId, row.logo_key, 'logo'),
+    loadLogo(deps.storage, job.institutionId, row.logo_dark_key ?? null, 'logo-dark'),
+    loadAssetPng(deps.storage, design.frontBgKey),
+    loadAssetPng(deps.storage, design.backBgKey),
+  ]);
 
-  const model: CardModel = {
-    kind: row.kind,
-    institutionName: row.inst_name,
-    cardTitle: row.card_title,
-    primaryColor: row.primary_color,
-    secondaryColor: row.secondary_color,
-    logo,
-    photo,
-    holderName: view.holderName,
-    idNumber: view.idNumber,
-    credentialTypeName: row.type_name,
-    credentialNumber: view.credentialNumber,
-    issuedAt: view.issuedAt,
-    expiresAt: view.expiresAt,
-    attributes: view.attributes,
-    attributeLabels: attributeLabelMap(row.attribute_schema),
+  const composed = composeCardHtml({
+    template: design.template,
+    theme: themeFromRow(row),
+    data: {
+      institutionName: row.inst_name,
+      cardTitle: row.card_title,
+      typeName: row.type_name,
+      holderName: view.holderName,
+      idNumber: view.idNumber,
+      credentialNumber: view.credentialNumber,
+      issuedAt: view.issuedAt,
+      expiresAt: view.expiresAt,
+      attributes: view.attributes,
+      attributeLabels: attributeLabelMap(row.attribute_schema),
+    },
     verifyUrl: `${deps.verifyBaseUrl.replace(/\/+$/, '')}/v/${row.verification_token}`,
-    bleedMm: deps.bleedMm,
-  };
-  const rendered = await deps.renderer.render(renderCardHtml(model), row.kind, { bleedMm: deps.bleedMm });
+    images: { logo, logoDark, photo, frontBg, backBg },
+    bleedMm: deps.bleedMm ?? 0,
+    fonts: deps.fonts ?? defaultFonts(logger),
+  });
+  // PNG (front) and PDF (every side) come from the same document in one browser run, so they cannot drift apart.
+  const rendered = await deps.renderer.render({
+    html: composed.html,
+    canvas: design.template.canvas,
+    bleedMm: deps.bleedMm ?? 0,
+    hasBack: design.template.back !== null,
+    pdf: true,
+  });
 
+  if (!rendered.pdf) throw new Error('renderer returned no PDF');
   const keys = cardStorageKeys(job.institutionId, job.credentialId);
   await deps.storage.put(keys.png, rendered.png, 'image/png');
   await deps.storage.put(keys.pdf, rendered.pdf, 'application/pdf');
+  const src: DesignSource = design.source;
   logger.info(
-    { institutionId: job.institutionId, credentialId: job.credentialId, photo: photo ? 'used' : 'omitted', blockedRequests: rendered.blockedRequests },
+    {
+      institutionId: job.institutionId,
+      credentialId: job.credentialId,
+      photo: photo ? 'used' : 'omitted',
+      design: src,
+      designId: design.designId,
+      blockedRequests: rendered.blockedRequests,
+      shrunk: rendered.fit.shrunk,
+      truncated: rendered.fit.truncated,
+    },
     'card rendered',
   );
   return 'rendered';
