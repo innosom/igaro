@@ -159,9 +159,36 @@ describe.skipIf(!url)('Postgres rate limiter (needs Postgres)', () => {
     it('a reset that races an in-flight blocked consume is not re-cached', async () => {
       const l = mk('c3', 1);
       expect(await l.consume('a')).toBe(0);
-      const inflight = l.consume('a'); // will come back blocked
-      await l.reset('a');
-      expect(await inflight).toBeGreaterThan(0);
+      // Make the race deterministic: the blocked consume reaches the database FIRST (so it really comes back blocked),
+      // but its reply is held until reset() has fully finished. Leaving the order to the scheduler made this test flaky
+      // (the DELETE sometimes ran before the consume's upsert, so the consume was simply allowed).
+      let reached!: () => void;
+      const consumeReachedDb = new Promise<void>((r) => (reached = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const orig = db.limiterPool.query.bind(db.limiterPool) as any;
+      let held = false;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const spy = vi.spyOn(db.limiterPool, 'query').mockImplementation((async (q: any, ...rest: unknown[]) => {
+        const text = typeof q === 'string' ? q : q.text;
+        if (held || !text.includes('ON CONFLICT')) return orig(q, ...rest);
+        held = true;
+        const result = await orig(q, ...rest); // the database has counted it: blocked
+        reached();
+        await gate; // ...but the limiter only sees the reply after the reset
+        return result;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      }) as any);
+      try {
+        const inflight = l.consume('a'); // will come back blocked
+        await consumeReachedDb;
+        await l.reset('a');
+        release();
+        expect(await inflight).toBeGreaterThan(0);
+      } finally {
+        spy.mockRestore();
+      }
       expect(await l.consume('a')).toBe(0); // not served from a stale cache entry
     });
 
