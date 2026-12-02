@@ -109,41 +109,43 @@ enum ImportRowStatus {
 }
 
 model Institution {
-  id             String            @id @default(uuid()) @db.Uuid
-  name           String
-  slug           String            @unique
-  logoKey        String?           @map("logo_key")
-  primaryColor   String            @default("#1d4ed8") @map("primary_color")
-  secondaryColor String            @default("#0f172a") @map("secondary_color")
-  accentColor     String           @default("#1d4ed8") @map("accent_color")
-  textColor       String           @default("#0f172a") @map("text_color")
-  backgroundColor String           @default("#ffffff") @map("background_color")
-  headingFont     String           @default("noto-sans") @map("heading_font")
-  bodyFont        String           @default("noto-sans") @map("body_font")
-  logoDarkKey     String?          @map("logo_dark_key")
-  cardTitle      String?           @map("card_title")
-  publicFields   Json              @default("[]") @map("public_fields")
-  status         InstitutionStatus @default(ACTIVE)
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id              String            @id @default(uuid()) @db.Uuid
+  name            String
+  slug            String            @unique
+  logoKey         String?           @map("logo_key")
+  primaryColor    String            @default("#1d4ed8") @map("primary_color")
+  secondaryColor  String            @default("#0f172a") @map("secondary_color")
+  accentColor     String            @default("#1d4ed8") @map("accent_color")
+  textColor       String            @default("#0f172a") @map("text_color")
+  backgroundColor String            @default("#ffffff") @map("background_color")
+  headingFont     String            @default("noto-sans") @map("heading_font")
+  bodyFont        String            @default("noto-sans") @map("body_font")
+  logoDarkKey     String?           @map("logo_dark_key")
+  cardTitle       String?           @map("card_title")
+  publicFields    Json              @default("[]") @map("public_fields")
+  status          InstitutionStatus @default(ACTIVE)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  keys             InstitutionKey[]
-  users            User[]
-  sessions         Session[]
-  invites          Invite[]
-  passwordResets   PasswordReset[]
-  credentialTypes  CredentialType[]
-  holders          CredentialHolder[]
-  credentials      Credential[]
-  credentialEvents CredentialEvent[]
-  verificationLogs VerificationLog[]
-  auditLogs        AuditLog[]
-  auditHeadHashes  AuditHeadHash[]
+  keys                InstitutionKey[]
+  users               User[]
+  sessions            Session[]
+  invites             Invite[]
+  passwordResets      PasswordReset[]
+  credentialTypes     CredentialType[]
+  holders             CredentialHolder[]
+  credentials         Credential[]
+  credentialEvents    CredentialEvent[]
+  verificationLogs    VerificationLog[]
+  auditLogs           AuditLog[]
+  auditHeadHashes     AuditHeadHash[]
   auditHeadTimestamps AuditHeadTimestamp[]
-  importBatches    ImportBatch[]
-  designAssets     DesignAsset[]
-  cardDesigns      CardDesign[]
-  cardDesignPreviews CardDesignPreview[]
+  importBatches       ImportBatch[]
+  designAssets        DesignAsset[]
+  holderGroups        HolderGroup[]
+  bulkJobs            BulkJob[]
+  cardDesigns         CardDesign[]
+  cardDesignPreviews  CardDesignPreview[]
 
   @@map("institutions")
 }
@@ -257,12 +259,14 @@ model CredentialType {
   kind            CredentialKind
   attributeSchema Json           @default("[]") @map("attribute_schema")
   validityDays    Int?           @map("validity_days")
+  // T-082: composite FK with ON DELETE SET NULL (default_group_id) lives in the migration SQL only.
+  defaultGroupId  String?        @map("default_group_id") @db.Uuid
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  institution Institution  @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  credentials Credential[]
-  cardDesigns CardDesign[]
+  institution        Institution         @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  credentials        Credential[]
+  cardDesigns        CardDesign[]
   cardDesignPreviews CardDesignPreview[]
 
   @@unique([institutionId, code])
@@ -272,15 +276,19 @@ model CredentialType {
 }
 
 model CredentialHolder {
-  id            String   @id @default(uuid()) @db.Uuid
-  institutionId String   @map("institution_id") @db.Uuid
-  fullName      String   @map("full_name")
-  externalId    String?  @map("external_id")
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @map("institution_id") @db.Uuid
+  fullName      String    @map("full_name")
+  externalId    String?   @map("external_id")
   email         String?
-  photoKey      String?  @map("photo_key")
-  photoSha256   String?  @map("photo_sha256")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  photoKey      String?   @map("photo_key")
+  photoSha256   String?   @map("photo_sha256")
+  // T-082 (ADR 0056): the composite FK (institution_id, group_id) -> holder_groups with ON DELETE SET NULL (group_id)
+  // exists only in the migration SQL: Prisma cannot express a partial SET NULL, so no relation is declared.
+  groupId       String?   @map("group_id") @db.Uuid
+  archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   institution Institution  @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   credentials Credential[]
@@ -357,7 +365,7 @@ model CredentialEvent {
   seq           BigInt              @default(autoincrement())
 
   institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  credential  Credential @relation(fields: [institutionId, credentialId], references: [institutionId, id], onDelete: Restrict, onUpdate: Restrict)
+  credential  Credential  @relation(fields: [institutionId, credentialId], references: [institutionId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([credentialId, txid])
   @@index([credentialId, createdAt])
@@ -422,7 +430,7 @@ model AuditHeadHash {
   otsProof      Bytes?   @map("ots_proof")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  institution Institution? @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  institution Institution?         @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   timestamps  AuditHeadTimestamp[]
 
   // NULLs are distinct in Postgres; platform-chain uniqueness is enforced in T-005 SQL.
@@ -619,4 +627,58 @@ model CardDesignPreview {
 
   @@index([institutionId, createdAt])
   @@map("card_design_previews")
+}
+
+// T-082 (ADR 0056). Groups are the institution's own records: never signed, never shown on cards or public pages.
+model HolderGroup {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @map("institution_id") @db.Uuid
+  name          String
+  colour        String   @default("slate")
+  sortOrder     Int      @default(0) @map("sort_order")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([institutionId, id])
+  @@index([institutionId, sortOrder, createdAt])
+  @@map("holder_groups")
+}
+
+model BulkJob {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @map("institution_id") @db.Uuid
+  kind          String
+  status        String    @default("PENDING")
+  params        Json      @default("{}")
+  total         Int
+  createdBy     String?   @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt     DateTime? @map("started_at") @db.Timestamptz(6)
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  institution Institution   @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  items       BulkJobItem[]
+
+  @@unique([institutionId, id])
+  @@map("bulk_jobs")
+}
+
+model BulkJobItem {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobId         String    @map("job_id") @db.Uuid
+  institutionId String    @map("institution_id") @db.Uuid
+  holderId      String    @map("holder_id") @db.Uuid
+  position      Int
+  status        String    @default("PENDING")
+  reasonCode    String?   @map("reason_code")
+  credentialId  String?   @map("credential_id") @db.Uuid
+  linksSent     Int       @default(0) @map("links_sent")
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz(6)
+
+  job BulkJob @relation(fields: [institutionId, jobId], references: [institutionId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([jobId, holderId])
+  @@index([jobId, position])
+  @@map("bulk_job_items")
 }

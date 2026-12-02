@@ -125,6 +125,27 @@ export class MemoryImportBatchQueue implements ImportBatchQueue {
 }
 
 /**
+ * Holder bulk jobs (T-082, ADR 0056). Ids only. Queue names (pg-boss): `holders.bulk_issue` for kind ISSUE and
+ * `holders.bulk_new_links` for kind NEW_LINKS; payload `{institutionId, jobId}`. The consumer is the worker (T-083); it
+ * drives the job through the internal API (docs/api.md). Until a pg-boss producer exists the Noop queue drops the job
+ * and it stays PENDING.
+ */
+export interface HolderBulkJob {
+  kind: 'ISSUE' | 'NEW_LINKS';
+  institutionId: string;
+  jobId: string;
+}
+export interface HolderBulkQueue {
+  enqueue(job: HolderBulkJob): Promise<void>;
+}
+export class NoopHolderBulkQueue implements HolderBulkQueue {
+  async enqueue(): Promise<void> {
+    // intentionally empty
+  }
+}
+export class MemoryHolderBulkQueue extends MemoryJobQueue<HolderBulkJob> implements HolderBulkQueue {}
+
+/**
  * Ops alert emails (T-065, ADR 0047). Ids only (institution, credential): never a token, salt, payload or IP.
  * Dedupe (one email per credential per hour) happens in the queue and the worker, not here.
  */

@@ -32,6 +32,9 @@ const TENANT_TABLES = [
   'design_assets',
   'card_designs',
   'card_design_previews',
+  'holder_groups',
+  'bulk_jobs',
+  'bulk_job_items',
 ];
 
 let n = 0;
@@ -242,6 +245,12 @@ describe.skipIf(!url)('init migration (needs Postgres at DATABASE_URL)', () => {
       for (const row of r.rows) {
         expect(['r', 'a'], row.conname).toContain(row.confupdtype);
         // SET NULL / SET DEFAULT on delete are never used; CASCADE only for sessions/resets->users and import_rows->batch.
+        // The one exception (T-082, ADR 0056): deleting a holder group clears the group column only (SET NULL (col)),
+        // so holders and credential types keep existing with no group.
+        if (['credential_holders_group_fkey', 'credential_types_default_group_fkey'].includes(row.conname)) {
+          expect(row.confdeltype, row.conname).toBe('n');
+          continue;
+        }
         expect(['n', 'd'], row.conname).not.toContain(row.confdeltype);
       }
       for (const name of [

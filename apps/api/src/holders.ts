@@ -7,6 +7,8 @@ import multipart from '@fastify/multipart';
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import { appendAudit } from './audit.js';
+import type { HolderLimiters } from './holder-limits.js';
+import { setHolderGroup, type GroupAuditContext } from './holder-groups.js';
 import { assertInstitutionActive } from './institution-guard.js';
 import type { AuthSession } from './auth.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
@@ -28,6 +30,12 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
+export interface HolderGroupRef {
+  id: string;
+  name: string;
+  colour: string;
+}
+
 export interface HolderView {
   id: string;
   fullName: string;
@@ -37,6 +45,11 @@ export interface HolderView {
   /** SHA-256 (hex) of the stored, metadata-stripped photo bytes: what credential payloads commit to. */
   photoSha256: string | null;
   credentialCount: number;
+  /** The institution's own label (T-082): never on a card, a payload or a public page. */
+  groupId: string | null;
+  group: HolderGroupRef | null;
+  /** Set when the holder is archived (hidden from lists, cannot receive new credentials). */
+  archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
   /** Short-lived signed URL; only on single-holder responses and only when storage is configured. */
@@ -51,6 +64,10 @@ interface Row {
   photo_key: string | null;
   photo_sha256: string | null;
   credential_count: number;
+  group_id: string | null;
+  group_name: string | null;
+  group_colour: string | null;
+  archived_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -58,8 +75,10 @@ interface Row {
 const SELECT = `SELECT h.id, h.full_name, h.external_id, h.email, h.photo_key, h.photo_sha256,
     (SELECT count(*)::int FROM credentials c
       WHERE c.holder_id = h.id AND c.institution_id = app_institution_id()) AS credential_count,
+    h.group_id, g.name AS group_name, g.colour AS group_colour, h.archived_at,
     h.created_at, h.updated_at
-  FROM credential_holders h`;
+  FROM credential_holders h
+  LEFT JOIN holder_groups g ON g.id = h.group_id AND g.institution_id = h.institution_id`;
 
 const toView = (r: Row): HolderView => ({
   id: r.id,
@@ -69,6 +88,9 @@ const toView = (r: Row): HolderView => ({
   hasPhoto: r.photo_key !== null,
   photoSha256: r.photo_sha256,
   credentialCount: r.credential_count,
+  groupId: r.group_id,
+  group: r.group_id && r.group_name && r.group_colour ? { id: r.group_id, name: r.group_name, colour: r.group_colour } : null,
+  archivedAt: r.archived_at ? r.archived_at.toISOString() : null,
   createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(),
 });
@@ -79,6 +101,10 @@ export interface HolderInput {
   fullName?: string;
   externalId?: string | null;
   email?: string | null;
+  /** Group id, or null for no group (T-082). */
+  groupId?: string | null;
+  /** Create only: a credential type code whose default group is applied when no group is given. Never stored. */
+  credentialTypeCode?: string;
 }
 
 function parseName(v: unknown): string {
@@ -114,26 +140,94 @@ function parseEmail(v: unknown): string | null {
 export function parseHolderBody(body: unknown, mode: 'create' | 'patch'): HolderInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw badRequest('BAD_REQUEST', 'Invalid request');
   const b = body as Record<string, unknown>;
-  const known = new Set(['fullName', 'externalId', 'email']);
+  const known = new Set(['fullName', 'externalId', 'email', 'groupId', ...(mode === 'create' ? ['credentialTypeCode'] : [])]);
   if (Object.keys(b).some((k) => !known.has(k))) throw badRequest('UNKNOWN_PROPERTY', 'Unknown property');
   const out: HolderInput = {};
   if ('fullName' in b) out.fullName = parseName(b.fullName);
   else if (mode === 'create') throw badRequest('INVALID_FULL_NAME', 'Full name is required');
   if ('externalId' in b) out.externalId = parseExternalId(b.externalId);
   if ('email' in b) out.email = parseEmail(b.email);
+  if ('groupId' in b) {
+    if (b.groupId !== null && !isUuid(b.groupId)) throw badRequest('INVALID_GROUP_ID', 'groupId must be a group id or null');
+    out.groupId = b.groupId;
+  }
+  if ('credentialTypeCode' in b) {
+    if (typeof b.credentialTypeCode !== 'string' || b.credentialTypeCode.length > 40) {
+      throw badRequest('INVALID_TYPE_CODE', 'credentialTypeCode must be a type code');
+    }
+    out.credentialTypeCode = b.credentialTypeCode;
+  }
   if (mode === 'patch' && Object.keys(out).length === 0) throw badRequest('BAD_REQUEST', 'Nothing to update');
   return out;
 }
 
-export interface ListQuery {
+export const HOLDER_SORTS = ['name', 'externalId', 'createdAt', 'credentialCount'] as const;
+export type HolderSort = (typeof HOLDER_SORTS)[number];
+
+export interface HolderFilter {
   q?: string;
+  /** A group id or 'none'. */
+  group?: string;
+  photo?: 'missing' | 'present';
+  credentials?: 'none' | 'problem' | 'any';
+  /** false (default): active holders only; true: archived only; all: both. */
+  archived: 'false' | 'true' | 'all';
+}
+
+export interface ListQuery extends HolderFilter {
+  sort: HolderSort;
+  order: 'asc' | 'desc';
   limit: number;
   offset: number;
 }
 
+function parseFilter(q: Record<string, unknown>): HolderFilter {
+  const oneOf = <T extends string>(v: unknown, name: string, allowed: readonly T[]): T | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'string' || !(allowed as readonly string[]).includes(v)) throw badRequest('BAD_REQUEST', `Invalid ${name}`);
+    return v as T;
+  };
+  let search: string | undefined;
+  if (q.q !== undefined) {
+    if (typeof q.q !== 'string' || q.q.length > MAX_SEARCH) throw badRequest('BAD_REQUEST', 'Invalid search');
+    search = q.q.trim() || undefined;
+  }
+  let group: string | undefined;
+  if (q.group !== undefined) {
+    if (q.group !== 'none' && !isUuid(q.group)) throw badRequest('INVALID_GROUP_ID', 'group must be a group id or none');
+    group = q.group as string;
+  }
+  const photo = oneOf(q.photo, 'photo', ['missing', 'present'] as const);
+  const credentials = oneOf(q.credentials, 'credentials', ['none', 'problem', 'any'] as const);
+  const archived = oneOf(q.archived, 'archived', ['false', 'true', 'all'] as const) ?? 'false';
+  return {
+    ...(search ? { q: search } : {}),
+    ...(group ? { group } : {}),
+    ...(photo ? { photo } : {}),
+    ...(credentials ? { credentials } : {}),
+    archived,
+  };
+}
+
+/** Filters only (no paging): used by GET /holders/export.csv. */
+export function parseExportQuery(query: unknown): HolderFilter & { sort: HolderSort; order: 'asc' | 'desc' } {
+  const q = (query ?? {}) as Record<string, unknown>;
+  const known = new Set(['q', 'group', 'photo', 'credentials', 'archived', 'sort', 'order']);
+  if (Object.keys(q).some((k) => !known.has(k))) throw badRequest('UNKNOWN_PROPERTY', 'Unknown query parameter');
+  return { ...parseFilter(q), ...parseSort(q) };
+}
+
+function parseSort(q: Record<string, unknown>): { sort: HolderSort; order: 'asc' | 'desc' } {
+  const sort = q.sort === undefined ? 'createdAt' : q.sort;
+  if (typeof sort !== 'string' || !(HOLDER_SORTS as readonly string[]).includes(sort)) throw badRequest('BAD_REQUEST', 'Invalid sort');
+  const order = q.order === undefined ? (sort === 'createdAt' || sort === 'credentialCount' ? 'desc' : 'asc') : q.order;
+  if (order !== 'asc' && order !== 'desc') throw badRequest('BAD_REQUEST', 'Invalid order');
+  return { sort: sort as HolderSort, order };
+}
+
 export function parseListQuery(query: unknown): ListQuery {
   const q = (query ?? {}) as Record<string, unknown>;
-  const known = new Set(['q', 'limit', 'offset']);
+  const known = new Set(['q', 'group', 'photo', 'credentials', 'archived', 'sort', 'order', 'limit', 'offset']);
   if (Object.keys(q).some((k) => !known.has(k))) throw badRequest('UNKNOWN_PROPERTY', 'Unknown query parameter');
   const int = (v: unknown, name: string, def: number, min: number, max: number): number => {
     if (v === undefined) return def;
@@ -142,13 +236,9 @@ export function parseListQuery(query: unknown): ListQuery {
     if (n < min || n > max) throw badRequest('BAD_REQUEST', `Invalid ${name}`);
     return n;
   };
-  let search: string | undefined;
-  if (q.q !== undefined) {
-    if (typeof q.q !== 'string' || q.q.length > MAX_SEARCH) throw badRequest('BAD_REQUEST', 'Invalid search');
-    search = q.q.trim() || undefined;
-  }
   return {
-    ...(search ? { q: search } : {}),
+    ...parseFilter(q),
+    ...parseSort(q),
     limit: int(q.limit, 'limit', DEFAULT_LIMIT, 1, MAX_LIMIT),
     offset: int(q.offset, 'offset', 0, 0, 1_000_000),
   };
@@ -162,6 +252,90 @@ const pgCode = (e: unknown): { code?: string; constraint?: string } =>
 const duplicateExternalId = () =>
   new AppError(409, 'DUPLICATE_EXTERNAL_ID', 'A holder with this external id already exists');
 
+const EXPORT_MAX = 20_000;
+const HISTORY_MAX = 100;
+/** The only audit metadata keys the profile history shows. Everything else stays in the audit log. */
+const HISTORY_DETAIL_KEYS = new Set([
+  'reason',
+  'credentialNumber',
+  'credentialType',
+  'previousStatus',
+  'status',
+  'newCredentialNumber',
+  'fromGroupId',
+  'toGroupId',
+  'fields',
+  'via',
+]);
+
+export interface GroupCounts {
+  /** Holders matching every filter except the group filter. */
+  all: number;
+  /** ... of which have no group. */
+  none: number;
+  groups: { groupId: string; count: number }[];
+}
+
+export interface ProfileCredential {
+  id: string;
+  credentialNumber: string;
+  type: { code: string; name: string };
+  /** Includes the computed EXPIRED. */
+  status: string;
+  storedStatus: string;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  supersededBy: string | null;
+}
+
+export interface HistoryEntry {
+  at: string;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  actorName: string | null;
+  details: Record<string, unknown>;
+}
+
+/** WHERE clause for the list, counts and export. Values are always bound parameters; the institution is the session's. */
+function buildWhere(f: HolderFilter, params: unknown[], withGroup: boolean): string {
+  const parts = ['h.institution_id = app_institution_id()'];
+  if (f.q) {
+    params.push(`%${likeEscape(f.q)}%`);
+    parts.push(`(h.full_name ILIKE $${params.length} OR h.external_id ILIKE $${params.length} OR h.email ILIKE $${params.length})`);
+  }
+  if (withGroup && f.group) {
+    if (f.group === 'none') parts.push('h.group_id IS NULL');
+    else {
+      params.push(f.group);
+      parts.push(`h.group_id = $${params.length}`);
+    }
+  }
+  if (f.photo === 'missing') parts.push('h.photo_key IS NULL');
+  if (f.photo === 'present') parts.push('h.photo_key IS NOT NULL');
+  const creds = `FROM credentials c WHERE c.holder_id = h.id AND c.institution_id = app_institution_id()`;
+  if (f.credentials === 'none') parts.push(`NOT EXISTS (SELECT 1 ${creds})`);
+  if (f.credentials === 'any') parts.push(`EXISTS (SELECT 1 ${creds})`);
+  if (f.credentials === 'problem') parts.push(`EXISTS (SELECT 1 ${creds} AND c.status IN ('SUSPENDED', 'REVOKED'))`);
+  if (f.archived === 'false') parts.push('h.archived_at IS NULL');
+  if (f.archived === 'true') parts.push('h.archived_at IS NOT NULL');
+  return `WHERE ${parts.join(' AND ')}`;
+}
+
+/** ORDER BY from the whitelist only (never from request text), with a stable tie-break. */
+function orderBy(q: { sort: HolderSort; order: 'asc' | 'desc' }): string {
+  const dir = q.order === 'asc' ? 'ASC' : 'DESC';
+  const col =
+    q.sort === 'name'
+      ? 'lower(h.full_name)'
+      : q.sort === 'externalId'
+        ? 'h.external_id'
+        : q.sort === 'credentialCount'
+          ? 'credential_count'
+          : 'h.created_at';
+  return `ORDER BY ${col} ${dir}${q.sort === 'externalId' ? ' NULLS LAST' : ''}, h.id ${dir}`;
+}
+
 /** Request-scoped repository: constructed from the session, the institution is never a parameter. */
 export class HolderRepository {
   constructor(
@@ -170,7 +344,7 @@ export class HolderRepository {
     private readonly ipHash: string | null = null,
   ) {}
 
-  private audit(c: PoolClient, action: string, targetId: string, metadata: Record<string, unknown>) {
+  private audit(c: PoolClient, action: string, targetId: string | null, metadata: Record<string, unknown>) {
     return appendAudit(c, {
       institutionId: this.session.institutionId,
       actorId: this.session.userId,
@@ -187,24 +361,146 @@ export class HolderRepository {
     await this.db.withTenant(this.session, assertInstitutionActive);
   }
 
-  async list(q: ListQuery): Promise<{ items: HolderView[]; total: number; limit: number; offset: number }> {
+  private ctx(): GroupAuditContext {
+    return { institutionId: this.session.institutionId, actorId: this.session.userId, ipHash: this.ipHash };
+  }
+
+  async list(q: ListQuery): Promise<{
+    items: HolderView[];
+    total: number;
+    limit: number;
+    offset: number;
+    groupCounts: GroupCounts;
+  }> {
     return this.db.withTenant(this.session, async (c) => {
       const params: unknown[] = [];
-      let where = 'WHERE h.institution_id = app_institution_id()';
-      if (q.q) {
-        params.push(`%${likeEscape(q.q)}%`);
-        where += ` AND (h.full_name ILIKE $1 OR h.external_id ILIKE $1 OR h.email ILIKE $1)`;
-      }
-      const total = await c.query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM credential_holders h ${where}`,
-        params,
+      const where = buildWhere(q, params, true);
+      const total = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM credential_holders h ${where}`, params);
+      // Tab counts follow every filter except the group itself, so each tab shows what it would list.
+      const cParams: unknown[] = [];
+      const cWhere = buildWhere(q, cParams, false);
+      const counts = await c.query<{ group_id: string | null; n: number }>(
+        `SELECT h.group_id, count(*)::int AS n FROM credential_holders h ${cWhere} GROUP BY h.group_id`,
+        cParams,
       );
       params.push(q.limit, q.offset);
       const rows = await c.query<Row>(
-        `${SELECT} ${where} ORDER BY h.created_at DESC, h.id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
+        `${SELECT} ${where} ${orderBy(q)} LIMIT $${params.length - 1} OFFSET $${params.length}`,
         params,
       );
-      return { items: rows.rows.map(toView), total: total.rows[0]!.n, limit: q.limit, offset: q.offset };
+      const groups = counts.rows.filter((r) => r.group_id !== null).map((r) => ({ groupId: r.group_id!, count: r.n }));
+      const groupCounts: GroupCounts = {
+        all: counts.rows.reduce((s, r) => s + r.n, 0),
+        none: counts.rows.find((r) => r.group_id === null)?.n ?? 0,
+        groups,
+      };
+      return { items: rows.rows.map(toView), total: total.rows[0]!.n, limit: q.limit, offset: q.offset, groupCounts };
+    });
+  }
+
+  /** The whole filtered list, for export.csv. Refuses more than EXPORT_MAX rows rather than truncating silently. */
+  async exportRows(q: HolderFilter & { sort: HolderSort; order: 'asc' | 'desc' }): Promise<HolderView[]> {
+    return this.db.withTenant(this.session, async (c) => {
+      const params: unknown[] = [];
+      const where = buildWhere(q, params, true);
+      const total = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM credential_holders h ${where}`, params);
+      if (total.rows[0]!.n > EXPORT_MAX) {
+        throw new AppError(400, 'EXPORT_TOO_LARGE', `The export is limited to ${EXPORT_MAX} holders: narrow the filter`);
+      }
+      const rows = await c.query<Row>(`${SELECT} ${where} ${orderBy(q)}`, params);
+      await this.audit(c, 'holders.exported', null, {
+        count: rows.rows.length,
+        filters: { ...(q.q ? { q: true } : {}), ...(q.group ? { group: q.group } : {}), ...(q.photo ? { photo: q.photo } : {}), ...(q.credentials ? { credentials: q.credentials } : {}), archived: q.archived },
+      });
+      return rows.rows.map(toView);
+    });
+  }
+
+  /** Holder profile (T-082): the view plus every credential and a capped history from the audit log. */
+  async profile(id: string): Promise<{ view: HolderView; photoKey: string | null; credentials: ProfileCredential[]; history: HistoryEntry[] }> {
+    if (!isUuid(id)) throw new NotFoundError();
+    return this.db.withTenant(this.session, async (c) => {
+      const r = await c.query<Row>(`${SELECT} WHERE h.id = $1 AND h.institution_id = app_institution_id()`, [id]);
+      const row = r.rows[0];
+      if (!row) throw new NotFoundError();
+      const creds = await c.query<{
+        id: string;
+        credential_number: string;
+        status: string;
+        issued_at: Date | null;
+        expires_at: Date | null;
+        type_code: string;
+        type_name: string;
+        superseded_by: string | null;
+      }>(
+        `SELECT c.id, c.credential_number, c.status::text AS status, c.issued_at, c.expires_at, c.superseded_by,
+                t.code AS type_code, t.name AS type_name
+           FROM credentials c
+           JOIN credential_types t ON t.id = c.type_id AND t.institution_id = c.institution_id
+          WHERE c.holder_id = $1 AND c.institution_id = app_institution_id()
+          ORDER BY c.created_at DESC, c.id DESC`,
+        [id],
+      );
+      const now = Date.now();
+      const credentials: ProfileCredential[] = creds.rows.map((x) => ({
+        id: x.id,
+        credentialNumber: x.credential_number,
+        type: { code: x.type_code, name: x.type_name },
+        // EXPIRED is computed at read time, never stored (invariant 4).
+        status: x.status === 'ACTIVE' && x.expires_at && x.expires_at.getTime() <= now ? 'EXPIRED' : x.status,
+        storedStatus: x.status,
+        issuedAt: x.issued_at ? x.issued_at.toISOString() : null,
+        expiresAt: x.expires_at ? x.expires_at.toISOString() : null,
+        supersededBy: x.superseded_by,
+      }));
+      const hist = await c.query<{
+        created_at: Date;
+        action: string;
+        target_type: string | null;
+        target_id: string | null;
+        metadata: Record<string, unknown>;
+        actor_name: string | null;
+      }>(
+        `SELECT a.created_at, a.action, a.target_type, a.target_id, a.metadata, u.name AS actor_name
+           FROM audit_logs a
+           LEFT JOIN users u ON u.id = a.actor_id
+          WHERE a.institution_id = app_institution_id()
+            AND ((a.target_type = 'holder' AND a.target_id = $1)
+              OR (a.target_type = 'credential' AND a.target_id = ANY($2::text[])))
+          ORDER BY a.seq DESC LIMIT ${HISTORY_MAX}`,
+        [id, credentials.map((x) => x.id)],
+      );
+      const history: HistoryEntry[] = hist.rows.map((h) => ({
+        at: h.created_at.toISOString(),
+        action: h.action,
+        targetType: h.target_type,
+        targetId: h.target_id,
+        actorName: h.actor_name,
+        details: Object.fromEntries(Object.entries(h.metadata ?? {}).filter(([k]) => HISTORY_DETAIL_KEYS.has(k))),
+      }));
+      return { view: toView(row), photoKey: row.photo_key, credentials, history };
+    });
+  }
+
+  /** Archive or unarchive. Idempotent: repeating the action changes nothing and writes no second audit entry. */
+  async setArchived(id: string, archived: boolean): Promise<HolderView> {
+    if (!isUuid(id)) throw new NotFoundError();
+    return this.db.withTenant(this.session, async (c) => {
+      const cur = await c.query<{ archived_at: Date | null }>(
+        `SELECT archived_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
+        [id],
+      );
+      if (!cur.rows[0]) throw new NotFoundError();
+      if ((cur.rows[0].archived_at !== null) !== archived) {
+        await c.query(
+          `UPDATE credential_holders SET archived_at = ${archived ? 'now()' : 'NULL'}, updated_at = now()
+            WHERE id = $1 AND institution_id = app_institution_id()`,
+          [id],
+        );
+        await this.audit(c, archived ? 'holder.archived' : 'holder.unarchived', id, {});
+      }
+      const r = await c.query<Row>(`${SELECT} WHERE h.id = $1 AND h.institution_id = app_institution_id()`, [id]);
+      return toView(r.rows[0]!);
     });
   }
 
@@ -222,13 +518,30 @@ export class HolderRepository {
     const id = randomUUID();
     try {
       return await this.db.withTenant(this.session, async (c) => {
+        let groupId = input.groupId ?? null;
+        let via: string | undefined;
+        if (input.credentialTypeCode !== undefined) {
+          const t = await c.query<{ default_group_id: string | null }>(
+            `SELECT default_group_id FROM credential_types WHERE code = $1 AND institution_id = app_institution_id()`,
+            [input.credentialTypeCode],
+          );
+          if (!t.rows[0]) throw new NotFoundError();
+          if (groupId === null && t.rows[0].default_group_id) {
+            groupId = t.rows[0].default_group_id;
+            via = 'default_group';
+          }
+        }
+        if (groupId !== null) {
+          const g = await c.query(`SELECT 1 FROM holder_groups WHERE id = $1 AND institution_id = app_institution_id()`, [groupId]);
+          if (g.rowCount === 0) throw new NotFoundError();
+        }
         await c.query(
-          `INSERT INTO credential_holders (id, institution_id, full_name, external_id, email, updated_at)
-           VALUES ($1, app_institution_id(), $2, $3, $4, now())`,
-          [id, input.fullName, input.externalId ?? null, input.email ?? null],
+          `INSERT INTO credential_holders (id, institution_id, full_name, external_id, email, group_id, updated_at)
+           VALUES ($1, app_institution_id(), $2, $3, $4, $5, now())`,
+          [id, input.fullName, input.externalId ?? null, input.email ?? null, groupId],
         );
         const r = await c.query<Row>(`${SELECT} WHERE h.id = $1 AND h.institution_id = app_institution_id()`, [id]);
-        await this.audit(c, 'holder.created', id, {});
+        await this.audit(c, 'holder.created', id, { ...(groupId ? { groupId } : {}), ...(via ? { via } : {}) });
         return toView(r.rows[0]!);
       });
     } catch (e) {
@@ -250,13 +563,18 @@ export class HolderRepository {
     if (patch.email !== undefined) add('email', patch.email);
     try {
       return await this.db.withTenant(this.session, async (c) => {
-        const u = await c.query(
-          `UPDATE credential_holders SET ${sets.join(', ')}, updated_at = now()
-            WHERE id = $1 AND institution_id = app_institution_id()`,
-          params,
-        );
-        if (u.rowCount === 0) throw new NotFoundError();
-        await this.audit(c, 'holder.updated', id, { fields: Object.keys(patch) }); // names only, never PII values
+        if (sets.length > 0) {
+          const u = await c.query(
+            `UPDATE credential_holders SET ${sets.join(', ')}, updated_at = now()
+              WHERE id = $1 AND institution_id = app_institution_id()`,
+            params,
+          );
+          if (u.rowCount === 0) throw new NotFoundError();
+          await this.audit(c, 'holder.updated', id, {
+            fields: Object.keys(patch).filter((k) => k !== 'groupId'),
+          }); // names only, never PII values
+        }
+        if (patch.groupId !== undefined) await setHolderGroup(c, this.ctx(), id, patch.groupId);
         const r = await c.query<Row>(`${SELECT} WHERE h.id = $1 AND h.institution_id = app_institution_id()`, [id]);
         return toView(r.rows[0]!);
       });
@@ -351,6 +669,33 @@ export interface HolderRoutesOptions {
   photoMaxBytes: number;
   log: FastifyBaseLogger;
   hashIp?: (ip: string | undefined) => string | undefined;
+  limiters?: HolderLimiters;
+}
+
+/** A spreadsheet treats a cell that starts with these as a formula: prefix an apostrophe (CSV injection). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+const csvCell = (v: string): string => {
+  const t = FORMULA_START.test(v) ? `'${v}` : v;
+  return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
+/** CSV of the holder list: name, external id, email, group, has photo, credential count, archived. No tokens, no keys. */
+export function holdersCsv(rows: HolderView[]): string {
+  const lines = [['Name', 'External ID', 'Email', 'Group', 'Has photo', 'Credentials', 'Archived'].join(',')];
+  for (const r of rows) {
+    lines.push(
+      [
+        csvCell(r.fullName),
+        csvCell(r.externalId ?? ''),
+        csvCell(r.email ?? ''),
+        csvCell(r.group?.name ?? ''),
+        r.hasPhoto ? 'yes' : 'no',
+        String(r.credentialCount),
+        r.archivedAt ? 'yes' : 'no',
+      ].join(','),
+    );
+  }
+  return `${String.fromCharCode(0xfeff)}${lines.join('\r\n')}\r\n`; // UTF-8 BOM so spreadsheets read accents correctly
 }
 
 export function registerHolders(app: FastifyInstance, o: HolderRoutesOptions): void {
@@ -380,11 +725,34 @@ export function registerHolders(app: FastifyInstance, o: HolderRoutesOptions): v
     return reply.status(201).send(view);
   });
 
+  // Export of the current filter (T-082). Audit-logged inside the repository; never contains tokens.
+  app.get('/holders/export.csv', ia, async (req, reply) => {
+    noStore(reply);
+    const scope = tenantScope(req);
+    await o.limiters?.exportCsv(scope.institutionId);
+    const rows = await repo(req).exportRows(parseExportQuery(req.query));
+    o.log.info({ event: 'holders.exported', actorId: scope.userId, institutionId: scope.institutionId, count: rows.length }, 'holders exported');
+    void reply.header('Content-Type', 'text/csv; charset=utf-8');
+    void reply.header('Content-Disposition', 'attachment; filename="holders.csv"');
+    return holdersCsv(rows);
+  });
+
   app.get('/holders/:id', ia, async (req, reply) => {
     noStore(reply);
-    const { view, photoKey } = await repo(req).get((req.params as { id: string }).id);
-    return withPhotoUrl(view, photoKey);
+    const p = await repo(req).profile((req.params as { id: string }).id);
+    return { ...(await withPhotoUrl(p.view, p.photoKey)), credentials: p.credentials, history: p.history };
   });
+
+  for (const action of ['archive', 'unarchive'] as const) {
+    app.post(`/holders/:id/${action}`, ia, async (req, reply) => {
+      noStore(reply);
+      const scope = tenantScope(req);
+      const id = (req.params as { id: string }).id;
+      const view = await repo(req).setArchived(id, action === 'archive');
+      o.log.info({ event: `holder.${action}d`, actorId: scope.userId, institutionId: scope.institutionId, holderId: view.id }, `holder ${action}d`);
+      return view;
+    });
+  }
 
   app.patch('/holders/:id', ia, async (req, reply) => {
     noStore(reply);

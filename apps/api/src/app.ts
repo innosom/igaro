@@ -5,7 +5,11 @@ import { AccountService } from './account.js';
 import { DEFAULT_RATE_LIMIT, type Config } from './config.js';
 import type { Db } from './db.js';
 import { AppError, RateLimitedError } from './errors.js';
-import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, HolderBulkQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import { registerHolderBulk, registerInternalHolderBulk } from './holder-bulk.js';
+import { registerHolderGroups } from './holder-groups.js';
+import { HolderLimiters, type HolderLimits } from './holder-limits.js';
+import { registerHolderLink } from './holder-link.js';
 import { BrandingLimiter, type BrandingRateLimits } from './branding-common.js';
 import { registerBrandingTheme } from './branding-theme.js';
 import { registerCardDesigns } from './card-designs.js';
@@ -60,6 +64,10 @@ export interface BuildAppOptions {
   holderDelivery?: HolderDeliveryQueue;
   /** Import batch jobs (T-043, ADR 0033). Omitted = the batch stays PENDING. */
   importBatch?: ImportBatchQueue;
+  /** Holder bulk jobs (T-082, ADR 0056). Omitted = a created job stays PENDING (nothing is queued). */
+  holderBulk?: HolderBulkQueue;
+  /** Overrides for the holder rate limits (tests). */
+  holderLimits?: Partial<HolderLimits>;
   /** Branding studio jobs (T-075, ADR 0052); consumers are the worker's T-076/T-077 jobs. Omitted = nothing is queued. */
   cardRerender?: CardRerenderQueue;
   designAssetQueue?: DesignAssetQueue;
@@ -236,13 +244,30 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           }),
         );
         if (publicLookups) registerHolderView(api, publicLookups);
+        const holderLimiters = new HolderLimiters(opts.db, opts.holderLimits);
         registerHolders(api, {
           db: opts.db,
           storage: opts.storage,
           photoMaxBytes: opts.config.photoMaxBytes ?? DEFAULT_PHOTO_MAX_BYTES,
           log: app.log,
           hashIp: (ip) => hashIp(ip, ipHashKey),
+          limiters: holderLimiters,
         });
+        registerHolderGroups(api, { db: opts.db, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
+        registerHolderLink(api, { db: opts.db, delivery, limiters: holderLimiters, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
+        registerHolderBulk(api, { db: opts.db, queue: opts.holderBulk, limiters: holderLimiters, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
+        if (opts.config.internalApiToken) {
+          registerInternalHolderBulk(api, {
+            db: opts.db,
+            token: opts.config.internalApiToken,
+            allowedCidrs: opts.config.internalAllowedCidrs,
+            masterKey: opts.config.masterKey,
+            limiters: holderLimiters,
+            cardRender: opts.cardRender,
+            delivery,
+            log: app.log,
+          });
+        }
       }
     },
     { prefix: API_PREFIX },
