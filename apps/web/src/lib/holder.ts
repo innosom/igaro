@@ -2,7 +2,7 @@
 // The holder token is the holder's only credential: never log it, never put it in a link to another origin.
 
 import { isIP } from 'node:net';
-import { isPlausibleToken, isSafeSlug } from './verify';
+import { isPlausibleToken, isSafeSlug, parsePublicTheme, type PublicTheme } from './verify';
 
 export interface HolderData {
   holderName: string;
@@ -12,7 +12,7 @@ export interface HolderData {
     cardTitle: string | null;
     primaryColor: string | null;
     secondaryColor: string | null;
-  };
+  } & PublicTheme;
   credential: {
     verificationToken: string;
     type: { code: string; name: string; kind: string };
@@ -58,6 +58,7 @@ export function parseHolderResponse(body: unknown): HolderData | null {
       cardTitle: str(body.institution.cardTitle, 200),
       primaryColor: str(body.institution.primaryColor, 20),
       secondaryColor: str(body.institution.secondaryColor, 20),
+      ...parsePublicTheme(body.institution),
     },
     credential: {
       verificationToken: vt,
