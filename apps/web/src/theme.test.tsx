@@ -131,9 +131,14 @@ describe('theme tokens', () => {
   const dark = tokens('.dark');
 
   it('dark palette matches the brief', () => {
-    expect(dark).toMatchObject({ page: '#1e1e1e', panel: '#2a2a2a', line: '#3a3a3a', ink: '#ededed', muted: '#b3b3b3' });
-    expect(light['btn-primary']).toBe('#fbb03c');
-    expect(light['btn-primary-fg']).toBe('#4d4d4d');
+    // Brand kit v1.0: Paper page, White panels, Ink text, Stone secondary text, Sand active item, Amber + Ink buttons.
+    expect(light).toMatchObject({
+      page: '#f6f3ec', panel: '#ffffff', ink: '#17181c', muted: '#6b6862', 'nav-active': '#fcebc7',
+      'btn-primary': '#f5a524', 'btn-primary-fg': '#17181c', focus: '#17181c',
+    });
+    expect(light).toMatchObject({ ok: '#1e7a46', warn: '#9a5b00', bad: '#b42318', expired: '#5f5e5a', superseded: '#3446b8' });
+    // Dark: Ink page, panels a step lighter, Paper text; primary buttons stay Amber with Ink text.
+    expect(dark).toMatchObject({ page: '#17181c', ink: '#f6f3ec', 'btn-primary': '#f5a524', 'btn-primary-fg': '#17181c', focus: '#f5a524' });
   });
 
   it('System follows the OS with the same values as Dark', () => {
@@ -148,6 +153,8 @@ describe('theme tokens', () => {
       const text: [string, string][] = [
         ['ink', 'page'], ['ink', 'panel'], ['ink', 'subtle'], ['muted', 'page'], ['muted', 'panel'], ['ink', 'nav-active'],
         ['ok', 'ok-soft'], ['warn', 'warn-soft'], ['bad', 'bad-soft'], ['ok', 'panel'], ['bad', 'panel'],
+        ['expired', 'expired-soft'], ['superseded', 'superseded-soft'], ['warn', 'panel'], ['expired', 'panel'], ['superseded', 'panel'],
+        ['ok', 'page'], ['warn', 'page'], ['bad', 'page'],
         ['btn-primary-fg', 'btn-primary'], ['btn-primary-fg-hover', 'btn-primary-hover'],
         ['btn-secondary-fg', 'btn-secondary'], ['btn-secondary-fg', 'btn-secondary-hover'],
         ['btn-danger-fg', 'btn-danger'], ['btn-danger-fg', 'btn-danger-hover'],
@@ -166,13 +173,41 @@ describe('theme tokens', () => {
     });
   }
 
-  it('the focus ring on the orange top bar is grey and visible', () => {
-    expect(css).toMatch(/\.topbar :focus-visible \{\s*outline-color: #4d4d4d/);
-    expect(ratio('#4d4d4d', '#fbb03c')).toBeGreaterThanOrEqual(3);
+  it('the focus ring on the amber top bar is Ink and visible', () => {
+    expect(css).toMatch(/\.topbar :focus-visible \{\s*outline-color: #17181c/);
+    expect(ratio('#17181c', '#f5a524')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('every brand pair used for text meets 4.5:1', () => {
+    const AMBER = '#f5a524', INK = '#17181c', SAND = '#fcebc7', PAPER = '#f6f3ec', STONE = '#6b6862', WHITE = '#ffffff';
+    const pairs: [string, string, string][] = [
+      ['Ink on Amber (buttons, top bar)', INK, AMBER],
+      ['Ink on hover Amber', light['btn-primary-fg-hover']!, light['btn-primary-hover']!],
+      ['Ink on Sand (active item)', INK, SAND],
+      ['Ink on Paper', INK, PAPER],
+      ['Ink on White', INK, WHITE],
+      ['Stone on Paper (secondary text)', STONE, PAPER],
+      ['Stone on White', STONE, WHITE],
+      ['Paper on Ink (top bar chip, tooltip)', PAPER, INK],
+      ['White on Verified', WHITE, '#1e7a46'],
+      ['White on Suspended', WHITE, '#9a5b00'],
+      ['White on Revoked', WHITE, '#b42318'],
+      ['White on Expired', WHITE, '#5f5e5a'],
+      ['White on Superseded', WHITE, '#3446b8'],
+    ];
+    for (const [name, fg, bg] of pairs) expect(ratio(fg, bg), name).toBeGreaterThanOrEqual(4.5);
+    // The kit's own rule: white on amber fails, which is why it is never used.
+    expect(ratio(WHITE, AMBER)).toBeLessThan(4.5);
+  });
+
+  it('the public verification banner uses the fixed status colours with white text', () => {
+    for (const [n, v] of [['verified', '#1e7a46'], ['suspended', '#9a5b00'], ['revoked', '#b42318'], ['expired', '#5f5e5a'], ['superseded', '#3446b8']]) {
+      expect(css).toContain(`--color-status-${n}: ${v}`);
+    }
   });
 
   it('status badges use the tokens, in every state', () => {
-    for (const s of ['ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED']) {
+    for (const s of ['ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED', 'SUPERSEDED']) {
       expect(statusClass(s), s).toMatch(/border-\w+-line bg-\w+-soft text-\w+|border-line-strong bg-subtle text-ink/);
     }
   });

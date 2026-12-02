@@ -4,25 +4,30 @@ import { join } from 'node:path';
 import * as lucide from 'lucide-react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { statusIcon } from '@/lib/dashboard';
 import { MAIN_NAV, PLATFORM_NAV, SETTINGS_NAV } from '@/lib/shell';
 import { rowActionsFor } from '@/lib/row-actions';
 import { ICONS, ICON_SIZE, Icon, IconButton } from './icons';
+import { KIT_ICONS, KIT_ICON_DATA, type KitIconName } from './kit-icons';
 import { RowActions } from './row-actions';
 
 const L = lucide as unknown as Record<string, unknown>;
 
 const NAV_EXPECTED: Record<string, string> = {
   Overview: 'LayoutDashboard',
-  Credentials: 'IdCard',
-  Issue: 'FilePlus2',
-  Holders: 'Users',
+  Credentials: 'kit:credential',
+  Issue: 'kit:issue',
+  Holders: 'kit:holder',
   Import: 'Upload',
   'Credential types': 'Layers',
   'Audit log': 'ScrollText',
   Branding: 'Palette',
-  'Signing keys': 'KeyRound',
-  Institutions: 'Building2',
+  'Signing keys': 'kit:signed',
+  Institutions: 'kit:institution',
 };
+
+/** The expected component: a lucide export, or an iGARO brand-kit icon (T-080) written as `kit:<name>`. */
+const expectedIcon = (id: string): unknown => (id.startsWith('kit:') ? KIT_ICONS[id.slice(4) as KitIconName] : L[id]);
 
 describe('Icon', () => {
   it('is an aria-hidden 2px outline svg that inherits colour', () => {
@@ -54,7 +59,7 @@ describe('navigation', () => {
     for (const n of [...MAIN_NAV, ...SETTINGS_NAV, ...PLATFORM_NAV]) {
       expect(n.label.trim(), n.href).not.toBe('');
       expect(ICONS[n.icon], n.label).toBeDefined();
-      expect(ICONS[n.icon], n.label).toBe(L[NAV_EXPECTED[n.label] as string]);
+      expect(ICONS[n.icon], n.label).toBe(expectedIcon(NAV_EXPECTED[n.label] as string));
       expect(renderToStaticMarkup(<Icon name={n.icon} />), n.label).toContain(`data-icon="${n.icon}"`);
     }
   });
@@ -66,6 +71,51 @@ describe('navigation', () => {
     expect(ICONS.menu).toBe(L.Menu);
     expect(ICONS.status).toBe(L.Activity);
     expect(ICONS.platformOverview).toBe(L.LayoutDashboard);
+  });
+});
+
+describe('iGARO brand-kit icons (T-080)', () => {
+  const kitDir = join(__dirname, '../../../../docs/brand/v1.0/05-icons');
+  const names = Object.keys(KIT_ICON_DATA) as KitIconName[];
+
+  it('covers the iGARO concepts and the five statuses', () => {
+    expect(names.sort()).toEqual(
+      ['credential', 'holder', 'institution', 'issue', 'signed', 'scan', 'verified', 'suspended', 'revoked', 'expired', 'superseded'].sort(),
+    );
+  });
+  it('inlines exactly the drawing in the kit svg files', () => {
+    for (const n of names) {
+      const svg = readFileSync(join(kitDir, `igaro-icon-${n}.svg`), 'utf8').trim();
+      expect(svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, ''), n).toBe(KIT_ICON_DATA[n]);
+    }
+  });
+  it('renders as 2px outline svgs on the 24 grid, aria-hidden, inheriting colour', () => {
+    for (const n of names) {
+      const key = ({ credential: 'credentials', holder: 'holders', signed: 'keys', institution: 'institutions' } as Record<string, string>)[n] ?? n;
+      const html = renderToStaticMarkup(<Icon name={key as keyof typeof ICONS} />);
+      expect(html, n).toContain('viewBox="0 0 24 24"');
+      expect(html, n).toContain('stroke="currentColor"');
+      expect(html, n).toContain('fill="none"');
+      expect(html, n).toContain('aria-hidden="true"');
+      expect(html, n).toContain('stroke-linecap="round"');
+    }
+  });
+  it('is used for credentials, holders, institutions, issue, keys and the status chips', () => {
+    expect(ICONS.credentials).toBe(KIT_ICONS.credential);
+    expect(ICONS.holders).toBe(KIT_ICONS.holder);
+    expect(ICONS.institutions).toBe(KIT_ICONS.institution);
+    expect(ICONS.issue).toBe(KIT_ICONS.issue);
+    expect(ICONS.keys).toBe(KIT_ICONS.signed);
+    expect(ICONS.scan).toBe(KIT_ICONS.scan);
+    for (const [status, icon] of [['ACTIVE', 'verified'], ['SUSPENDED', 'suspended'], ['REVOKED', 'revoked'], ['EXPIRED', 'expired'], ['SUPERSEDED', 'superseded']]) {
+      expect(statusIcon(status!), status).toBe(icon);
+      expect(ICONS[icon as keyof typeof ICONS], status).toBe(KIT_ICONS[icon as KitIconName]);
+    }
+    expect(statusIcon('DRAFT')).toBeNull();
+  });
+  it('keeps lucide for generic actions', () => {
+    expect(ICONS.search).toBe(L.Search);
+    expect(ICONS.download).toBe(L.Download);
   });
 });
 

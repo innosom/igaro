@@ -48,9 +48,9 @@ describe('theme contrast', () => {
     expect(hasBlockingThemeProblem({ ...theme, textColor: '#aaaaaa' })).toBe(true);
   });
   it('warns, without blocking, when a brand colour is under 3:1 on the background', () => {
-    const p = themeProblems({ ...theme, accentColor: '#f5f5f5' });
+    const p = themeProblems({ ...theme, accentColor: '#f6f3ec' });
     expect(p.map((x) => [x.field, x.level])).toEqual([['accentColor', 'warning']]);
-    expect(hasBlockingThemeProblem({ ...theme, accentColor: '#f5f5f5' })).toBe(false);
+    expect(hasBlockingThemeProblem({ ...theme, accentColor: '#f6f3ec' })).toBe(false);
   });
   it('does not throw on a half-typed colour', () => {
     expect(() => themeProblems({ ...theme, textColor: '#12' })).not.toThrow();

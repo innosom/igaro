@@ -18,7 +18,7 @@ export function RowActions({ id, number, status }: { id: string; number: string;
         const tip = (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -top-7 right-0 z-10 hidden whitespace-nowrap rounded bg-igaro-grey px-2 py-0.5 text-xs text-white group-hover:block group-focus-visible:block"
+            className="pointer-events-none absolute -top-7 right-0 z-10 hidden whitespace-nowrap rounded bg-igaro-ink px-2 py-0.5 text-xs text-igaro-paper group-hover:block group-focus-visible:block"
           >
             {a.label}
           </span>

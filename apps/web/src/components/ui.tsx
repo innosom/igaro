@@ -1,17 +1,54 @@
 import type { ReactNode } from 'react';
 import { ThemeSwitch } from './theme';
 
-/** The iGARO logo, served from the app itself (/igaro-logo.png, 2000x520). Min 24px tall (docs/brand). */
-export function BrandLogo({ className = 'h-8 w-auto' }: { className?: string }) {
-  return <img src="/igaro-logo.png" alt="iGARO" width={2000} height={520} className={`object-contain ${className}`} />;
+/**
+ * iGARO logo files (brand kit v1.0), copied into public/brand/logo and served from the app itself: no external URLs.
+ * `size` is the intrinsic width and height of the artwork, so the browser reserves the right box; scale by height.
+ */
+export const LOGO_FILES = {
+  'on-amber': { src: '/brand/logo/igaro-horizontal-on-amber.svg', width: 424, height: 100 },
+  'full-colour': { src: '/brand/logo/igaro-horizontal-full-colour.svg', width: 424, height: 100 },
+  reversed: { src: '/brand/logo/igaro-horizontal-reversed.svg', width: 424, height: 100 },
+  'symbol-on-amber': { src: '/brand/logo/igaro-symbol-on-amber.svg', width: 100, height: 100 },
+  symbol: { src: '/brand/logo/igaro-symbol-full-colour.svg', width: 100, height: 100 },
+  'symbol-small': { src: '/brand/logo/igaro-symbol-small-size.svg', width: 100, height: 100 },
+  'wordmark-full-colour': { src: '/brand/logo/igaro-wordmark-full-colour.svg', width: 297, height: 100 },
+  'wordmark-reversed': { src: '/brand/logo/igaro-wordmark-reversed.svg', width: 297, height: 100 },
+} as const;
+
+export type LogoVariant = keyof typeof LOGO_FILES | 'auto';
+
+/**
+ * The iGARO logo. Variants: `on-amber` (top bar), `full-colour` (light surfaces), `reversed` (dark surfaces), `auto`
+ * (full-colour on light and reversed on dark, following .dark / .theme-system), and the symbol for small spaces
+ * (`symbol-small` under 32px). Always alt "iGARO"; scale it by height (className h-*, w-auto).
+ */
+export function BrandLogo({ className = 'h-8 w-auto', variant = 'auto' }: { className?: string; variant?: LogoVariant }) {
+  const img = (v: keyof typeof LOGO_FILES, extra = '') => (
+    <img
+      src={LOGO_FILES[v].src}
+      alt="iGARO"
+      width={LOGO_FILES[v].width}
+      height={LOGO_FILES[v].height}
+      className={`object-contain ${className} ${extra}`.trim()}
+    />
+  );
+  if (variant !== 'auto') return img(variant);
+  return (
+    <>
+      {img('full-colour', 'logo-on-light')}
+      {img('reversed', 'logo-on-dark')}
+    </>
+  );
 }
 
-/** Small "Verification service by iGARO" mark (neutral wording: shown on every outcome, so it must never say "Verified") for the public verification and holder footers (iGARO brand, not the institution's). */
+/** Small "Verification service by iGARO" mark (neutral wording: shown on every outcome, so it must never say "Verified") for the public verification and holder footers (iGARO brand, not the institution's). Always light: Ink text on Paper/White. */
 export function VerifiedByIgaro() {
   return (
-    <footer className="mt-8 flex items-center gap-2 border-t border-line pt-4 text-sm text-muted">
+    <footer className="mt-8 flex items-center gap-2 border-t border-line pt-4 text-small text-igaro-ink">
+      <img {...LOGO_FILES.symbol} alt="" className="h-6 w-6" />
       <span>Verification service by</span>
-      <BrandLogo className="h-6 w-auto" />
+      <img {...LOGO_FILES['wordmark-full-colour']} alt="iGARO" className="h-5 w-auto" />
     </footer>
   );
 }
@@ -20,13 +57,11 @@ export function AuthShell({ title, children }: { title: string; children: ReactN
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-8">
       <div className="mb-6 flex items-center justify-between">
-        {/* The logo sits on a white tile so the grey wordmark stays readable in the dark theme (docs/brand). */}
-        <span className="rounded-md bg-white px-2 py-1">
-          <BrandLogo className="h-10 w-auto" />
-        </span>
+        {/* Full-colour lockup on Paper; the reversed one when the theme is dark (brand kit v1.0). */}
+        <BrandLogo variant="auto" className="h-10 w-auto" />
         <ThemeSwitch className="text-ink" />
       </div>
-      <h1 className="mb-6 text-2xl font-bold text-ink">{title}</h1>
+      <h1 className="mb-6 text-ink">{title}</h1>
       <div className="rounded-lg border border-line bg-panel p-5 shadow-sm">{children}</div>
     </main>
   );

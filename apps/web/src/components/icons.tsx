@@ -1,14 +1,10 @@
 import {
   Activity,
   Ban,
-  Building2,
   CircleHelp,
   CircleUser,
   Download,
   Eye,
-  FilePlus2,
-  IdCard,
-  KeyRound,
   Layers,
   LayoutDashboard,
   Menu,
@@ -24,28 +20,36 @@ import {
   Search,
   Sun,
   Upload,
-  Users,
   type LucideIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { KIT_ICONS, type KitIcon } from './kit-icons';
 
 /**
- * The one icon set for the whole app (lucide-react, ISC, bundled: no runtime requests).
- * Outline only: 2px stroke, rounded ends, never filled or multicolour. Colour comes from `currentColor`
- * (iGARO grey #4D4D4D in light, near-white in dark, via `text-ink`); Revoke is the only coloured one.
+ * The one icon set for the whole app: lucide-react (ISC, bundled) for generic actions, and the iGARO brand-kit icons
+ * (docs/brand/v1.0/05-icons, same outline style, inlined) for iGARO's own concepts: credential, holder, institution,
+ * issue, signed (keys), scan and the five statuses. No runtime requests.
+ * Outline only: 2px stroke, rounded ends, never filled or multicolour. Colour comes from currentColor
+ * (Ink in light, Paper in dark, via text-ink); Revoke is the only coloured one.
  * Icons are decorative (aria-hidden): the accessible name always comes from the label beside them.
  */
 export const ICONS = {
   overview: LayoutDashboard,
-  credentials: IdCard,
-  issue: FilePlus2,
-  holders: Users,
+  credentials: KIT_ICONS.credential,
+  issue: KIT_ICONS.issue,
+  holders: KIT_ICONS.holder,
   import: Upload,
   types: Layers,
   audit: ScrollText,
   branding: Palette,
-  keys: KeyRound,
-  institutions: Building2,
+  keys: KIT_ICONS.signed,
+  institutions: KIT_ICONS.institution,
+  scan: KIT_ICONS.scan,
+  verified: KIT_ICONS.verified,
+  suspended: KIT_ICONS.suspended,
+  revoked: KIT_ICONS.revoked,
+  expired: KIT_ICONS.expired,
+  superseded: KIT_ICONS.superseded,
   platformOverview: LayoutDashboard,
   collapse: PanelLeft,
   menu: Menu,
@@ -63,7 +67,7 @@ export const ICONS = {
   sun: Sun,
   moon: Moon,
   monitor: Monitor,
-} as const satisfies Record<string, LucideIcon>;
+} as const satisfies Record<string, LucideIcon | KitIcon>;
 
 export type AnyIcon = keyof typeof ICONS;
 

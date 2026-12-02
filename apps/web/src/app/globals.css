@@ -1,48 +1,63 @@
 @import 'tailwindcss';
 
-/* iGARO brand (docs/brand/README.md). Orange is for fills behind grey text, never for text on white.
-   Status colours (green / red / amber) are separate and are not defined here. */
+/* iGARO brand v1.0 (docs/brand/v1.0, tokens in 07-colour). Amber is a fill behind Ink text, never a text colour on light
+   backgrounds, and never behind white text. The status colours are only for status badges and verification results. */
 @theme {
-  --color-igaro-orange: #fbb03c;
-  --color-igaro-grey: #4d4d4d;
-  --color-igaro-light: #f5f5f5;
-  --font-sans: var(--font-montserrat), ui-sans-serif, system-ui, 'Segoe UI', Arial, sans-serif;
+  --color-igaro-amber: #f5a524;
+  --color-igaro-ink: #17181c;
+  --color-igaro-sand: #fcebc7;
+  --color-igaro-paper: #f6f3ec;
+  --color-igaro-stone: #6b6862;
+  /* Fixed status colours for the public verification banner (never themed, same in light and dark). */
+  --color-status-verified: #1e7a46;
+  --color-status-suspended: #9a5b00;
+  --color-status-revoked: #b42318;
+  --color-status-expired: #5f5e5a;
+  --color-status-superseded: #3446b8;
+  --font-sans: var(--font-inter), Arial, sans-serif;
+  --font-display: var(--font-urbanist), Arial, sans-serif;
 }
 
-/* Theme tokens (T-073). Raw values live in :root (light) and in the dark blocks; the Tailwind names below point at them
-   with `inline`, so a utility such as bg-panel follows the active theme. Public pages /v and /h sit outside any
-   .dark / .theme-system scope and so always keep the light values. */
+/* Theme tokens (T-073, brand v1.0 in T-080). Raw values live in :root (light) and in the dark blocks; the Tailwind names
+   below point at them with `inline`, so a utility such as bg-panel follows the active theme. Public pages /v and /h sit
+   outside any .dark / .theme-system scope and so always keep the light values. */
 :root {
   color-scheme: light;
-  --page: #f5f5f5;
+  --page: #f6f3ec;
   --panel: #ffffff;
-  --subtle: #efefef;
-  --line: #d4d4d4;
-  --line-strong: #767676;
-  --ink: #333333;
-  --muted: #595959;
-  --nav-active: #feebcb;
-  --ok: #14532d;
-  --ok-soft: #f0fdf4;
-  --ok-line: #166534;
-  --warn: #78350f;
-  --warn-soft: #fffbeb;
-  --warn-line: #92400e;
-  --bad: #991b1b;
-  --bad-soft: #fef2f2;
-  --bad-line: #991b1b;
-  --btn-primary: #fbb03c;
-  --btn-primary-hover: #f5a52a;
-  --btn-primary-fg-hover: #333333;
-  --btn-primary-fg: #4d4d4d;
+  --subtle: #efebe1;
+  --line: #ddd7ca;
+  --line-strong: #6b6862;
+  --ink: #17181c;
+  --muted: #6b6862;
+  --nav-active: #fcebc7;
+  --ok: #1e7a46;
+  --ok-soft: #eef7f1;
+  --ok-line: #1e7a46;
+  --warn: #9a5b00;
+  --warn-soft: #fcf3e1;
+  --warn-line: #9a5b00;
+  --bad: #b42318;
+  --bad-soft: #fdeceb;
+  --bad-line: #b42318;
+  --expired: #5f5e5a;
+  --expired-soft: #f1f0ed;
+  --expired-line: #5f5e5a;
+  --superseded: #3446b8;
+  --superseded-soft: #ecf0fb;
+  --superseded-line: #3446b8;
+  --btn-primary: #f5a524;
+  --btn-primary-hover: #e39610;
+  --btn-primary-fg: #17181c;
+  --btn-primary-fg-hover: #17181c;
   --btn-secondary: #ffffff;
-  --btn-secondary-hover: #efefef;
-  --btn-secondary-fg: #333333;
-  --btn-secondary-line: #767676;
-  --btn-danger: #b91c1c;
-  --btn-danger-hover: #991b1b;
+  --btn-secondary-hover: #efebe1;
+  --btn-secondary-fg: #17181c;
+  --btn-secondary-line: #6b6862;
+  --btn-danger: #b42318;
+  --btn-danger-hover: #912018;
   --btn-danger-fg: #ffffff;
-  --focus: #4d4d4d;
+  --focus: #17181c;
 }
 
 @theme inline {
@@ -63,6 +78,12 @@
   --color-bad: var(--bad);
   --color-bad-soft: var(--bad-soft);
   --color-bad-line: var(--bad-line);
+  --color-expired: var(--expired);
+  --color-expired-soft: var(--expired-soft);
+  --color-expired-line: var(--expired-line);
+  --color-superseded: var(--superseded);
+  --color-superseded-soft: var(--superseded-soft);
+  --color-superseded-line: var(--superseded-line);
   --color-btn-primary: var(--btn-primary);
   --color-btn-primary-hover: var(--btn-primary-hover);
   --color-btn-primary-fg: var(--btn-primary-fg);
@@ -77,89 +98,157 @@
   --color-focus: var(--focus);
 }
 
-/* Dark palette: page #1E1E1E, panels #2A2A2A, borders #3A3A3A, text #EDEDED, muted #B3B3B3.
+/* Dark palette: page Ink #17181C, panels one step lighter, text Paper, secondary text a light Stone.
    .dark is an explicit choice; .theme-system follows the OS. Keep the two blocks identical (a test checks it). */
 .dark {
   color-scheme: dark;
-  --page: #1e1e1e;
-  --panel: #2a2a2a;
-  --subtle: #333333;
-  --line: #3a3a3a;
-  --line-strong: #8a8a8a;
-  --ink: #ededed;
-  --muted: #b3b3b3;
-  --nav-active: #4a3a1e;
-  --ok: #86efac;
-  --ok-soft: #14281c;
-  --ok-line: #4ade80;
-  --warn: #fcd34d;
-  --warn-soft: #33290f;
-  --warn-line: #f59e0b;
-  --bad: #fca5a5;
-  --bad-soft: #3a1b1b;
-  --bad-line: #f87171;
-  --btn-primary: #fbb03c;
-  --btn-primary-hover: #f5a52a;
-  --btn-primary-fg-hover: #333333;
-  --btn-primary-fg: #4d4d4d;
-  --btn-secondary: #2a2a2a;
-  --btn-secondary-hover: #3a3a3a;
-  --btn-secondary-fg: #ededed;
-  --btn-secondary-line: #8a8a8a;
-  --btn-danger: #c62828;
-  --btn-danger-hover: #b71c1c;
+  --page: #17181c;
+  --panel: #212329;
+  --subtle: #2b2d35;
+  --line: #3a3c45;
+  --line-strong: #8f8c84;
+  --ink: #f6f3ec;
+  --muted: #b8b4aa;
+  --nav-active: #3b3321;
+  --ok: #6fd596;
+  --ok-soft: #12261a;
+  --ok-line: #4cbf7c;
+  --warn: #f4b954;
+  --warn-soft: #2e2410;
+  --warn-line: #e0952b;
+  --bad: #ff9a91;
+  --bad-soft: #3a1a18;
+  --bad-line: #f2766b;
+  --expired: #c4c2bb;
+  --expired-soft: #2a2a28;
+  --expired-line: #9c9a93;
+  --superseded: #a5b4ff;
+  --superseded-soft: #1b2144;
+  --superseded-line: #7c8eec;
+  --btn-primary: #f5a524;
+  --btn-primary-hover: #e39610;
+  --btn-primary-fg: #17181c;
+  --btn-primary-fg-hover: #17181c;
+  --btn-secondary: #212329;
+  --btn-secondary-hover: #2b2d35;
+  --btn-secondary-fg: #f6f3ec;
+  --btn-secondary-line: #8f8c84;
+  --btn-danger: #d92d20;
+  --btn-danger-hover: #b42318;
   --btn-danger-fg: #ffffff;
-  --focus: #fbb03c;
+  --focus: #f5a524;
 }
 
 @media (prefers-color-scheme: dark) {
   .theme-system {
     color-scheme: dark;
-    --page: #1e1e1e;
-    --panel: #2a2a2a;
-    --subtle: #333333;
-    --line: #3a3a3a;
-    --line-strong: #8a8a8a;
-    --ink: #ededed;
-    --muted: #b3b3b3;
-    --nav-active: #4a3a1e;
-    --ok: #86efac;
-    --ok-soft: #14281c;
-    --ok-line: #4ade80;
-    --warn: #fcd34d;
-    --warn-soft: #33290f;
-    --warn-line: #f59e0b;
-    --bad: #fca5a5;
-    --bad-soft: #3a1b1b;
-    --bad-line: #f87171;
-    --btn-primary: #fbb03c;
-    --btn-primary-hover: #f5a52a;
-    --btn-primary-fg-hover: #333333;
-    --btn-primary-fg: #4d4d4d;
-    --btn-secondary: #2a2a2a;
-    --btn-secondary-hover: #3a3a3a;
-    --btn-secondary-fg: #ededed;
-    --btn-secondary-line: #8a8a8a;
-    --btn-danger: #c62828;
-    --btn-danger-hover: #b71c1c;
+    --page: #17181c;
+    --panel: #212329;
+    --subtle: #2b2d35;
+    --line: #3a3c45;
+    --line-strong: #8f8c84;
+    --ink: #f6f3ec;
+    --muted: #b8b4aa;
+    --nav-active: #3b3321;
+    --ok: #6fd596;
+    --ok-soft: #12261a;
+    --ok-line: #4cbf7c;
+    --warn: #f4b954;
+    --warn-soft: #2e2410;
+    --warn-line: #e0952b;
+    --bad: #ff9a91;
+    --bad-soft: #3a1a18;
+    --bad-line: #f2766b;
+    --expired: #c4c2bb;
+    --expired-soft: #2a2a28;
+    --expired-line: #9c9a93;
+    --superseded: #a5b4ff;
+    --superseded-soft: #1b2144;
+    --superseded-line: #7c8eec;
+    --btn-primary: #f5a524;
+    --btn-primary-hover: #e39610;
+    --btn-primary-fg: #17181c;
+    --btn-primary-fg-hover: #17181c;
+    --btn-secondary: #212329;
+    --btn-secondary-hover: #2b2d35;
+    --btn-secondary-fg: #f6f3ec;
+    --btn-secondary-line: #8f8c84;
+    --btn-danger: #d92d20;
+    --btn-danger-hover: #b42318;
     --btn-danger-fg: #ffffff;
-    --focus: #fbb03c;
+    --focus: #f5a524;
   }
 }
 
-body {
-  background: #f8fafc;
-  color: #0f172a;
+/* Type scale from the brand kit: body 16/1.6 Inter; h1 40/1.1 and h2 26/1.2 Urbanist; small 13/1.5; label 12 uppercase
+   0.16em. h1 shrinks to 32px on very narrow screens so it never overflows. */
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+  }
+  h1 {
+    font-size: clamp(2rem, 6vw, 2.5rem);
+    line-height: 1.1;
+    font-weight: 800;
+  }
+  h2 {
+    font-size: 1.625rem;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+}
+@utility text-small {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+@utility text-label {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-weight: 600;
 }
 
-/* One focus ring everywhere: 3px, grey on light and orange on dark (3:1 or more against the surface).
-   The orange top bar always uses grey, because orange on orange would vanish. */
+body {
+  background: var(--page);
+  color: var(--ink);
+}
+
+/* One focus ring everywhere: 3px, Ink on light and Amber on dark (3:1 or more against the surface).
+   The amber top bar always uses Ink, because amber on amber would vanish. */
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 .topbar :focus-visible {
-  outline-color: #4d4d4d;
+  outline-color: #17181c;
+}
+
+/* Logo pairs: the full-colour lockup on light surfaces, the reversed one where the surface is dark (.dark, or the OS
+   preference under .theme-system). Both are plain <img> elements served from the app. */
+.logo-on-dark {
+  display: none;
+}
+.dark .logo-on-light {
+  display: none;
+}
+.dark .logo-on-dark {
+  display: inline-block;
+}
+@media (prefers-color-scheme: dark) {
+  .theme-system .logo-on-light {
+    display: none;
+  }
+  .theme-system .logo-on-dark {
+    display: inline-block;
+  }
 }
 
 /* Verification page brand bar. Custom properties come from a nonce style tag with sanitised hex values. */
