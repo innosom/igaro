@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   CANVAS_SIZES_MM,
   layoutTemplate,
@@ -14,16 +14,14 @@ import {
 import {
   BLEED_MM,
   SAFE_MARGIN_MM,
-  keyDelta,
-  moveBox,
-  nudgeBox,
-  nudgeSize,
   pxToMm,
   resizeBox,
+  snapBox,
   type Box,
   type Handle,
   type SnapResult,
 } from '@/lib/studio-geometry';
+import { boxOf, cycleId, marqueeSelect, rectFromPoints, toggleId, translateGroup, unionBox, type Placed as PlacedBox } from '@/lib/studio-arrange';
 import { PT_TO_MM, QR_MODULES, anchorX, baselineY, fitText, gridSpacing, previewQrModules } from '@/lib/studio-render';
 import { elementLabel, fontStack, ghostFontSize, lockedRatio, type SideName } from '@/lib/studio';
 
@@ -46,6 +44,20 @@ export interface CanvasProps {
   logoUrl: string | null;
   logoDarkUrl: string | null;
   readOnly?: boolean;
+  /** Several selected ids (T-079). When given it replaces `selectedId`, and `onSelectIds` replaces `onSelect`. */
+  selectedIds?: readonly string[];
+  onSelectIds?: (ids: string[]) => void;
+  /** Locked elements cannot be dragged or resized. */
+  lockedIds?: ReadonlySet<string>;
+  /** Group move: the new boxes of every moved element in one call. */
+  onBoxes?: (items: PlacedBox[]) => void;
+  /** A drag starts or ends: the editor makes the whole drag one undo step. */
+  onGesture?: (phase: 'start' | 'end', label?: string) => void;
+  onContextMenu?: (id: string, at: { x: number; y: number }) => void;
+  /** CSS width of the drawing (zoom). Set through the DOM, not an inline style attribute, so the strict CSP holds. */
+  zoomWidth?: string;
+  /** Space is held: dragging pans the view instead of touching elements. */
+  panning?: boolean;
   /** Pixels per mm the SVG is expected to be drawn at (for the grid density only). */
   pxPerMm?: number;
 }
@@ -60,8 +72,23 @@ export function DesignCanvas(p: CanvasProps) {
   const pad = isCard ? BLEED_MM : 0;
   const view = { x: -pad, y: -pad, w: size.width + pad * 2, h: size.height + pad * 2 };
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const drag = useRef<{ mode: 'move' | Handle; id: string; startX: number; startY: number; box: Box } | null>(null);
+  const drag = useRef<{ mode: 'move' | Handle; id: string; startX: number; startY: number; box: Box; group: PlacedBox[] } | null>(null);
+  const marqueeRef = useRef<{ x1: number; y1: number; x2: number; y2: number; add: boolean } | null>(null);
+  const pointerSelect = useRef(false);
+  const [marquee, setMarquee] = useState<Box | null>(null);
   const [snap, setSnap] = useState<SnapResult | null>(null);
+  const sel: readonly string[] = p.selectedIds ?? (p.selectedId ? [p.selectedId] : []);
+  const locked = p.lockedIds;
+  const setSel = (ids: string[]): void => {
+    if (p.onSelectIds) p.onSelectIds(ids);
+    else p.onSelect(ids[0] ?? null);
+  };
+
+  useEffect(() => {
+    // Zoom: the width goes on through the DOM (allowed by the CSP), never as a style attribute in the markup.
+    const el = svgRef.current;
+    if (el) el.style.width = p.zoomWidth && p.zoomWidth !== '100%' ? p.zoomWidth : '';
+  }, [p.zoomWidth]);
 
   let placed: Placed[] = [];
   try {
@@ -73,22 +100,52 @@ export function DesignCanvas(p: CanvasProps) {
   const placedIds = new Set(placed.map((x) => x.id));
   const elements: Element[] = sideData?.elements ?? [];
   const ghosts = elements.filter((e) => !placedIds.has(e.id));
-  const selected = elements.find((e) => e.id === p.selectedId) ?? null;
+  const selectedEls = elements.filter((e) => sel.includes(e.id));
+  const selected = selectedEls.length === 1 && !locked?.has(selectedEls[0]!.id) ? selectedEls[0]! : null;
   const handleR = Math.max(view.w * 0.014, 1.3);
 
   const others = (id: string): Box[] =>
     elements.filter((e) => e.id !== id && !e.hidden).map((e) => ({ x: e.x, y: e.y, width: e.width, height: e.height }));
   const opts = (id: string) => ({ grid: p.grid, guides: p.snapGuides, others: others(id), canvas: size });
 
+  const toMm = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return null;
+    return { x: view.x + pxToMm(e.clientX - rect.left, rect.width, view.w), y: view.y + pxToMm(e.clientY - rect.top, rect.width, view.w) };
+  };
+
   function begin(e: ReactPointerEvent, el: Element, mode: 'move' | Handle) {
-    if (p.readOnly) return;
+    if (p.readOnly || p.panning) return;
     e.stopPropagation();
-    p.onSelect(el.id);
+    // The browser focuses the element right after a press; that focus must not undo the selection chosen here.
+    pointerSelect.current = true;
+    setTimeout(() => {
+      pointerSelect.current = false;
+    }, 0);
+    if (mode === 'move' && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+      setSel(toggleId(sel, el.id)); // Shift+click adds or removes; no drag
+      return;
+    }
+    const ids = mode !== 'move' || !sel.includes(el.id) ? [el.id] : [...sel];
+    if (ids.length !== sel.length || ids.some((id, i) => id !== sel[i])) setSel(ids);
+    if (locked?.has(el.id)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    drag.current = { mode, id: el.id, startX: e.clientX, startY: e.clientY, box: { x: el.x, y: el.y, width: el.width, height: el.height } };
+    const group = elements.filter((x) => ids.includes(x.id) && !locked?.has(x.id)).map((x) => ({ id: x.id, box: boxOf(x) }));
+    drag.current = { mode, id: el.id, startX: e.clientX, startY: e.clientY, box: boxOf(el), group };
+    p.onGesture?.('start', mode === 'move' ? (ids.length > 1 ? 'move selection' : `move ${elementLabel(el)}`) : `resize ${elementLabel(el)}`);
   }
 
   function move(e: ReactPointerEvent) {
+    const m = marqueeRef.current;
+    if (m) {
+      const at = toMm(e);
+      if (at) {
+        m.x2 = at.x;
+        m.y2 = at.y;
+        setMarquee(rectFromPoints(m.x1, m.y1, m.x2, m.y2));
+      }
+      return;
+    }
     const d = drag.current;
     const rect = svgRef.current?.getBoundingClientRect();
     if (!d || !rect) return;
@@ -97,30 +154,79 @@ export function DesignCanvas(p: CanvasProps) {
     const el = elements.find((x) => x.id === d.id);
     if (!el) return;
     if (d.mode === 'move') {
-      const r = moveBox(d.box, dx, dy, opts(d.id));
-      setSnap(r.snap);
-      p.onBox(d.id, r.box);
+      // Snap the whole selection as one box, then move every element by the same amount.
+      const u = unionBox(d.group.map((g) => g.box));
+      const ids = d.group.map((g) => g.id);
+      const s = snapBox(
+        { ...u, x: u.x + dx, y: u.y + dy },
+        { grid: p.grid, guides: p.snapGuides, canvas: size, others: elements.filter((x) => !ids.includes(x.id) && !x.hidden).map(boxOf) },
+      );
+      setSnap(s);
+      const items = translateGroup(d.group, dx + s.dx, dy + s.dy, size);
+      if (p.onBoxes) p.onBoxes(items);
+      else for (const it of items) p.onBox(it.id, it.box);
     } else {
-      p.onBox(d.id, resizeBox(d.box, d.mode, dx, dy, opts(d.id), lockedRatio(el)));
+      // Shift keeps the shape of a free element; the photo and the QR always keep theirs.
+      const ratio = lockedRatio(el) ?? (e.shiftKey && d.box.width > 0 ? d.box.height / d.box.width : null);
+      p.onBox(d.id, resizeBox(d.box, d.mode, dx, dy, opts(d.id), ratio));
     }
   }
 
   function end() {
+    const m = marqueeRef.current;
+    if (m) {
+      marqueeRef.current = null;
+      setMarquee(null);
+      const r = rectFromPoints(m.x1, m.y1, m.x2, m.y2);
+      if (r.width > 0.5 || r.height > 0.5) setSel(marqueeSelect(elements, r, sel, m.add));
+      else if (!m.add) setSel([]);
+      return;
+    }
+    if (drag.current) p.onGesture?.('end');
     drag.current = null;
     setSnap(null);
   }
 
-  function key(e: KeyboardEvent, el: Element) {
-    if (p.readOnly) return;
-    if (e.key === 'Escape') {
-      p.onSelect(null);
+  function startMarquee(e: ReactPointerEvent) {
+    if (p.readOnly || p.panning) return;
+    const at = toMm(e);
+    if (!at) {
+      setSel([]);
       return;
     }
-    const d = keyDelta(e.key, p.grid);
-    if (!d) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    marqueeRef.current = { x1: at.x, y1: at.y, x2: at.x, y2: at.y, add: e.shiftKey };
+  }
+
+  function focusElement(id: string) {
+    svgRef.current?.querySelector<SVGElement>(`[data-el-id="${CSS.escape(id)}"]`)?.focus();
+  }
+
+  function key(e: KeyboardEvent, el: Element, node: SVGRectElement) {
+    if (p.readOnly) return;
+    // Arrows, Delete, Esc and the rest are handled once, by the editor's shortcut handler.
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const next = cycleId(
+        elements.map((x) => x.id),
+        el.id,
+        e.shiftKey ? -1 : 1,
+      );
+      if (next) {
+        e.preventDefault();
+        setSel([next]);
+        focusElement(next);
+      } // past either end the browser moves focus on, so the editor is not a keyboard trap
+    } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      const r = node.getBoundingClientRect();
+      p.onContextMenu?.(el.id, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    }
+  }
+
+  function onContext(e: ReactMouseEvent, el: Element) {
+    if (p.readOnly || !p.onContextMenu) return;
     e.preventDefault();
-    const box = { x: el.x, y: el.y, width: el.width, height: el.height };
-    p.onBox(el.id, e.shiftKey ? nudgeSize(box, d.dx, d.dy, size, lockedRatio(el)) : nudgeBox(box, d.dx, d.dy, size));
+    p.onContextMenu(el.id, { x: e.clientX, y: e.clientY });
   }
 
   const spacing = gridSpacing(p.grid > 0 ? p.grid : 1, p.pxPerMm ?? (isCard ? 6 : 2.4));
@@ -137,12 +243,12 @@ export function DesignCanvas(p: CanvasProps) {
       ref={svgRef}
       viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
       role="group"
-      aria-label={`${p.side === 'front' ? 'Front' : 'Back'} of the design. Select an element, then use the arrow keys to move it and Shift with the arrow keys to resize it.`}
-      className="block h-auto w-full touch-none select-none rounded-md border border-line-strong bg-subtle"
+      aria-label={`${p.side === 'front' ? 'Front' : 'Back'} of the design. Select an element, then use the arrow keys to move it and Alt with the arrow keys to resize it. Press the question mark for all keyboard shortcuts.`}
+      className={`block h-auto w-full max-w-none touch-none select-none rounded-md border border-line-strong bg-subtle ${p.panning ? 'cursor-grab' : ''}`}
       onPointerMove={move}
       onPointerUp={end}
       onPointerCancel={end}
-      onPointerDown={() => p.onSelect(null)}
+      onPointerDown={startMarquee}
     >
       {/* paper, bleed and background */}
       <rect x={view.x} y={view.y} width={view.w} height={view.h} fill={bgColour} />
@@ -235,13 +341,15 @@ export function DesignCanvas(p: CanvasProps) {
         </g>
       )}
 
-      {/* interaction layer: one focusable hit area per element (template order; the selected one on top) */}
-      {[...elements.filter((e) => e.id !== p.selectedId), ...(selected ? [selected] : [])].map((el) => {
+      {/* interaction layer: one focusable hit area per element, in template order (so Tab follows the stacking order) */}
+      {elements.map((el) => {
         const flagged = p.flaggedIds.has(el.id);
-        const isSel = el.id === p.selectedId;
+        const isSel = sel.includes(el.id);
+        const isLocked = locked?.has(el.id) ?? false;
         return (
           <g key={'hit' + el.id}>
             <rect
+              data-el-id={el.id}
               x={el.x}
               y={el.y}
               width={el.width}
@@ -249,20 +357,38 @@ export function DesignCanvas(p: CanvasProps) {
               fill="transparent"
               stroke={flagged ? '#dc2626' : isSel ? '#6d28d9' : 'transparent'}
               strokeWidth={flagged || isSel ? 0.45 : 0}
-              strokeDasharray={flagged && !isSel ? '1.2 0.8' : undefined}
+              strokeDasharray={flagged && !isSel ? '1.2 0.8' : isLocked && isSel ? '2 0.8' : undefined}
               tabIndex={p.readOnly ? -1 : 0}
               role="button"
               aria-pressed={isSel}
-              aria-label={`${elementLabel(el)}${el.hidden ? ' (hidden)' : ''}${flagged ? ' (has a problem)' : ''}. X ${el.x} mm, Y ${el.y} mm, width ${el.width} mm, height ${el.height} mm.`}
-              className="cursor-move outline-none focus-visible:[stroke:#4c1d95] focus-visible:[stroke-width:0.8px]"
+              aria-label={`${elementLabel(el)}${el.hidden ? ' (hidden)' : ''}${isLocked ? ' (locked)' : ''}${flagged ? ' (has a problem)' : ''}. X ${el.x} mm, Y ${el.y} mm, width ${el.width} mm, height ${el.height} mm.`}
+              className={`${isLocked ? 'cursor-not-allowed' : p.panning ? 'cursor-grab' : 'cursor-move'} outline-none focus-visible:[stroke:#4c1d95] focus-visible:[stroke-width:0.8px]`}
               onPointerDown={(e) => begin(e, el, 'move')}
-              onFocus={() => p.onSelect(el.id)}
-              onKeyDown={(e) => key(e, el)}
+              onContextMenu={(e) => onContext(e, el)}
+              onFocus={() => {
+                if (!pointerSelect.current && !sel.includes(el.id)) setSel([el.id]);
+              }}
+              onKeyDown={(e) => key(e, el, e.currentTarget)}
             />
+            {isLocked && <LockMark x={el.x + el.width} y={el.y} />}
           </g>
         );
       })}
-      {selected && !p.readOnly && (
+      {marquee && (
+        <rect
+          aria-hidden="true"
+          x={marquee.x}
+          y={marquee.y}
+          width={marquee.width}
+          height={marquee.height}
+          fill="#6d28d9"
+          fillOpacity={0.12}
+          stroke="#6d28d9"
+          strokeWidth={0.3}
+          strokeDasharray="1 0.8"
+        />
+      )}
+      {selected && !p.readOnly && !p.panning && (
         <g>
           {HANDLES.map((h) => {
             const cx = h === 'nw' || h === 'sw' ? selected.x : selected.x + selected.width;
@@ -284,6 +410,17 @@ export function DesignCanvas(p: CanvasProps) {
         </g>
       )}
     </svg>
+  );
+}
+
+/** A small padlock at an element's top-right corner, so "locked" is not shown by line style alone. */
+function LockMark({ x, y }: { x: number; y: number }) {
+  const w = 2.4;
+  return (
+    <g aria-hidden="true" transform={`translate(${x - w - 0.4} ${y + 0.4})`} pointerEvents="none">
+      <rect x={0} y={1} width={w} height={1.6} rx={0.2} fill="#4c1d95" />
+      <path d="M0.6 1V0.7a0.6 0.6 0 0 1 1.2 0V1" fill="none" stroke="#4c1d95" strokeWidth={0.3} />
+    </g>
   );
 }
 

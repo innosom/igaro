@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { cloneTemplate, getBuiltIn, type CardTheme, type Issue, type Kind, type Template } from '@igaro/card-design/browser';
 import { ApiError, api, describeError } from '@/lib/api';
 import type { CredentialType } from '@/lib/dash-types';
@@ -12,6 +12,7 @@ import {
   editorFindings,
   elementLabel,
   getSide,
+  introducesIssues,
   issueElementIds,
   mergeIssues,
   patchElement,
@@ -27,14 +28,25 @@ import {
   type ThemeView,
 } from '@/lib/studio';
 import { DEFAULT_GRID, GRID_STEPS, type Box } from '@/lib/studio-geometry';
+import { applyBoxes, type Placed } from '@/lib/studio-arrange';
+import { canRedo, canUndo, historyReducer, initHistory, isDirty, redoLabel, undoLabel, type HistoryAction, type HistoryState } from '@/lib/studio-history';
+import { shortcutText, type Action } from '@/lib/studio-shortcuts';
+import { zoomWidth } from '@/lib/studio-view';
 import { assetImageUrl, errorDetails, studioErrorText } from '@/lib/studio-api';
 import { Btn, Card, Loading } from '@/components/dash';
 import { Alert } from '@/components/ui';
 import { ColourField } from './colour-field';
 import { DesignCanvas } from './design-canvas';
 import { BackgroundCard, ExactPreview, LayoutPicker, ProblemList } from './design-panels';
+import { ContextMenu, EditorToolbar, ShortcutsPanel, Viewport, ALIGN_ITEMS, type MenuItem } from './editor-controls';
 import { Inspector } from './inspector';
 import { ConfirmDialog } from './modal';
+import { useDesignEditor } from './use-design-editor';
+
+type TemplateHistory = HistoryState<Template | null>;
+const reduceHistory = historyReducer as (s: TemplateHistory, a: HistoryAction<Template | null>) => TemplateHistory;
+/** Stand-in while there is no draft, so the editor hook can always run. It is never shown or edited. */
+const NO_DRAFT: Template = getBuiltIn('id-classic')!.template;
 
 interface Slot {
   draft: DesignView | null;
@@ -68,12 +80,13 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Editing state
-  const [template, setTemplate] = useState<Template | null>(null);
+  // The draft and its undo history live here, in memory only: they are dropped when the page is left.
+  const [history, dispatch] = useReducer(reduceHistory, null, () => initHistory<Template | null>(null));
+  const template = history.present;
+  const dirty = isDirty(history);
   const [revision, setRevision] = useState(0);
-  const [dirty, setDirty] = useState(false);
   const [serverIssues, setServerIssues] = useState<Issue[]>([]);
   const [side, setSide] = useState<SideName>('front');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [grid, setGrid] = useState<number>(DEFAULT_GRID);
   const [showGrid, setShowGrid] = useState(true);
   const [showSafe, setShowSafe] = useState(true);
@@ -116,11 +129,9 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
       const effective = await api.get<EffectiveView>(`/institution/card-designs/effective?${eq.toString()}`);
       const draft = draftItem ? await api.get<DesignView>(`/institution/card-designs/${draftItem.id}`) : null;
       setSlot({ draft, published, effective });
-      setTemplate(draft?.template ?? null);
+      dispatch({ type: 'reset', value: draft?.template ?? null });
       setRevision(draft?.revision ?? 0);
       setServerIssues(draft?.warnings ?? []);
-      setDirty(false);
-      setSelectedId(null);
       setSide('front');
     } catch (err) {
       setLoadError(describeError(err));
@@ -165,15 +176,59 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
   const flagged = issueElementIds(issues);
   const gate = publishGate({ hasDraft: Boolean(slot?.draft), dirty, issues, busy });
 
-  function edit(next: Template) {
-    setTemplate(next);
-    setDirty(true);
+  /** One change to the draft = one undo step (a drag is one step, typing in one field is one step). */
+  function edit(next: Template, label: string, key?: string) {
+    dispatch({ type: 'edit', value: next, label, key });
     setNotice(null);
   }
 
   const sideData = template ? getSide(template, side) : null;
-  const selected = sideData?.elements.find((e) => e.id === selectedId) ?? null;
-  const onBox = (id: string, box: Box) => template && edit(setElementBox(template, side, id, box));
+  const draftExists = Boolean(slot?.draft && template);
+  const saveBlocked = busy
+    ? 'Please wait: another action is running.'
+    : !dirty
+      ? 'There is nothing to save: all changes are saved.'
+      : findings.save.length > 0
+        ? 'The draft cannot be saved yet: fix the problems listed first.'
+        : null;
+
+  const ed = useDesignEditor({
+    template: template ?? NO_DRAFT,
+    kind,
+    side,
+    grid,
+    enabled: draftExists && dialog === null,
+    edit: (next, label, key) => {
+      // Structural actions (paste, delete, arrange, align) may never create a design the API would refuse.
+      if (template && introducesIssues(template, next, kind, assets, attributeKeys)) return false;
+      edit(next, label, key);
+      return true;
+    },
+    undo: () => {
+      const l = undoLabel(history);
+      dispatch({ type: 'undo' });
+      return canUndo(history) ? l : null;
+    },
+    redo: () => {
+      const l = redoLabel(history);
+      dispatch({ type: 'redo' });
+      return canRedo(history) ? l : null;
+    },
+    save: () => void saveDraft(),
+    saveBlocked,
+    toggleGrid: () => setShowGrid((v) => !v),
+  });
+  const { selectedIds } = ed;
+  const selected = selectedIds.length === 1 ? (sideData?.elements.find((e) => e.id === selectedIds[0]) ?? null) : null;
+  const selectedLocked = selected ? ed.locked.has(selected.id) : false;
+  const onBox = (id: string, box: Box) => template && edit(setElementBox(template, side, id, box), 'move or resize');
+  const onBoxes = (items: Placed[]) => template && edit(applyBoxes(template, side, items), 'move');
+  const { setSelectedIds, setLocked } = ed;
+  useEffect(() => {
+    // A freshly loaded draft starts with nothing selected and nothing locked.
+    setSelectedIds([]);
+    setLocked(new Set());
+  }, [slot, setSelectedIds, setLocked]);
 
   async function createDraft(from: { builtIn: string } | { designId: string }) {
     setBusy(true);
@@ -200,7 +255,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
       const res = await api.put<DesignView>(`/institution/card-designs/${slot.draft.id}`, { template, expectedRevision: revision });
       setRevision(res.revision);
       setServerIssues(res.warnings ?? []);
-      setDirty(false);
+      dispatch({ type: 'saved', value: template });
       setNotice(res.warnings?.length ? 'Draft saved. Some problems still block publishing.' : 'Draft saved.');
       return true;
     } catch (err) {
@@ -267,14 +322,36 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
   function applyLayout(id: string) {
     const b = getBuiltIn(id);
     if (!b) return;
-    edit(cloneTemplate(b.template));
-    setSelectedId(null);
+    edit(cloneTemplate(b.template), 'apply a starting layout');
+    setSelectedIds([]);
     setSide('front');
     setDialog(null);
     setNotice('Layout applied to the draft. Save the draft to keep it.');
   }
 
-  const draftExists = Boolean(slot?.draft && template);
+  const act = (label: string, a: Action, o: { disabled?: boolean; separatorBefore?: boolean } = {}): MenuItem => ({
+    label,
+    keys: shortcutText(a, ed.mac),
+    disabled: o.disabled,
+    separatorBefore: o.separatorBefore,
+    onSelect: () => ed.run(a),
+  });
+  const menuItems: MenuItem[] = [
+    act('Copy', { cmd: 'copy' }),
+    act('Cut', { cmd: 'cut' }),
+    act('Paste', { cmd: 'paste' }, { disabled: !ed.can.paste }),
+    act('Duplicate', { cmd: 'duplicate' }),
+    act('Delete', { cmd: 'delete' }),
+    act('Bring forward', { cmd: 'stack', how: 'forward' }, { separatorBefore: true }),
+    act('Send backward', { cmd: 'stack', how: 'backward' }),
+    act('Bring to front', { cmd: 'stack', how: 'front' }),
+    act('Send to back', { cmd: 'stack', how: 'back' }),
+    act(ed.can.allLocked ? 'Unlock' : 'Lock', { cmd: 'lock' }, { separatorBefore: true }),
+    ...ALIGN_ITEMS.map((x, i): MenuItem => ({ label: x.label, disabled: !ed.can.align, separatorBefore: i === 0, onSelect: () => ed.align(x.a) })),
+    { label: 'Space evenly across', disabled: !ed.can.distribute, onSelect: () => ed.distribute('horizontal') },
+    { label: 'Space evenly down', disabled: !ed.can.distribute, onSelect: () => ed.distribute('vertical') },
+  ];
+
   const bg = sideData?.backgroundAssetId ?? null;
   const backgroundUrl = bg && assetInfos(assets).get(bg.toLowerCase())?.status === 'READY' ? assetImageUrl(bg) : null;
   const logoUrl = theme.logoAssetId ? assetImageUrl(theme.logoAssetId) : null;
@@ -313,7 +390,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                 </option>
               ))}
             </select>
-            {dirty && <p className="mt-1 text-sm text-muted">Save or undo your changes to switch.</p>}
+            {dirty && <p className="mt-1 text-sm text-muted">Save or discard your changes to switch.</p>}
           </div>
           {slot && (
             <p className="text-sm text-ink" aria-live="polite">
@@ -397,7 +474,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                 Publish
               </Btn>
               <Btn disabled={busy || !dirty} onClick={() => void loadSlot()}>
-                Undo unsaved changes
+                Discard unsaved changes
               </Btn>
               <Btn disabled={busy} onClick={() => setDialog('discard')}>
                 Discard draft
@@ -416,7 +493,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
           <ProblemList issues={issues} template={template} onSelect={(id) => {
             const inBack = template.back?.elements.some((e) => e.id === id) && !template.front.elements.some((e) => e.id === id);
             setSide(inBack ? 'back' : 'front');
-            setSelectedId(id);
+            setSelectedIds([id]);
           }} />
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
@@ -432,7 +509,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                           aria-pressed={side === s}
                           onClick={() => {
                             setSide(s);
-                            setSelectedId(null);
+                            setSelectedIds([]);
                           }}
                           className={`rounded-md border px-3 py-2 font-medium ${side === s ? 'border-ink bg-ink text-panel' : 'border-line-strong bg-panel hover:bg-subtle'}`}
                         >
@@ -456,55 +533,82 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                       ))}
                     </select>
                   </label>
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} /> Show grid
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={snapGuides} onChange={(e) => setSnapGuides(e.target.checked)} /> Snap to edges and centres
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={showSafe} onChange={(e) => setShowSafe(e.target.checked)} /> Safe area
-                  </label>
-                  {template.canvas.startsWith('CR80') && (
-                    <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={showBleed} onChange={(e) => setShowBleed(e.target.checked)} /> Bleed
-                    </label>
-                  )}
                 </div>
-                <div className="mx-auto" >
-                  <DesignCanvas
-                    template={template}
-                    side={side}
-                    theme={cardTheme}
-                    data={data}
-                    selectedId={selectedId}
-                    onSelect={setSelectedId}
-                    onBox={onBox}
-                    grid={grid}
-                    snapGuides={snapGuides}
-                    showGrid={showGrid}
-                    showSafe={showSafe}
-                    showBleed={showBleed}
-                    flaggedIds={flagged}
-                    backgroundUrl={backgroundUrl}
-                    logoUrl={logoUrl}
-                    logoDarkUrl={logoDarkUrl}
-                  />
+                <EditorToolbar
+                  ed={ed}
+                  canUndo={canUndo(history)}
+                  canRedo={canRedo(history)}
+                  view={{
+                    showGrid,
+                    snap: snapGuides,
+                    safe: showSafe,
+                    bleed: showBleed,
+                    hasBleed: template.canvas.startsWith('CR80'),
+                    onGrid: () => setShowGrid((v) => !v),
+                    onSnap: () => setSnapGuides((v) => !v),
+                    onSafe: () => setShowSafe((v) => !v),
+                    onBleed: () => setShowBleed((v) => !v),
+                  }}
+                />
+                <p role="status" aria-live="polite" className="my-2 min-h-5 text-sm font-medium text-ink">
+                  {ed.message}
+                </p>
+                <div className="mx-auto">
+                  <Viewport panning={ed.panning} zoom={ed.zoom} onZoom={(dir) => ed.run({ cmd: 'zoom', to: dir === 1 ? 'in' : 'out' })}>
+                    <DesignCanvas
+                      template={template}
+                      side={side}
+                      theme={cardTheme}
+                      data={data}
+                      selectedId={null}
+                      onSelect={() => undefined}
+                      selectedIds={selectedIds}
+                      onSelectIds={setSelectedIds}
+                      lockedIds={ed.locked}
+                      onBox={onBox}
+                      onBoxes={onBoxes}
+                      onGesture={(phase, label) => dispatch(phase === 'start' ? { type: 'begin', label: label ?? 'move' } : { type: 'end' })}
+                      onContextMenu={(id, at) => {
+                        if (!selectedIds.includes(id)) setSelectedIds([id]);
+                        ed.setMenu(at);
+                      }}
+                      zoomWidth={zoomWidth(ed.zoom, canvasSize(template).width + (template.canvas.startsWith('CR80') ? 6 : 0))}
+                      panning={ed.panning}
+                      grid={grid}
+                      snapGuides={snapGuides}
+                      showGrid={showGrid}
+                      showSafe={showSafe}
+                      showBleed={showBleed}
+                      flaggedIds={flagged}
+                      backgroundUrl={backgroundUrl}
+                      logoUrl={logoUrl}
+                      logoDarkUrl={logoDarkUrl}
+                    />
+                  </Viewport>
                 </div>
                 <p className="mt-2 text-sm text-muted">
-                  Drag an element to move it and drag a corner to resize. With the keyboard, Tab to an element, then use the arrow
-                  keys to move it (one grid step each) and Shift with the arrow keys to resize it. Green dashed line: safe area.
-                  Red: bleed, which is trimmed off when printed. Red dashed outline: an element with a problem.
+                  Drag an element to move it and drag a corner to resize (hold Shift to keep the shape). Drag on empty space to select
+                  several, or Shift+click. Arrow keys move the selection one grid step (Shift: ten); Alt with the arrow keys resizes.
+                  Right-click an element for its menu. Press ? for every shortcut. Green dashed line: safe area. Red: bleed, which is
+                  trimmed off when printed. Red dashed outline: an element with a problem.
                 </p>
               </Card>
+
+              {ed.menu && (
+                <ContextMenu at={ed.menu} items={menuItems} onClose={() => ed.setMenu(null)} />
+              )}
+              <ShortcutsPanel open={ed.helpOpen} mac={ed.mac} onClose={() => ed.setHelpOpen(false)} />
 
               <ElementList
                 template={template}
                 side={side}
-                selectedId={selectedId}
+                selectedIds={selectedIds}
                 flagged={flagged}
-                onSelect={setSelectedId}
-                onToggle={(id, hidden) => edit(patchElement(template, side, id, { hidden }))}
+                onSelect={(id) => setSelectedIds([id])}
+                onToggle={(id, hidden) => {
+                  const el = sideData.elements.find((e) => e.id === id);
+                  edit(patchElement(template, side, id, { hidden }), `${hidden ? 'hide' : 'show'} ${el ? elementLabel(el) : 'element'}`);
+                }}
               />
 
               <Card title={`Colour behind the ${side}`}>
@@ -514,7 +618,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                   allowRefs
                   value={sideData.backgroundColor}
                   resolve={(c) => (c === 'theme.primary' ? theme.primaryColor : c === 'theme.secondary' ? theme.secondaryColor : c === 'theme.accent' ? theme.accentColor : c === 'theme.text' ? theme.textColor : c === 'theme.background' ? theme.backgroundColor : c)}
-                  onChange={(c) => edit(setSideColour(template, side, c))}
+                  onChange={(c) => edit(setSideColour(template, side, c), `change the ${side} colour`, `side-colour:${side}`)}
                 />
               </Card>
 
@@ -523,7 +627,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                 currentId={sideData.backgroundAssetId}
                 assets={assets}
                 sideName={side}
-                onChoose={(id) => edit(setSideBackground(template, side, id))}
+                onChoose={(id) => edit(setSideBackground(template, side, id), `change the ${side} background picture`)}
                 onUploaded={() => void loadAssets()}
               />
 
@@ -538,13 +642,31 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
 
             <div className="space-y-6">
               {selected ? (
-                <Inspector
-                  element={selected}
-                  canvas={canvasSize(template)}
-                  theme={theme}
-                  onPatch={(p) => edit(patchElement(template, side, selected.id, p))}
-                  onBox={(b) => onBox(selected.id, b)}
-                />
+                <>
+                  {selectedLocked && (
+                    <p className="rounded-lg border border-line bg-panel p-3 text-sm text-ink">
+                      This element is locked, so it cannot be moved or changed.{' '}
+                      <button type="button" className="font-semibold underline" onClick={() => ed.run({ cmd: 'lock' })}>
+                        Unlock
+                      </button>
+                    </p>
+                  )}
+                  <Inspector
+                    element={selected}
+                    canvas={canvasSize(template)}
+                    theme={theme}
+                    readOnly={selectedLocked}
+                    onPatch={(p) =>
+                      edit(patchElement(template, side, selected.id, p), `change ${elementLabel(selected)}`, `patch:${selected.id}:${Object.keys(p).sort().join(',')}`)
+                    }
+                    onBox={(b) => edit(setElementBox(template, side, selected.id, b), `resize ${elementLabel(selected)}`, `box:${selected.id}`)}
+                  />
+                </>
+              ) : selectedIds.length > 1 ? (
+                <section className="rounded-lg border border-line bg-panel p-4 text-sm text-ink">
+                  <h3 className="mb-1 text-base font-semibold">{selectedIds.length} elements selected</h3>
+                  Move them together with the mouse or the arrow keys. Use the align and space-evenly tools, or the right-click menu. Press Esc to clear the selection.
+                </section>
               ) : (
                 <section className="rounded-lg border border-line bg-panel p-4 text-sm text-ink">
                   <h3 className="mb-1 text-base font-semibold">Element settings</h3>
@@ -616,7 +738,7 @@ function studioErrorCode(err: unknown): string {
 function ElementList(props: {
   template: Template;
   side: SideName;
-  selectedId: string | null;
+  selectedIds: readonly string[];
   flagged: ReadonlySet<string>;
   onSelect: (id: string) => void;
   onToggle: (id: string, hidden: boolean) => void;
@@ -646,8 +768,8 @@ function ElementList(props: {
               <button
                 type="button"
                 onClick={() => props.onSelect(e.id)}
-                aria-pressed={props.selectedId === e.id}
-                className={`flex-1 rounded px-2 py-2 text-left text-sm ${props.selectedId === e.id ? 'bg-nav-active font-semibold text-ink' : 'text-ink hover:bg-subtle'}`}
+                aria-pressed={props.selectedIds.includes(e.id)}
+                className={`flex-1 rounded px-2 py-2 text-left text-sm ${props.selectedIds.includes(e.id) ? 'bg-nav-active font-semibold text-ink' : 'text-ink hover:bg-subtle'}`}
               >
                 {elementLabel(e)}
                 {e.hidden ? ' (hidden)' : ''}
