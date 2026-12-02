@@ -492,3 +492,23 @@ export function ghostFontSize(label: string, width: number, height: number): num
   const byWidth = (Math.max(width - 1, 0.5) / Math.max(label.length, 1)) / 0.55;
   return Math.max(0.8, Math.min(2.4, height * 0.5, byWidth));
 }
+
+/**
+ * True when `next` has a save-blocking finding that `prev` did not have (a duplicate id, a second QR, a box outside the card,
+ * ...). Editor actions that restructure the design (paste, delete, arrange, align) go through this, so they can never turn a
+ * saveable design into one the API would refuse. Findings are compared by code and element, not by path (paths shift when
+ * elements are reordered).
+ */
+export function introducesIssues(prev: Template, next: Template, kind: Kind, assets: readonly AssetView[], attributeKeys: readonly string[] | null): boolean {
+  const key = (i: Issue): string => `${i.code}|${i.elementId ?? i.path}`;
+  const run = (t: Template): Set<string> => {
+    try {
+      return new Set(validateTemplate(t, { kind, assets: assetInfos(assets), attributeKeys }).issues.map(key));
+    } catch {
+      return new Set(['INVALID_VALUE|template']);
+    }
+  };
+  const before = run(prev);
+  for (const k of run(next)) if (!before.has(k)) return true;
+  return false;
+}
