@@ -4,10 +4,19 @@
 import type { Pool, PoolClient } from 'pg';
 import { contrastText, esc, safeColor, sniffImage, type CardImage } from './card-template.js';
 import type { WorkerObjectStorage } from './card-storage.js';
+import { IGARO_LOGO_PNG_BASE64 } from './igaro-logo-png.js';
 
 export const DEFAULT_PRIMARY = '#1d4ed8';
 export const DEFAULT_SECONDARY = '#0f172a';
 export const LOGO_CID = 'institution-logo@igaro.invalid';
+/** iGARO brand v1.0 colours (docs/brand/v1.0/README.md). Ink text on Amber, never white. */
+export const BRAND_AMBER = '#F5A524';
+export const BRAND_INK = '#17181C';
+export const BRAND_PAPER = '#F6F3EC';
+export const BRAND_STONE = '#6B6862';
+/** Inter where installed, otherwise Arial: what mail clients reliably have. */
+const FONT_STACK = 'Inter,Arial,Helvetica,sans-serif';
+export const IGARO_LOGO_CID = 'igaro-logo@igaro.invalid';
 const LOGO_MAX_BYTES = 512 * 1024;
 
 export interface MailBrand {
@@ -48,7 +57,31 @@ export function normaliseBrand(b: Partial<MailBrand> | null | undefined): MailBr
 /** A zero-width space after each dot stops mail clients turning a name like "a.example" into a clickable link. */
 const noAutoLink = (escaped: string): string => escaped.replace(/\./g, '.&#8203;');
 
-/** Wrap already-escaped body HTML in the branded frame. */
+const igaroLockup = (height: number): string =>
+  `<img src="cid:${IGARO_LOGO_CID}" alt="iGARO" height="${height}" style="height:${height}px;width:auto;vertical-align:middle;margin-top:8px;border:0">`;
+
+/** Frame for iGARO's own mail (invite, reset, ops alert): full-colour lockup, Ink on Paper. No institution branding. */
+export function wrapPlatformHtml(bodyHtml: string, preheader = ''): string {
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>iGARO</title></head>',
+    `<body style="margin:0;padding:0;background:${BRAND_PAPER};font-family:${FONT_STACK};color:${BRAND_INK}">`,
+    preheader ? `<div style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</div>` : '',
+    '<div style="max-width:560px;margin:0 auto;padding:24px 12px">',
+    `<div style="padding:8px 20px 16px">${igaroLockup(40)}</div>`,
+    `<div style="background:#ffffff;color:${BRAND_INK};padding:24px 20px;border:1px solid #e4e0d6;border-radius:8px;font-size:15px;line-height:1.5">${bodyHtml}</div>`,
+    `<div style="padding:12px 20px;font-size:12px;color:${BRAND_STONE}">iGARO: verifiable digital credentials.</div>`,
+    '</div></body></html>',
+  ].join('\n');
+}
+
+/** Amber button with an Ink label (white on amber fails contrast). `href` is the single trusted link; escaped here. */
+export function platformButton(href: string, label: string): string {
+  return `<p style="margin:20px 0"><a href="${esc(href)}" style="display:inline-block;background:${BRAND_AMBER};color:${BRAND_INK};padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">${esc(label)}</a></p>`;
+}
+
+/** Wrap already-escaped body HTML in the institution-branded frame (small iGARO lockup in the footer). */
 export function wrapHtml(bodyHtml: string, brandIn: MailBrand | null | undefined, preheader = ''): string {
   const normal = normaliseBrand(brandIn);
   const brand = normal;
@@ -65,7 +98,7 @@ export function wrapHtml(bodyHtml: string, brandIn: MailBrand | null | undefined
     '<div style="max-width:560px;margin:0 auto;padding:24px 12px">',
     `<div style="background:${brand.primaryColor};color:${fg};padding:16px 20px;border-radius:8px 8px 0 0;font-size:18px;font-weight:bold">${logo}<span style="vertical-align:middle">${noAutoLink(esc(brand.name))}</span></div>`,
     `<div style="background:#ffffff;padding:24px 20px;border:1px solid #e4e4e7;border-top:0;font-size:15px;line-height:1.5">${bodyHtml}</div>`,
-    `<div style="padding:12px 20px;font-size:12px;color:#52525b;border-top:3px solid ${brand.secondaryColor}">Sent by ${noAutoLink(esc(brand.name))} using iGARO.</div>`,
+    `<div style="padding:12px 20px;font-size:12px;color:#52525b;border-top:3px solid ${brand.secondaryColor}">Sent by ${noAutoLink(esc(brand.name))} using iGARO.<br>${igaroLockup(24)}</div>`,
     '</div></body></html>',
   ].join('\n');
 }
@@ -84,11 +117,25 @@ export interface InlineAttachment {
   contentDisposition: 'inline';
 }
 
-/** Nodemailer attachments for the inline logo (empty when there is none). */
+/** Nodemailer attachments for iGARO's own mail: the lockup only. */
+export function platformAttachments(): InlineAttachment[] {
+  return [
+    {
+      filename: 'igaro.png',
+      content: Buffer.from(IGARO_LOGO_PNG_BASE64, 'base64'),
+      contentType: 'image/png',
+      cid: IGARO_LOGO_CID,
+      contentDisposition: 'inline',
+    },
+  ];
+}
+
+/** Institution-branded mail: the institution logo (if any) plus the iGARO lockup used in the footer. */
 export function brandAttachments(brandIn: MailBrand | null | undefined): InlineAttachment[] {
   const brand = normaliseBrand(brandIn);
-  if (!brand.logo) return [];
+  if (!brand.logo) return platformAttachments();
   return [
+    ...platformAttachments(),
     {
       filename: brand.logo.mime === 'image/png' ? 'logo.png' : 'logo.jpg',
       content: brand.logo.bytes,

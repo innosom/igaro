@@ -1,6 +1,7 @@
 // Handler for ops.alert (T-065, ADR 0047): one plain-text email to OPS_ALERT_EMAIL through the worker's SMTP transport.
 // Ids only, never a token, salt, payload or IP. Errors are generic (SMTP errors can echo the recipient).
 import type { Transporter } from 'nodemailer';
+import { platformAttachments, wrapPlatformHtml } from './mail-layout.js';
 import { opsAlertSingletonKey, parseOpsAlertJobData, OPS_ALERT_WINDOW_SECONDS, type OpsAlertJob } from './ops-alert-job.js';
 
 const LABEL: Record<OpsAlertJob['kind'], string> = {
@@ -9,7 +10,9 @@ const LABEL: Record<OpsAlertJob['kind'], string> = {
   JOB_FAILED: 'Background job failed repeatedly',
 };
 
-export function renderOpsAlert(job: OpsAlertJob, at: Date): { subject: string; text: string } {
+const escHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export function renderOpsAlert(job: OpsAlertJob, at: Date): { subject: string; text: string; html: string } {
   const lines = [
     LABEL[job.kind],
     '',
@@ -23,7 +26,12 @@ export function renderOpsAlert(job: OpsAlertJob, at: Date): { subject: string; t
     'Look up the ids in the audit log and the server logs. This message holds no tokens or personal data.',
     'At most one such email is sent per credential (or queue) per hour.',
   ];
-  return { subject: `[iGARO ops] ${LABEL[job.kind]}`, text: lines.join('\n') };
+  const html = wrapPlatformHtml(
+    `<p><strong>${escHtml(LABEL[job.kind])}</strong></p>\n` +
+      lines.slice(2).map((l) => `<p style="margin:4px 0">${escHtml(l)}</p>`).join('\n'),
+    LABEL[job.kind],
+  );
+  return { subject: `[iGARO ops] ${LABEL[job.kind]}`, text: lines.join('\n'), html };
 }
 
 export class OpsAlertSendError extends Error {
@@ -55,7 +63,7 @@ export function createOpsAlertHandler(deps: OpsAlertHandlerDeps) {
     if (await deps.recentlySent(opsAlertSingletonKey(job), jobId, OPS_ALERT_WINDOW_SECONDS)) return 'skipped_recent';
     const mail = renderOpsAlert(job, now());
     try {
-      await deps.transport.sendMail({ from: deps.from, to: deps.to, subject: mail.subject, text: mail.text });
+      await deps.transport.sendMail({ from: deps.from, to: deps.to, subject: mail.subject, text: mail.text, html: mail.html, attachments: platformAttachments() });
     } catch {
       throw new OpsAlertSendError();
     }

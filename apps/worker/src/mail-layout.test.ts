@@ -4,7 +4,8 @@ import type { Pool } from 'pg';
 import { renderAccountMail, createAccountMailHandler } from './account-mail.js';
 import { renderHolderMail } from './holder-delivery.js';
 import { sealAccountMail } from './account-mail-job.js';
-import { DEFAULT_BRAND, LOGO_CID, brandAttachments, createBrandLoader, normaliseBrand, wrapHtml } from './mail-layout.js';
+import { renderOpsAlert } from './ops-alert.js';
+import { DEFAULT_BRAND, IGARO_LOGO_CID, LOGO_CID, brandAttachments, platformAttachments, createBrandLoader, normaliseBrand, wrapHtml } from './mail-layout.js';
 import { MemoryWorkerStorage } from './card-storage.js';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
@@ -20,20 +21,37 @@ const hrefs = (html: string): string[] => [...html.matchAll(/href="([^"]*)"/g)].
 const srcs = (html: string): string[] => [...html.matchAll(/src="([^"]*)"/g)].map((m) => m[1]!);
 
 describe('branded layout', () => {
-  it('uses institution name and colours, escapes the name, and has no remote resources', () => {
-    for (const m of [renderAccountMail(invite, BASE, brand), renderAccountMail(reset, BASE, brand), renderHolderMail(holder, brand)]) {
-      expect(m.html).toContain('#ff0000');
-      expect(m.html).not.toContain('<b>X</b>');
-      expect(srcs(m.html)).toEqual([`cid:${LOGO_CID}`]);
+  it('holder mail uses institution name and colours, escapes the name, adds the iGARO footer lockup, and has no remote resources', () => {
+    const m = renderHolderMail(holder, brand);
+    expect(m.html).toContain('#ff0000');
+    expect(m.html).not.toContain('<b>X</b>');
+    expect(srcs(m.html)).toEqual([`cid:${LOGO_CID}`, `cid:${IGARO_LOGO_CID}`]);
+    expect(m.html).not.toMatch(/https?:\/\/[^"]*\.(png|jpg|gif)|url\(|<link|<script|@import/i);
+    expect(m.html).not.toMatch(/width="1"|height="1"/);
+  });
+
+  it('platform mail (invite, reset, ops alert) uses the iGARO lockup, Ink on Amber, Paper, and no remote resources', () => {
+    const ops = renderOpsAlert({ kind: 'JOB_FAILED', queue: 'q<x>' } as never, new Date('2026-12-02T00:00:00Z'));
+    for (const m of [renderAccountMail(invite, BASE), renderAccountMail(reset, BASE), ops]) {
+      expect(srcs(m.html)).toEqual([`cid:${IGARO_LOGO_CID}`]);
+      expect(m.html).toContain('#F6F3EC');
+      expect(m.html).toContain('#17181C');
       expect(m.html).not.toMatch(/https?:\/\/[^"]*\.(png|jpg|gif)|url\(|<link|<script|@import/i);
-      expect(m.html).not.toMatch(/width="1"|height="1"/);
+      expect(m.html).not.toContain('#ff0000');
     }
+    for (const m of [renderAccountMail(invite, BASE), renderAccountMail(reset, BASE)]) {
+      expect(m.html).toMatch(/background:#F5A524;color:#17181C/);
+    }
+    expect(ops.html).not.toContain('q<x>');
+    expect(platformAttachments()).toHaveLength(1);
+    expect(platformAttachments()[0]).toMatchObject({ cid: IGARO_LOGO_CID, contentType: 'image/png' });
+    expect(platformAttachments()[0]!.content.subarray(0, 4).toString('hex')).toBe('89504e47');
   });
 
   it('has exactly one link per mail, to WEB_BASE_URL, and the token appears only in it', () => {
     const cases = [
-      { m: renderAccountMail(invite, BASE, brand), link: `${BASE}/invite/accept#token=${TOKEN}` },
-      { m: renderAccountMail(reset, BASE, brand), link: `${BASE}/password-reset#token=${TOKEN}` },
+      { m: renderAccountMail(invite, BASE), link: `${BASE}/invite/accept#token=${TOKEN}` },
+      { m: renderAccountMail(reset, BASE), link: `${BASE}/password-reset#token=${TOKEN}` },
       { m: renderHolderMail(holder, brand), link: holder.link },
     ];
     for (const { m, link } of cases) {
@@ -48,8 +66,7 @@ describe('branded layout', () => {
     for (const m of [renderAccountMail(invite, BASE), renderAccountMail(reset, BASE), renderHolderMail(holder)]) {
       expect(m.text.length).toBeGreaterThan(20);
       expect(m.text).not.toContain('<');
-      expect(m.html).toContain(DEFAULT_BRAND.primaryColor);
-      expect(srcs(m.html)).toEqual([]);
+      expect(srcs(m.html)).toEqual([`cid:${IGARO_LOGO_CID}`]);
     }
   });
 
@@ -59,7 +76,7 @@ describe('branded layout', () => {
     expect(html).not.toContain('<script');
     expect(html).not.toContain('url(');
     expect(b.logo).toBeNull();
-    expect(brandAttachments(b)).toEqual([]);
+    expect(brandAttachments(b).map((a) => a.cid)).toEqual([IGARO_LOGO_CID]);
   });
 
   it('keeps a domain-like institution name from becoming a clickable link', () => {
@@ -69,13 +86,15 @@ describe('branded layout', () => {
   });
 
   it('attaches the logo inline by CID', () => {
-    const [a] = brandAttachments(brand);
-    expect(a).toMatchObject({ cid: LOGO_CID, contentDisposition: 'inline', contentType: 'image/png' });
+    const list = brandAttachments(brand);
+    expect(list.map((a) => a.cid)).toEqual([IGARO_LOGO_CID, LOGO_CID]);
+    expect(list[1]).toMatchObject({ contentDisposition: 'inline', contentType: 'image/png' });
+    expect(brandAttachments(null).map((a) => a.cid)).toEqual([IGARO_LOGO_CID]);
   });
 });
 
 describe('handler with branding', () => {
-  it('sends an invite with the institution brand and logo attachment', async () => {
+  it('sends an invite with the iGARO brand and lockup attachment, never the institution brand', async () => {
     const key = Buffer.alloc(32, 7);
     const sent: Record<string, unknown>[] = [];
     const handle = createAccountMailHandler({
@@ -83,12 +102,13 @@ describe('handler with branding', () => {
       from: 'noreply@igaro.test',
       webBaseUrl: BASE,
       key,
-      brand: (id) => { expect(id).toBe(INST); return Promise.resolve(brand); },
+      brand: () => Promise.resolve(brand),
       now: () => new Date('2026-11-25T12:00:00Z'),
     });
     expect(await handle(sealAccountMail(invite, key))).toBe('sent');
     expect(sent[0]!.attachments).toHaveLength(1);
-    expect(String(sent[0]!.html)).toContain('#ff0000');
+    expect(String(sent[0]!.html)).toContain('#F5A524');
+    expect(String(sent[0]!.html)).not.toContain('#ff0000');
   });
 
   it('still sends when the brand loader fails', async () => {
