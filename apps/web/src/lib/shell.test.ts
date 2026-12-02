@@ -117,6 +117,9 @@ describe('shell source (no component renderer in this project)', () => {
     expect(src).toContain('logoutEverywhere');
     expect(src).toContain('writeCollapsed');
   });
+  it('makes the scrolling main area the containing block, so hidden inputs cannot stretch the page', () => {
+    expect(src).toMatch(/<main className="relative [^"]*overflow-y-auto/);
+  });
   it('makes no external requests and no inline styles', () => {
     for (const f of ['../components/dashboard-shell.tsx', '../components/icons.tsx']) {
       const s = readFileSync(new URL(f, import.meta.url), 'utf8');

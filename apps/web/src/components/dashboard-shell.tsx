@@ -184,7 +184,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           </button>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
+        {/* `relative` makes the scrolling area the containing block for absolutely positioned children (e.g. the
+            visually hidden file inputs in the branding studio). Without it they were placed relative to the outer
+            frame, which then grew taller than the window and left an empty band below the status bar. */}
+        <main className="relative min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
           {!isPlatform && me.institution?.status === 'SUSPENDED' && (
             <Alert kind="error">This institution is suspended. Issuing is disabled.</Alert>
           )}
