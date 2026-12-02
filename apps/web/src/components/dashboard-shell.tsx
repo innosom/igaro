@@ -20,7 +20,7 @@ import {
 } from '@/lib/shell';
 import { ICON_SIZE, Icon, IconButton } from './icons';
 import { ThemeSwitch } from './theme';
-import { Alert, btnBase, btnKind, linkClass } from './ui';
+import { Alert, BrandLogo, btnBase, btnKind, linkClass } from './ui';
 
 const DOT: Record<ReadyState, string> = {
   checking: 'bg-muted',
@@ -112,7 +112,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-dvh flex-col bg-page text-ink">
-      <header className="topbar flex h-16 shrink-0 items-center gap-2 bg-igaro-orange px-3 text-igaro-grey md:gap-4 md:px-4">
+      <header className="topbar flex h-16 shrink-0 items-center gap-2 bg-igaro-amber px-3 text-igaro-ink md:gap-4 md:px-4">
         <IconButton
           icon="menu"
           label="Menu"
@@ -122,10 +122,11 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           className="md:hidden"
         />
         <Link href={isPlatform ? '/dashboard/platform' : '/dashboard'} className="flex items-center gap-2 rounded-md">
-          <img src="/igaro-icon.png" alt="" width={32} height={32} className="h-8 w-8 rounded" />
-          <span className="text-xl font-bold">iGARO</span>
+          {/* On-amber lockup on the amber bar; the symbol alone in small spaces (phones). */}
+          <BrandLogo variant="on-amber" className="hidden h-8 w-auto sm:block" />
+          <BrandLogo variant="symbol-on-amber" className="h-8 w-8 sm:hidden" />
         </Link>
-        <span className="hidden max-w-48 truncate rounded-full bg-igaro-grey px-3 py-1 text-xs font-semibold text-white sm:inline-block">
+        <span className="hidden max-w-48 truncate rounded-full bg-igaro-ink px-3 py-1 text-xs font-semibold text-igaro-paper sm:inline-block">
           {chip}
         </span>
         {!isPlatform ? <SearchBox onGo={(href) => router.push(href)} /> : <div className="flex-1" />}

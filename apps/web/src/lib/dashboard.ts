@@ -18,8 +18,30 @@ export function statusClass(status: string): string {
       return 'border-warn-line bg-warn-soft text-warn';
     case 'REVOKED':
       return 'border-bad-line bg-bad-soft text-bad';
+    case 'EXPIRED':
+      return 'border-expired-line bg-expired-soft text-expired';
+    case 'SUPERSEDED':
+      return 'border-superseded-line bg-superseded-soft text-superseded';
     default:
       return 'border-line-strong bg-subtle text-ink';
+  }
+}
+
+/** Brand-kit status icon for a status chip (a shape as well as a colour), or null for DRAFT. */
+export function statusIcon(status: string): 'verified' | 'suspended' | 'revoked' | 'expired' | 'superseded' | null {
+  switch (status) {
+    case 'ACTIVE':
+      return 'verified';
+    case 'SUSPENDED':
+      return 'suspended';
+    case 'REVOKED':
+      return 'revoked';
+    case 'EXPIRED':
+      return 'expired';
+    case 'SUPERSEDED':
+      return 'superseded';
+    default:
+      return null;
   }
 }
 
