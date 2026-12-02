@@ -1,0 +1,158 @@
+{
+  "color": {
+    "amber": {
+      "value": "#F5A524",
+      "name": "Garo Amber",
+      "rgb": [
+        245,
+        165,
+        36
+      ],
+      "cmyk": "0 35 90 0",
+      "pantone": "136 C",
+      "use": "Signature: tile, highlights"
+    },
+    "ink": {
+      "value": "#17181C",
+      "name": "Ink",
+      "rgb": [
+        23,
+        24,
+        28
+      ],
+      "cmyk": "75 65 55 85",
+      "pantone": "Black 6 C",
+      "use": "Text, dark surfaces"
+    },
+    "sand": {
+      "value": "#FCEBC7",
+      "name": "Sand",
+      "rgb": [
+        252,
+        235,
+        199
+      ],
+      "cmyk": "0 7 25 0",
+      "pantone": null,
+      "use": "Soft fills"
+    },
+    "paper": {
+      "value": "#F6F3EC",
+      "name": "Paper",
+      "rgb": [
+        246,
+        243,
+        236
+      ],
+      "cmyk": "2 3 6 0",
+      "pantone": null,
+      "use": "Backgrounds"
+    },
+    "stone": {
+      "value": "#6B6862",
+      "name": "Stone",
+      "rgb": [
+        107,
+        104,
+        98
+      ],
+      "cmyk": "0 3 8 58",
+      "pantone": null,
+      "use": "Secondary text"
+    },
+    "white": {
+      "value": "#FFFFFF",
+      "name": "White",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "cmyk": "0 0 0 0",
+      "pantone": null,
+      "use": "Cards, screens"
+    }
+  },
+  "status": {
+    "verified": {
+      "value": "#1E7A46",
+      "name": "Verified"
+    },
+    "suspended": {
+      "value": "#9A5B00",
+      "name": "Suspended"
+    },
+    "revoked": {
+      "value": "#B42318",
+      "name": "Revoked"
+    },
+    "expired": {
+      "value": "#5F5E5A",
+      "name": "Expired"
+    },
+    "superseded": {
+      "value": "#3446B8",
+      "name": "Superseded"
+    }
+  },
+  "font": {
+    "display": {
+      "family": "Urbanist",
+      "weights": [
+        500,
+        600,
+        700
+      ]
+    },
+    "text": {
+      "family": "Inter",
+      "weights": [
+        400,
+        500,
+        600
+      ]
+    }
+  },
+  "typeScale": {
+    "display": {
+      "size": 64,
+      "lineHeight": 1.05,
+      "tracking": "-0.02em",
+      "font": "display",
+      "weight": 700
+    },
+    "h1": {
+      "size": 40,
+      "lineHeight": 1.1,
+      "tracking": "-0.02em",
+      "font": "display",
+      "weight": 700
+    },
+    "h2": {
+      "size": 26,
+      "lineHeight": 1.2,
+      "tracking": "-0.01em",
+      "font": "display",
+      "weight": 600
+    },
+    "body": {
+      "size": 16,
+      "lineHeight": 1.6,
+      "font": "text",
+      "weight": 400
+    },
+    "small": {
+      "size": 13,
+      "lineHeight": 1.5,
+      "font": "text",
+      "weight": 400
+    },
+    "label": {
+      "size": 12,
+      "tracking": "0.16em",
+      "font": "text",
+      "weight": 600,
+      "transform": "uppercase"
+    }
+  }
+}

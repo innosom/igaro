@@ -1,0 +1,23 @@
+:root {
+  /* iGARO brand colours */
+  --igaro-amber: #F5A524;
+  --igaro-ink: #17181C;
+  --igaro-sand: #FCEBC7;
+  --igaro-paper: #F6F3EC;
+  --igaro-stone: #6B6862;
+  --igaro-white: #FFFFFF;
+
+  /* Status colours: verification results only */
+  --igaro-status-verified: #1E7A46;
+  --igaro-status-suspended: #9A5B00;
+  --igaro-status-revoked: #B42318;
+  --igaro-status-expired: #5F5E5A;
+  --igaro-status-superseded: #3446B8;
+
+  /* Type */
+  --igaro-font-display: "Urbanist", Arial, sans-serif;
+  --igaro-font-text: "Inter", Arial, sans-serif;
+  --igaro-radius-tile: 26%;
+}
+/* Google Fonts:
+@import url("https://fonts.googleapis.com/css2?family=Urbanist:wght@500;600;700;800&family=Inter:wght@400;500;600&display=swap"); */
