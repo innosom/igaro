@@ -20,6 +20,7 @@ import {
 } from '@igaro/core';
 import { appendAudit } from './audit.js';
 import { enqueueCardAfterCommit } from './card-endpoints.js';
+import { setHolderGroup } from './holder-groups.js';
 import { enqueueDeliveryAfterCommit, type HolderDeliveryHook } from './holder-delivery.js';
 import type { CardRenderQueue } from './notifications.js';
 import type { AuthSession } from './auth.js';
@@ -197,16 +198,18 @@ export async function issueInTransaction(
 
   // FOR SHARE: a concurrent photo change (FOR UPDATE) or key rotation waits until this issuance commits.
   const holder = (
-    await c.query<{ id: string; full_name: string; external_id: string | null; photo_sha256: string | null }>(
-      `SELECT id, full_name, external_id, photo_sha256 FROM credential_holders
+    await c.query<{ id: string; full_name: string; external_id: string | null; photo_sha256: string | null; group_id: string | null; archived_at: Date | null }>(
+      `SELECT id, full_name, external_id, photo_sha256, group_id, archived_at FROM credential_holders
         WHERE id = $1 AND institution_id = app_institution_id() FOR SHARE`,
       [input.holderId],
     )
   ).rows[0];
   if (!holder) throw new NotFoundError();
+  // T-082 (ADR 0056): an archived holder cannot receive new credentials (reissues included); their existing ones are untouched.
+  if (holder.archived_at) throw new AppError(409, 'HOLDER_ARCHIVED', 'This holder is archived and cannot receive new credentials');
   const type = (
-    await c.query<{ id: string; code: string; attribute_schema: unknown; validity_days: number | null }>(
-      `SELECT id, code, attribute_schema, validity_days FROM credential_types
+    await c.query<{ id: string; code: string; attribute_schema: unknown; validity_days: number | null; default_group_id: string | null }>(
+      `SELECT id, code, attribute_schema, validity_days, default_group_id FROM credential_types
         WHERE code = $1 AND institution_id = app_institution_id() FOR SHARE`,
       [input.credentialTypeCode],
     )
@@ -270,6 +273,11 @@ export async function issueInTransaction(
     if (!verifyDataHashSignature(dataHash, signature, key.public_key)) throw new Error('self-check failed');
   } catch {
     throw new AppError(500, 'SIGNING_FAILED', 'Could not sign the credential');
+  }
+
+  // T-082: a holder with no group yet joins the type's default group. Never touches the signed payload.
+  if (holder.group_id === null && type.default_group_id !== null) {
+    await setHolderGroup(c, { institutionId: ctx.institutionId, actorId: ctx.actorId, ipHash: ctx.ipHash ?? null }, holder.id, type.default_group_id, 'default_group');
   }
 
   await c.query(

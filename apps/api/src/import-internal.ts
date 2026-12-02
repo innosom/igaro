@@ -127,10 +127,14 @@ async function refreshCounts(c: PoolClient, batchId: string): Promise<{ imported
   return n;
 }
 
-export function registerInternalImport(app: FastifyInstance, o: InternalImportOptions): void {
-  const expected = createHash('sha256').update(o.token).digest();
+/**
+ * The internal-listener check shared by every service-authenticated route (ADR 0035): allowed peer address, no proxy
+ * headers, Bearer shared secret compared in constant time. Wrong peer is 404; wrong or missing secret is 401.
+ */
+export function internalAuthenticator(token: string, allowedCidrs: string[] | undefined): (req: FastifyRequest) => Promise<void> {
+  const expected = createHash('sha256').update(token).digest();
   const allow = new BlockList();
-  for (const c of o.allowedCidrs ?? ['127.0.0.1/32', '::1/128']) {
+  for (const c of allowedCidrs ?? ['127.0.0.1/32', '::1/128']) {
     const [a, b] = c.split('/') as [string, string | undefined];
     const fam = isIP(a) === 6 ? 'ipv6' : 'ipv4';
     if (b === undefined) allow.addAddress(a, fam);
@@ -153,6 +157,11 @@ export function registerInternalImport(app: FastifyInstance, o: InternalImportOp
     const given = createHash('sha256').update(m?.[1] ?? '').digest();
     if (!m || !timingSafeEqual(given, expected)) throw unauthorised();
   };
+  return authenticate;
+}
+
+export function registerInternalImport(app: FastifyInstance, o: InternalImportOptions): void {
+  const authenticate = internalAuthenticator(o.token, o.allowedCidrs);
   const noStore = (reply: { header: (k: string, v: string) => unknown }) => void reply.header('Cache-Control', 'no-store');
   const batchParam = (req: FastifyRequest): string => {
     const id = (req.params as { id: string }).id;

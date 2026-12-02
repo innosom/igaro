@@ -28,6 +28,8 @@ export interface CredentialTypeView {
   kind: CredentialKind;
   attributes: AttributeDef[];
   defaultValidityDays: number | null;
+  /** Holders issued this type with no group yet join it (T-082). */
+  defaultGroupId: string | null;
   credentialCount: number;
   createdAt: string;
   updatedAt: string;
@@ -88,12 +90,13 @@ interface Row {
   kind: CredentialKind;
   attribute_schema: unknown;
   validity_days: number | null;
+  default_group_id: string | null;
   credential_count: number;
   created_at: Date;
   updated_at: Date;
 }
 
-const SELECT = `SELECT t.id, t.code, t.name, t.kind, t.attribute_schema, t.validity_days,
+const SELECT = `SELECT t.id, t.code, t.name, t.kind, t.attribute_schema, t.validity_days, t.default_group_id,
     (SELECT count(*)::int FROM credentials c
       WHERE c.type_id = t.id AND c.institution_id = app_institution_id()) AS credential_count,
     t.created_at, t.updated_at
@@ -106,6 +109,7 @@ const toView = (r: Row): CredentialTypeView => ({
   kind: r.kind,
   attributes: Array.isArray(r.attribute_schema) ? (r.attribute_schema as AttributeDef[]) : [],
   defaultValidityDays: r.validity_days,
+  defaultGroupId: r.default_group_id,
   credentialCount: r.credential_count,
   createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(),
@@ -160,13 +164,19 @@ export interface TypeInput {
   kind?: CredentialKind;
   attributes?: AttributeDef[];
   defaultValidityDays?: number | null;
+  defaultGroupId?: string | null;
+}
+
+function parseDefaultGroup(v: unknown): string | null {
+  if (v !== null && !isUuid(v)) throw badRequest('INVALID_GROUP_ID', 'defaultGroupId must be a group id or null');
+  return v;
 }
 
 /** Validate a create/patch body. Unknown properties are rejected. Create accepts `template` to start from a built-in. */
 export function parseTypeBody(body: unknown, mode: 'create' | 'patch'): TypeInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw badRequest('BAD_REQUEST', 'Invalid request');
   const b = body as Record<string, unknown>;
-  const known = new Set(['name', 'attributes', 'defaultValidityDays', ...(mode === 'create' ? ['code', 'kind', 'template'] : [])]);
+  const known = new Set(['name', 'attributes', 'defaultValidityDays', 'defaultGroupId', ...(mode === 'create' ? ['code', 'kind', 'template'] : [])]);
   if (Object.keys(b).some((k) => !known.has(k))) throw badRequest('UNKNOWN_PROPERTY', 'Unknown property');
   const out: TypeInput = {};
 
@@ -187,13 +197,22 @@ export function parseTypeBody(body: unknown, mode: 'create' | 'patch'): TypeInpu
     out.name = parseName('name' in b ? b.name : base?.name);
     out.attributes = parseAttributes('attributes' in b ? b.attributes : (base?.attributes ?? []));
     out.defaultValidityDays = parseValidity('defaultValidityDays' in b ? b.defaultValidityDays : (base?.defaultValidityDays ?? null));
+    out.defaultGroupId = 'defaultGroupId' in b ? parseDefaultGroup(b.defaultGroupId) : null;
     return out;
   }
   if ('name' in b) out.name = parseName(b.name);
   if ('attributes' in b) out.attributes = parseAttributes(b.attributes);
   if ('defaultValidityDays' in b) out.defaultValidityDays = parseValidity(b.defaultValidityDays);
+  if ('defaultGroupId' in b) out.defaultGroupId = parseDefaultGroup(b.defaultGroupId);
   if (Object.keys(out).length === 0) throw badRequest('BAD_REQUEST', 'Nothing to update');
   return out;
+}
+
+/** A default group must be one of this institution's own groups; unknown or foreign is 404. */
+async function assertGroup(c: PoolClient, groupId: string | null): Promise<void> {
+  if (groupId === null) return;
+  const g = await c.query(`SELECT 1 FROM holder_groups WHERE id = $1 AND institution_id = app_institution_id()`, [groupId]);
+  if (g.rowCount === 0) throw new NotFoundError();
 }
 
 const pgCode = (e: unknown): { code?: string } => (e && typeof e === 'object' ? (e as { code?: string }) : {});
@@ -241,10 +260,11 @@ export class CredentialTypeRepository {
     const id = randomUUID();
     try {
       return await this.db.withTenant(this.session, async (c) => {
+        await assertGroup(c, input.defaultGroupId);
         await c.query(
-          `INSERT INTO credential_types (id, institution_id, code, name, kind, attribute_schema, validity_days, updated_at)
-           VALUES ($1, app_institution_id(), $2, $3, $4::text::credential_kind, $5::jsonb, $6, now())`,
-          [id, input.code, input.name, input.kind, JSON.stringify(input.attributes), input.defaultValidityDays],
+          `INSERT INTO credential_types (id, institution_id, code, name, kind, attribute_schema, validity_days, default_group_id, updated_at)
+           VALUES ($1, app_institution_id(), $2, $3, $4::text::credential_kind, $5::jsonb, $6, $7, now())`,
+          [id, input.code, input.name, input.kind, JSON.stringify(input.attributes), input.defaultValidityDays, input.defaultGroupId],
         );
         const r = await c.query<Row>(`${SELECT} WHERE t.id = $1 AND t.institution_id = app_institution_id()`, [id]);
         await this.audit(c, 'credential_type.created', id, { code: input.code, kind: input.kind });
@@ -267,7 +287,9 @@ export class CredentialTypeRepository {
     if (patch.name !== undefined) add('name', patch.name);
     if (patch.attributes !== undefined) add('attribute_schema', JSON.stringify(patch.attributes), '::jsonb');
     if (patch.defaultValidityDays !== undefined) add('validity_days', patch.defaultValidityDays);
+    if (patch.defaultGroupId !== undefined) add('default_group_id', patch.defaultGroupId);
     return this.db.withTenant(this.session, async (c) => {
+      if (patch.defaultGroupId !== undefined) await assertGroup(c, patch.defaultGroupId);
       if (patch.name !== undefined || patch.attributes !== undefined) {
         // Row lock first so a concurrent change cannot slip between the check and the UPDATE (the DB trigger is the backstop).
         const cur = await c.query<{ name: string; attribute_schema: unknown }>(

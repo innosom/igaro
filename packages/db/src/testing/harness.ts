@@ -45,6 +45,9 @@ export const TENANT_TABLES = [
   'design_assets',
   'card_designs',
   'card_design_previews',
+  'holder_groups',
+  'bulk_jobs',
+  'bulk_job_items',
 ] as const;
 export type TenantTable = (typeof TENANT_TABLES)[number];
 
@@ -78,6 +81,9 @@ export interface TenantFixture {
   assetId: string;
   designId: string;
   previewId: string;
+  groupId: string;
+  bulkJobId: string;
+  bulkItemId: string;
   /** id of the seeded row in each tenant table */
   rowIds: Record<TenantTable, string>;
 }
@@ -112,6 +118,9 @@ function fixture(prefix: string, tag: string): TenantFixture {
     assetId: mkId(prefix, 16),
     designId: mkId(prefix, 17),
     previewId: mkId(prefix, 18),
+    groupId: mkId(prefix, 19),
+    bulkJobId: mkId(prefix, 20),
+    bulkItemId: mkId(prefix, 21),
   };
   return {
     ...f,
@@ -135,6 +144,9 @@ function fixture(prefix: string, tag: string): TenantFixture {
       design_assets: f.assetId,
       card_designs: f.designId,
       card_design_previews: f.previewId,
+      holder_groups: f.groupId,
+      bulk_jobs: f.bulkJobId,
+      bulk_job_items: f.bulkItemId,
     },
   };
 }
@@ -373,6 +385,12 @@ async function seed(c: pg.Client, tenants: TenantFixture[]): Promise<void> {
         f.previewId,
         i,
       ]);
+      await c.query(`INSERT INTO holder_groups (id, institution_id, name) VALUES ($1,$2,$3)`, [f.groupId, i, `Group ${f.tag}`]);
+      await c.query(`INSERT INTO bulk_jobs (id, institution_id, kind, total) VALUES ($1,$2,'NEW_LINKS',1)`, [f.bulkJobId, i]);
+      await c.query(
+        `INSERT INTO bulk_job_items (id, job_id, institution_id, holder_id, position) VALUES ($1,$2,$3,$4,0)`,
+        [f.bulkItemId, f.bulkJobId, i, f.holderId],
+      );
     }
     await c.query('COMMIT');
   } catch (e) {
@@ -491,6 +509,24 @@ export function insertForTenant(
         sql: `INSERT INTO card_design_previews (id, institution_id, kind, template) VALUES ($1,$2,'ID_CARD','{}')`,
         params: [newId, t.institutionId],
       };
+    case 'holder_groups':
+      return {
+        sql: `INSERT INTO holder_groups (id, institution_id, name) VALUES ($1,$2,$3)`,
+        params: [newId, t.institutionId, `Group ${x}`],
+      };
+    case 'bulk_jobs':
+      return {
+        sql: `INSERT INTO bulk_jobs (id, institution_id, kind, total) VALUES ($1,$2,'ISSUE',1)`,
+        params: [newId, t.institutionId],
+      };
+    case 'bulk_job_items':
+      // An item needs its own job (one item per job and holder), created in the same statement.
+      return {
+        sql: `WITH j AS (INSERT INTO bulk_jobs (id, institution_id, kind, total) VALUES (gen_random_uuid(), $2, 'ISSUE', 1) RETURNING id)
+              INSERT INTO bulk_job_items (id, job_id, institution_id, holder_id, position)
+              SELECT $1, j.id, $2, $3, 0 FROM j`,
+        params: [newId, t.institutionId, t.holderId],
+      };
   }
 }
 
@@ -515,4 +551,7 @@ export const MUTABLE_ASSIGNMENT: Record<TenantTable, string | undefined> = {
   design_assets: undefined,
   card_designs: `revision = 99`,
   card_design_previews: undefined,
+  holder_groups: `name = 'pwned'`,
+  bulk_jobs: `status = 'RUNNING'`,
+  bulk_job_items: `reason_code = 'PWNED'`,
 };

@@ -11,6 +11,8 @@ export interface HolderDeliveryHook {
 }
 
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
+/** True when the address is one the delivery job can send to. */
+export const usableEmail = (v: string | null): v is string => v !== null && EMAIL.test(v);
 
 /** The holder's email, read under RLS plus an explicit tenant filter. Null when the holder has none. */
 async function holderEmail(db: Db, scope: TenantSession, holderId: string): Promise<string | null> {
