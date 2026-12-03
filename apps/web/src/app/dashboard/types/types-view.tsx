@@ -4,6 +4,8 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { api, describeError } from '@/lib/api';
 import { validateTypeDraft, type AttributeDef } from '@/lib/dashboard';
 import type { CredentialType } from '@/lib/dash-types';
+import { GROUP_PRIVACY_NOTE, holderErrorText } from '@/lib/holders';
+import { useGroups } from '@/components/holders/use-groups';
 import { Btn, Card, Loading, PageTitle, Select, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
 
@@ -17,6 +19,19 @@ export function TypesView() {
   const [name, setName] = useState('');
   const [kind, setKind] = useState('ID_CARD');
   const [validity, setValidity] = useState('');
+  const groups = useGroups();
+  const [defaultGroup, setDefaultGroup] = useState('');
+  const groupOptions = [{ value: '', label: 'No default group' }, ...groups.groups.map((g) => ({ value: g.id, label: g.name }))];
+
+  async function changeDefault(t: CredentialType, groupId: string) {
+    setFormError(null);
+    try {
+      await api.patch(`/credential-types/${t.id}`, { defaultGroupId: groupId === '' ? null : groupId });
+      reload();
+    } catch (err) {
+      setFormError(holderErrorText(err));
+    }
+  }
   const [attrs, setAttrs] = useState<AttributeDef[]>([emptyAttr()]);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,7 +54,9 @@ export function TypesView() {
     setBusy(true);
     setFormError(null);
     try {
-      await api.post('/credential-types', { code, name: name.trim(), kind, attributes: cleaned, defaultValidityDays: days });
+      await api.post('/credential-types', { code, name: name.trim(), kind, attributes: cleaned, defaultValidityDays: days,
+        ...(defaultGroup ? { defaultGroupId: defaultGroup } : {}),
+      });
       setCreating(false);
       reload();
     } catch (err) {
@@ -91,6 +108,10 @@ export function TypesView() {
               ]}
             />
             <Field id="validity" label="Default validity in days (optional)" value={validity} onChange={setValidity} />
+            <Select id="defgroup" label="Default group (optional)" value={defaultGroup} onChange={setDefaultGroup} options={groupOptions} />
+            <p className="-mt-3 mb-4 text-sm text-muted">
+              Holders who get this credential and have no group join this group. {GROUP_PRIVACY_NOTE}
+            </p>
             <fieldset className="mb-4">
               <legend className="mb-1 text-sm font-medium">Attributes</legend>
               {attrs.map((a, i) => (
@@ -136,6 +157,7 @@ export function TypesView() {
                 <th className={thCls}>Name</th>
                 <th className={thCls}>Kind</th>
                 <th className={thCls}>Attributes</th>
+                <th className={thCls}>Default group</th>
                 <th className={thCls}>Issued</th>
                 <th className={thCls}>
                   <span className="sr-only">Delete</span>
@@ -149,6 +171,23 @@ export function TypesView() {
                   <td className={tdCls}>{t.name}</td>
                   <td className={tdCls}>{t.kind === 'ID_CARD' ? 'ID card' : 'Certificate'}</td>
                   <td className={tdCls}>{t.attributes.map((a) => a.label).join(', ')}</td>
+                  <td className={tdCls}>
+                    <label htmlFor={`dg-${t.id}`} className="sr-only">
+                      Default group for {t.name}
+                    </label>
+                    <select
+                      id={`dg-${t.id}`}
+                      value={t.defaultGroupId ?? ''}
+                      onChange={(e) => void changeDefault(t, e.target.value)}
+                      className="w-full min-w-32 rounded-md border border-line-strong bg-panel px-2 py-1 text-sm text-ink"
+                    >
+                      {groupOptions.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
                   <td className={tdCls}>{t.credentialCount}</td>
                   <td className={tdCls}>
                     {t.credentialCount === 0 && <Btn onClick={() => void remove(t)}>Delete</Btn>}

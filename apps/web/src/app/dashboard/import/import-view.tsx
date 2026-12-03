@@ -5,8 +5,12 @@ import { ApiError, api, describeError } from '@/lib/api';
 import {
   POLL_INTERVAL_MS,
   canStartImport,
+  groupCountLines,
+  importQuery,
   isTerminalStatus,
   photoZipHint,
+  previewTableRows,
+  unknownGroupHint,
   previewErrorRows,
   previewFromErrorBody,
   validateCsvFile,
@@ -27,6 +31,7 @@ function buildForm(csv: File, zip: File | null): FormData {
 export function ImportView() {
   const [csv, setCsv] = useState<File | null>(null);
   const [zip, setZip] = useState<File | null>(null);
+  const [createMissing, setCreateMissing] = useState(false);
   const [resetKey, setResetKey] = useState(0);
   const [csvError, setCsvError] = useState<string | undefined>();
   const [zipError, setZipError] = useState<string | undefined>();
@@ -97,7 +102,9 @@ export function ImportView() {
     setError(null);
     setPreview(null);
     try {
-      setPreview(await api.upload<ImportPreview>('/credentials/import?dryRun=true', buildForm(csv, zip)));
+      setPreview(
+        await api.upload<ImportPreview>(`/credentials/import${importQuery({ dryRun: true, createMissingGroups: createMissing })}`, buildForm(csv, zip)),
+      );
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -110,7 +117,10 @@ export function ImportView() {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.upload<{ batchId: string; status: string }>('/credentials/import', buildForm(csv, zip));
+      const res = await api.upload<{ batchId: string; status: string }>(
+        `/credentials/import${importQuery({ dryRun: false, createMissingGroups: createMissing })}`,
+        buildForm(csv, zip),
+      );
       setBatch(null);
       setBatchId(res.batchId);
     } catch (e) {
@@ -127,6 +137,9 @@ export function ImportView() {
   const started = batchId !== null;
   const errorRows = preview ? previewErrorRows(preview) : [];
   const zipHint = photoZipHint(preview, zip !== null);
+  const groupHint = unknownGroupHint(preview, createMissing);
+  const groupLines = preview ? groupCountLines(preview) : [];
+  const tableRows = preview ? previewTableRows(preview) : [];
 
   return (
     <>
@@ -157,6 +170,27 @@ export function ImportView() {
             disabled={busy}
             onFile={pickZip}
           />
+          <p className="mb-3 text-sm">
+            The CSV can have an optional <code>group</code> column. The name must match one of your groups (any capital letters).
+            Rows with no group get the credential type&apos;s default group. Groups are for your records only.
+          </p>
+          <label className="mb-4 flex items-start gap-2 text-sm font-medium text-ink">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={createMissing}
+              disabled={busy}
+              onChange={(e) => {
+                setCreateMissing(e.target.checked);
+                setPreview(null);
+                setError(null);
+              }}
+            />
+            <span>
+              Create missing groups
+              <span className="block font-normal text-muted">Group names in the file that do not exist yet are created when the import runs.</span>
+            </span>
+          </label>
           <Btn kind="primary" disabled={busy || !csv} onClick={() => void runPreview()}>
             {busy && !preview ? 'Checking...' : 'Check file'}
           </Btn>
@@ -174,6 +208,47 @@ export function ImportView() {
             <Stat label="Photos matched" value={preview.photos.provided ? preview.photos.matched : 'No ZIP'} />
             <Stat label="Photos unmatched" value={preview.photos.provided ? preview.photos.unmatched : 'No ZIP'} />
           </dl>
+          {groupLines.length > 0 && (
+            <div className="mb-3">
+              <h3 className="mb-1 text-sm font-semibold text-ink">Rows per group</h3>
+              <ul className="text-sm">
+                {groupLines.map((g) => (
+                  <li key={g.label}>
+                    {g.label}: {g.rows} {g.rows === 1 ? 'row' : 'rows'}
+                    {g.willCreate ? ' (new group, will be created)' : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {tableRows.length > 0 && (
+            <div className="mb-3 max-h-64 overflow-auto">
+              <table className={tableCls}>
+                <caption className="sr-only">Rows in the file</caption>
+                <thead>
+                  <tr>
+                    <th className={thCls}>Row</th>
+                    <th className={thCls}>Holder</th>
+                    <th className={thCls}>Group</th>
+                    <th className={thCls}>Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableRows.map((r) => (
+                    <tr key={r.row}>
+                      <td className={tdCls}>{r.row}</td>
+                      <td className={tdCls}>{r.holder}</td>
+                      <td className={tdCls}>{r.group || 'None'}</td>
+                      <td className={tdCls}>{r.ok ? 'OK' : `${r.problems} problem(s)`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {preview.rows.length > tableRows.length && (
+                <p className="mt-1 text-xs text-muted">Showing the first {tableRows.length} of {preview.rows.length} rows.</p>
+              )}
+            </div>
+          )}
           {preview.errorRows === 0 ? (
             <Alert kind="success">All rows are valid. Starting the import issues {preview.totalRows} credentials.</Alert>
           ) : (
@@ -182,6 +257,7 @@ export function ImportView() {
                 {preview.errorRows} row(s) have errors. Fix the file and check it again. Nothing is imported until every row is valid.
               </Alert>
               {zipHint && <Alert kind="error">{zipHint}</Alert>}
+              {groupHint && <Alert kind="error">{groupHint}</Alert>}
               <div className="overflow-x-auto">
                 <table className={tableCls}>
                   <caption className="sr-only">Row errors</caption>

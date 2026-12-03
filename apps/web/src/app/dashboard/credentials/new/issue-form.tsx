@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useState, type FormEvent } from 'react';
 import { api, describeError } from '@/lib/api';
 import { buildAttributes, dateToIso } from '@/lib/dashboard';
@@ -14,8 +15,15 @@ export function IssueForm() {
   const loadHolders = useCallback(() => api.get<{ items: Holder[] }>('/holders?limit=200'), []);
   const types = useLoad(loadTypes);
   const holders = useLoad(loadHolders);
+  // Prefill from the holder profile (?holderId=). That holder may be archived or beyond the first 200, so it is fetched alone.
+  const preId = useSearchParams().get('holderId') ?? '';
+  const loadPre = useCallback(
+    () => (preId ? api.get<Holder>(`/holders/${encodeURIComponent(preId)}`).catch(() => null) : Promise.resolve(null)),
+    [preId],
+  );
+  const pre = useLoad(loadPre);
 
-  const [holderId, setHolderId] = useState('');
+  const [holderId, setHolderId] = useState(preId);
   const [typeCode, setTypeCode] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
   const [expires, setExpires] = useState('');
@@ -25,12 +33,19 @@ export function IssueForm() {
   const [issued, setIssued] = useState<IssuedCredential | null>(null);
 
   const type = types.data?.items.find((t) => t.code === typeCode);
+  const holderOptions = (() => {
+    const list = holders.data?.items ?? [];
+    return pre.data && !list.some((h) => h.id === pre.data!.id) ? [pre.data, ...list] : list;
+  })();
+  const chosenHolder = holderOptions.find((h) => h.id === holderId);
+  const archived = Boolean(chosenHolder?.archivedAt);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
     const errs: Record<string, string> = {};
     if (!holderId) errs.holder = 'Choose a holder.';
+    if (archived) errs.holder = 'This holder is archived. Unarchive them to issue a credential.';
     if (!type) errs.type = 'Choose a credential type.';
     const exp = dateToIso(expires);
     if (exp === null) errs.expires = 'Use a valid date.';
@@ -121,9 +136,9 @@ export function IssueForm() {
               onChange={setHolderId}
               options={[
                 { value: '', label: 'Choose...' },
-                ...holders.data.items.map((h) => ({
+                ...holderOptions.map((h) => ({
                   value: h.id,
-                  label: `${h.fullName}${h.externalId ? ` (${h.externalId})` : ''}${h.hasPhoto ? '' : ' - no photo'}`,
+                  label: `${h.fullName}${h.externalId ? ` (${h.externalId})` : ''}${h.hasPhoto ? '' : ' - no photo'}${h.archivedAt ? ' - archived' : ''}`,
                 })),
               ]}
             />
