@@ -70,6 +70,16 @@ describe('api client', () => {
     await expect(client.postForFile('/holders/export', {})).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
   });
 
+  it('getFile GETs same-origin and returns the blob; errors are ApiErrors', async () => {
+    const { fetchMock, client } = setup(new Response('x,y', { status: 200 }), json(404, { error: { code: 'NOT_FOUND', message: 'x' } }));
+    expect(await (await client.getFile('/credential-types/A/import-template.csv')).text()).toBe('x,y');
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('/api/v1/credential-types/A/import-template.csv');
+    expect(init.method).toBe('GET');
+    expect(init.credentials).toBe('same-origin');
+    await expect(client.getFile('/nope')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('clears the CSRF token even when logout fails', async () => {
     const { client } = setup(json(200, me), json(403, { error: { code: 'CSRF_REQUIRED', message: 'x' } }));
     await client.login('a@b.co', 'pw');
