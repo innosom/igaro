@@ -675,7 +675,7 @@ export interface HolderRoutesOptions {
 
 /** A spreadsheet treats a cell that starts with these as a formula: prefix an apostrophe (CSV injection). */
 const FORMULA_START = /^[=+\-@\t\r]/;
-const csvCell = (v: string): string => {
+export const csvCell = (v: string): string => {
   const t = FORMULA_START.test(v) ? `'${v}` : v;
   return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
