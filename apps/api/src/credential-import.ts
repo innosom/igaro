@@ -77,6 +77,9 @@ export interface RowResult {
   errors: RowError[];
   /** The group the holder will be in after the import (CSV value, else the holder's current group, else the type's default). */
   group?: string | null;
+  /** The name and external ID as written in the file (trimmed, capped), so the check table can name the row. */
+  fullName?: string;
+  externalId?: string;
 }
 /** What import_rows.data holds for a valid row: normalised values the worker feeds to the issuance path. */
 export interface ImportRowData {
@@ -443,7 +446,19 @@ export function validateRows(
     // Where the holder ends up: the file's group, else the group the holder already has (it keeps it), else the type's default.
     const resultGroup = groupName ?? existing?.groupName ?? type?.defaultGroup ?? null;
     const status: RowStatus = ok ? 'READY' : errors.every((e) => e.code === 'PHOTO_REQUIRED') ? 'NO_PHOTO' : 'ERROR';
-    results.push({ row: n, line: n + 1, status, photoFile, ok, holderExists: existing !== undefined, errors, group: resultGroup });
+    results.push({
+      row: n,
+      line: n + 1,
+      status,
+      photoFile,
+      ok,
+      holderExists: existing !== undefined,
+      errors,
+      group: resultGroup,
+      // Only values that passed validation are echoed (never a formula-prefixed or otherwise refused cell).
+      ...(fullName !== undefined ? { fullName } : {}),
+      ...(externalId !== undefined ? { externalId } : {}),
+    });
     if (ok) {
       if (resultGroup === null) noGroupRows += 1;
       else {

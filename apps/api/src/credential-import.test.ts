@@ -231,7 +231,9 @@ describe.skipIf(!url)('credential import (needs Postgres)', () => {
     expect(codes(3)).toContain('UNKNOWN_CREDENTIAL_TYPE');
     expect(codes(4)).toContain('DUPLICATE_EXTERNAL_ID');
     expect(codes(5)).toContain('FORMULA_PREFIX');
-    expect(r2.body).not.toContain(SECRET_NAME);
+    // T-088: valid names and IDs are echoed so the check table can name each row; a refused cell (formula) never is.
+    expect(p.rows[1]).toMatchObject({ fullName: SECRET_NAME, externalId: 'g-2' });
+    expect(p.rows[4].fullName).toBeUndefined();
     expect(r2.body).not.toContain('HYPERLINK');
     expect(logs.join('')).not.toContain(SECRET_NAME);
     expect(await counts()).toEqual(before);
