@@ -104,6 +104,7 @@ enum ImportRowStatus {
   PENDING
   IMPORTED
   ERROR
+  SKIPPED
 
   @@map("import_row_status")
 }
@@ -467,6 +468,8 @@ model ImportBatch {
   totalRows     Int               @default(0) @map("total_rows")
   importedRows  Int               @default(0) @map("imported_rows")
   errorRows     Int               @default(0) @map("error_rows")
+  skippedRows   Int               @default(0) @map("skipped_rows")
+  columns       Json?
   createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   completedAt   DateTime?         @map("completed_at") @db.Timestamptz(6)
 
@@ -487,6 +490,7 @@ model ImportRow {
   status        ImportRowStatus @default(PENDING)
   data          Json
   error         String?
+  original      Json?
   credentialId  String?         @map("credential_id") @db.Uuid
   createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
 

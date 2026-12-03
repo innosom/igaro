@@ -546,6 +546,19 @@ describe.skipIf(!url)('internal import endpoints and worker consumer (needs Post
     expect((await rowStates(batchId))[0]!.status).toBe('PENDING');
   });
 
+  it('a SKIPPED row is never processed or issued, even when the worker asks for it', async () => {
+    const batchId = await intake(csvOf('Skip Me,sk-1,,STUDENT_ID,Maths,'), [{ name: 'sk-1.jpg', data: JPEG() }]);
+    await ownerQuery(`UPDATE import_rows SET status = 'SKIPPED', data = '{}'::jsonb, error = 'Skipped at intake' WHERE batch_id = $1`, [batchId]);
+    expect((await post(`${batchId}/start`, { institutionId: INST_A })).statusCode).toBe(200);
+    const creds = await count('credentials');
+    const r = await post(`${batchId}/rows/1`, { institutionId: INST_A });
+    expect([r.statusCode, body(r).error.code]).toEqual([409, 'ROW_NOT_PENDING']);
+    expect((await rowStates(batchId)).map((x) => [x.status, x.error, x.credential_id])).toEqual([['SKIPPED', 'Skipped at intake', null]]);
+    expect(await count('credentials')).toBe(creds);
+    expect((await ownerQuery(`SELECT 1 FROM credential_holders WHERE external_id = 'sk-1'`)).rowCount).toBe(0);
+    expect((await post(`${batchId}/finish`, { institutionId: INST_A, outcome: 'complete' })).statusCode).toBe(200);
+  });
+
   it('is tenant-scoped: another institution id gets 404 for every call and nothing changes', async () => {
     const batchId = await intake(csvOf('Tenant One,x-1,,STUDENT_ID,Maths,'), [{ name: 'x-1.jpg', data: JPEG() }]);
     const before = await batchRow(batchId);

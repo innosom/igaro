@@ -28,6 +28,8 @@ export interface ZipLimits {
   maxEntries: number;
   maxEntryBytes: number;
   maxTotalBytes: number;
+  /** Allow `dir/file` paths (xlsx packages, T-086). Still refuses empty, `.`/`..` segments, backslashes and control characters. */
+  nested?: boolean;
 }
 
 export interface ZipEntry {
@@ -46,14 +48,25 @@ const invalid = () => new ZipError('ZIP_INVALID', 'The photo archive is not a va
 // eslint-disable-next-line no-control-regex
 const BAD_NAME = /[\u0000-\u001f\u007f-\u009f/\\]|\p{Cf}/u;
 
-function decodeName(raw: Buffer, utf8: boolean): string {
+// eslint-disable-next-line no-control-regex
+const BAD_NESTED_CHARS = /[\u0000-\u001f\u007f-\u009f\\]|\p{Cf}/u;
+
+function decodeName(raw: Buffer, utf8: boolean, nested: boolean): string {
   let s: string;
   try {
     s = utf8 ? new TextDecoder('utf-8', { fatal: true }).decode(raw) : raw.toString('latin1');
   } catch {
     throw new ZipError('ZIP_BAD_ENTRY_NAME', 'The photo archive has an invalid entry name');
   }
-  // Flat names only: no directories, separators, traversal, hidden files, control characters.
+  // Nested names (xlsx packages) may use `/` between non-empty segments that are not `.` or `..`.
+  if (nested) {
+    const badSeg = s.split('/').some((g) => g === '' || g === '.' || g === '..');
+    if (s.length < 1 || raw.length > 255 || BAD_NESTED_CHARS.test(s) || badSeg) {
+      throw new ZipError('ZIP_BAD_ENTRY_NAME', 'The archive has an invalid entry name');
+    }
+    return s.normalize('NFC');
+  }
+  // Flat names only (photo archives): no directories, separators, traversal, hidden files, control characters.
   if (s.length < 1 || raw.length > 255 || BAD_NAME.test(s) || s.startsWith('.') || s.endsWith('.')) {
     throw new ZipError('ZIP_BAD_ENTRY_NAME', 'The photo archive has an invalid entry name');
   }
@@ -107,7 +120,7 @@ export function readZip(buf: Buffer, limits: ZipLimits): ZipEntry[] {
       throw new ZipError('ZIP_UNSUPPORTED', 'ZIP64 archives are not supported');
     }
     const rawName = buf.subarray(p + 46, p + 46 + nameLen);
-    const name = decodeName(rawName, (flags & 0x800) !== 0);
+    const name = decodeName(rawName, (flags & 0x800) !== 0, limits.nested === true);
     const key = name.toLowerCase();
     if (seen.has(key)) throw new ZipError('ZIP_DUPLICATE_ENTRY', 'The photo archive has duplicate file names');
     seen.add(key);

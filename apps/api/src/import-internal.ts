@@ -193,7 +193,7 @@ export function registerInternalImport(app: FastifyInstance, o: InternalImportOp
         }
         const rows = await c.query<{ row_number: number; status: string; external_id: string; photo: string }>(
           `SELECT row_number, status::text AS status, data ->> 'externalId' AS external_id, data ->> 'photo' AS photo
-             FROM import_rows WHERE batch_id = $1 AND institution_id = app_institution_id() ORDER BY row_number`,
+             FROM import_rows WHERE batch_id = $1 AND institution_id = app_institution_id() AND status <> 'SKIPPED' ORDER BY row_number`,
           [batchId],
         );
         const au = await c.query<{ metadata: { csvSha256?: string; photosSha256?: string } }>(
@@ -326,6 +326,8 @@ async function processRow(
       // Idempotent: a finished row is never processed twice (retries, duplicate calls).
       if (r.status === 'IMPORTED') return { outcome: 'IMPORTED', createdBy };
       if (r.status === 'ERROR') return { outcome: 'ERROR', ...(r.error ? { code: r.error } : {}), createdBy };
+      // Only PENDING rows are issued: a SKIPPED row (refused at intake) must never be processed.
+      if (r.status !== 'PENDING') throw new AppError(409, 'ROW_NOT_PENDING', 'This row is not waiting to be imported');
       if (batch.status !== 'PROCESSING') throw new AppError(409, 'BATCH_NOT_PROCESSING', 'The batch is not being processed');
       // Photo input is only valid for rows that declared a ZIP photo at intake.
       if ((photo || (fail && fail.startsWith('PHOTO_'))) && r.data.photo !== 'zip') {
@@ -421,7 +423,7 @@ async function processRow(
         },
       );
       await c.query(
-        `UPDATE import_rows SET status = 'IMPORTED', error = NULL, credential_id = $3
+        `UPDATE import_rows SET status = 'IMPORTED', error = NULL, original = NULL, credential_id = $3
           WHERE id = $1 AND institution_id = app_institution_id() AND batch_id = $2`,
         [r.id, batchId, issued.id],
       );
@@ -438,7 +440,7 @@ async function processRow(
     // A 404 after the row was found means its credential type is gone: a row problem, not a missing row.
     if (e instanceof NotFoundError && rowLoaded) return markError('CREDENTIAL_TYPE_NOT_FOUND');
     if (e instanceof AppError && e.statusCode >= 400 && e.statusCode < 500 && e.statusCode !== 404 && e.statusCode !== 429) {
-      if (e.code === 'BATCH_NOT_PROCESSING') throw e;
+      if (e.code === 'BATCH_NOT_PROCESSING' || e.code === 'ROW_NOT_PENDING') throw e;
       return markError(e.code);
     }
     throw e;

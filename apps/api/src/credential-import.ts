@@ -26,6 +26,9 @@ export interface ImportLimits {
   maxCellChars: number;
   /** Batches PENDING/PROCESSING (created in the last 24 h) allowed at once per institution. */
   maxActiveBatches: number;
+  /** .xlsx (T-086, ADR 0060): cap on the TOTAL uncompressed size of the workbook package, and on its number of parts. */
+  maxXlsxUncompressedBytes: number;
+  maxXlsxEntries: number;
 }
 
 export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
@@ -38,6 +41,8 @@ export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
   maxColumns: 40,
   maxCellChars: 1000,
   maxActiveBatches: 3,
+  maxXlsxUncompressedBytes: 20 * 1024 * 1024,
+  maxXlsxEntries: 100,
 };
 
 export interface ImportRateLimit {
@@ -58,8 +63,15 @@ export interface RowError {
   code: string;
   message: string;
 }
+/** READY = will be imported; NO_PHOTO = only the photo is missing; ERROR = something in the row needs fixing. */
+export type RowStatus = 'READY' | 'ERROR' | 'NO_PHOTO';
 export interface RowResult {
   row: number;
+  /** The row number as the admin sees it in the spreadsheet (the header is line 1). */
+  line: number;
+  status: RowStatus;
+  /** The ZIP file the row's photo was matched to, when it was. */
+  photoFile?: string | null;
   ok: boolean;
   holderExists: boolean;
   errors: RowError[];
@@ -88,11 +100,22 @@ export interface GroupCount {
   /** False = the group does not exist yet and createMissingGroups will create it. */
   exists: boolean;
 }
+export interface ColumnWarning {
+  code: string;
+  /** The heading as written in the file. */
+  column?: string;
+  message: string;
+}
 export interface Preview {
   dryRun: boolean;
   totalRows: number;
+  /** Rows that are READY. */
   validRows: number;
+  /** Rows that are not READY (ERROR + NO_PHOTO): importing "all" is refused while this is above 0. */
   errorRows: number;
+  counts: { rows: number; ready: number; needFixing: number; missingPhoto: number };
+  warnings: ColumnWarning[];
+  rowsToImport?: 'all' | 'ready';
   photos: { provided: number; matched: number; unmatched: number };
   /** Valid rows per resulting group, in order of first appearance. */
   groups: GroupCount[];
@@ -113,6 +136,7 @@ export interface TypeInfo {
 export interface ExistingHolder {
   fullName: string;
   hasPhoto: boolean;
+  archived?: boolean;
   /** Name of the holder's current group. */
   groupName?: string | null;
 }
@@ -126,6 +150,103 @@ export const fileError =(code: string, message: string, status = 400) => new App
 
 const nfc = (s: string) => s.normalize('NFC');
 
+export interface ValidateOptions {
+  /** Credential type code applied to rows with no type of their own (the import form's type picker). */
+  defaultType?: string;
+  /** Lower-cased-NFC photo key -> the ZIP entry's own file name, for the preview. */
+  photoFiles?: ReadonlyMap<string, string>;
+  /** False when no photo ZIP was uploaded (only changes the wording of the missing-photo message). */
+  zipProvided?: boolean;
+  /** `${recordIndex}:${columnIndex}` of spreadsheet cells that hold a formula: each affected row is an error. */
+  formulas?: ReadonlySet<string>;
+}
+
+// The example row in the downloadable template starts its Full name with this; it is refused if left in the file.
+export const EXAMPLE_PREFIX = 'Example: ';
+const EXAMPLE_NAME = /^example:\s/i;
+
+/** Plain-language replacements for the error text of shared parsers. */
+const PLAIN: Record<string, string> = {
+  INVALID_EMAIL: 'Email is not valid',
+  INVALID_FULL_NAME: 'Full name is required (1-200 characters)',
+  INVALID_EXTERNAL_ID: 'External ID must be 1-100 characters',
+  INVALID_GROUP_NAME: 'Group name is not valid',
+};
+const COLUMN_LABEL: Record<string, string> = {
+  fullName: 'Full name',
+  externalId: 'External ID',
+  email: 'Email',
+  credentialType: 'Credential type',
+  expiresAt: 'Expiry date',
+  group: 'Group',
+};
+
+/** An expiry as a UTC ISO timestamp: accepts YYYY-MM-DD (read as midnight UTC, the format spreadsheets give) or the API's full form. */
+export function parseExpiry(v: string): string | undefined {
+  if (isIsoSeconds(v)) return v;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return undefined;
+  const iso = `${v}T00:00:00Z`;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) return undefined;
+  return iso;
+}
+
+/** Case-, space-, underscore- and hyphen-insensitive form of a heading. */
+export const normaliseHeading = (h: string): string => h.normalize('NFC').toLowerCase().replace(/[\s_\-\u00a0]+/g, '');
+
+const STANDARD_HEADINGS: Record<string, string[]> = {
+  fullName: ['fullName', 'Full name'],
+  externalId: ['externalId', 'External ID'],
+  email: ['email', 'Email'],
+  credentialType: ['credentialType', 'Credential type'],
+  expiresAt: ['expiresAt', 'Expiry date', 'Expires at'],
+  group: ['group', 'Group'],
+};
+
+/**
+ * Map each heading of the file to a canonical column (a core column name or an attribute key; '' = ignored column).
+ * Matching ignores case, spaces, underscores and hyphens, on attribute labels or keys and on the standard columns.
+ * Unknown headings become a warning (the column is ignored); a repeated column or a missing required column is a file error.
+ */
+export function resolveHeader(
+  rawHeader: readonly string[],
+  types: readonly TypeInfo[],
+  hasDefaultType: boolean,
+): { columns: string[]; warnings: ColumnWarning[] } {
+  const lookup = new Map<string, string>();
+  const add = (heading: string, canonical: string) => {
+    const k = normaliseHeading(heading);
+    if (k !== '' && !lookup.has(k)) lookup.set(k, canonical);
+  };
+  for (const [canonical, names] of Object.entries(STANDARD_HEADINGS)) for (const n of names) add(n, canonical);
+  for (const t of types) for (const d of t.defs) add(d.key, d.key);
+  for (const t of types) for (const d of t.defs) add(d.label, d.key);
+
+  const columns: string[] = [];
+  const warnings: ColumnWarning[] = [];
+  const seen = new Set<string>();
+  for (const [i, raw] of rawHeader.entries()) {
+    const h = raw.trim();
+    if (h === '') {
+      columns.push('');
+      continue;
+    }
+    const canonical = lookup.get(normaliseHeading(h));
+    if (canonical === undefined) {
+      columns.push('');
+      warnings.push({ code: 'UNKNOWN_COLUMN', column: h.slice(0, 100), message: `Column ${i + 1} "${h.slice(0, 100)}" is not recognised and will be ignored` });
+      continue;
+    }
+    if (seen.has(canonical)) throw fileError('DUPLICATE_COLUMN', `The file has the column "${COLUMN_LABEL[canonical] ?? canonical}" more than once`);
+    seen.add(canonical);
+    columns.push(canonical);
+  }
+  const missing = REQUIRED_COLUMNS.filter((r) => !seen.has(r) && !(r === 'credentialType' && hasDefaultType)).map((r) => COLUMN_LABEL[r]!);
+  if (missing.length > 0) throw fileError('MISSING_COLUMN', `The file is missing required column(s): ${missing.join(', ')}`);
+  return { columns, warnings };
+}
+
 /** Validate parsed CSV records. Pure apart from its inputs; unit-testable. Never throws for row problems. */
 export function validateRows(
   records: string[][],
@@ -134,20 +255,18 @@ export function validateRows(
   photoNames: ReadonlySet<string>,
   photoValid: ReadonlyMap<string, boolean>,
   groupOpts: GroupOptions = { existing: new Map(), createMissing: false },
-): { results: RowResult[]; data: (ImportRowData | null)[]; matched: Set<string>; groups: GroupCount[]; noGroupRows: number } {
-  const header = records[0]!.map((h) => h.trim());
-  const attrKeys = new Set<string>();
-  for (const t of types) for (const d of t.defs) attrKeys.add(d.key);
-  const seenCols = new Set<string>();
-  for (const h of header) {
-    if (seenCols.has(h)) throw fileError('DUPLICATE_COLUMN', 'The CSV header repeats a column');
-    seenCols.add(h);
-    const known = (CORE_COLUMNS as readonly string[]).includes(h) || attrKeys.has(h);
-    if (!known) throw fileError('UNKNOWN_COLUMN', 'The CSV header has a column that is not a known field');
-  }
-  for (const r of REQUIRED_COLUMNS) {
-    if (!seenCols.has(r)) throw fileError('MISSING_COLUMN', `The CSV header must contain ${r}`);
-  }
+  opts: ValidateOptions = {},
+): {
+  results: RowResult[];
+  data: (ImportRowData | null)[];
+  matched: Set<string>;
+  groups: GroupCount[];
+  noGroupRows: number;
+  warnings: ColumnWarning[];
+} {
+  const { columns: header, warnings } = resolveHeader(records[0]!, types, opts.defaultType !== undefined);
+  const defaultTypeDef = opts.defaultType === undefined ? undefined : types.find((t) => t.code === opts.defaultType);
+  if (opts.defaultType !== undefined && !defaultTypeDef) throw fileError('UNKNOWN_CREDENTIAL_TYPE', 'Unknown credential type');
   const col = (cells: string[], name: string): string | undefined => {
     const i = header.indexOf(name);
     return i < 0 ? undefined : cells[i];
@@ -155,7 +274,7 @@ export function validateRows(
 
   const results: RowResult[] = [];
   const data: (ImportRowData | null)[] = [];
-  const seenExternal = new Set<string>();
+  const seenExternal = new Map<string, number>();
   const matched = new Set<string>();
   // Groups the file asks for that do not exist yet (lower-cased -> first spelling), and the per-group tally of valid rows.
   const newGroups = new Map<string, string>();
@@ -166,30 +285,47 @@ export function validateRows(
     const cells = records[n]!;
     const errors: RowError[] = [];
     const fail = (code: string, message: string, column?: string) => errors.push({ ...(column ? { column } : {}), code, message });
+    const label = (column: string): string =>
+      COLUMN_LABEL[column] ?? types.flatMap((t) => t.defs).find((d) => d.key === column)?.label ?? column;
     const safe = <T>(column: string, fn: () => T): T | undefined => {
       try {
         return fn();
       } catch (e) {
-        if (e instanceof AppError) fail(e.code, e.message, column);
-        else fail('INVALID_VALUE', 'Invalid value', column);
+        if (e instanceof AppError) fail(e.code, PLAIN[e.code] ?? e.message, column);
+        else fail('INVALID_VALUE', `${label(column)} is not valid`, column);
         return undefined;
       }
     };
     const noFormula = (column: string, v: string): boolean => {
       if (FORMULA_START.test(v) || FORMULA_START.test(v.trimStart())) {
-        fail('FORMULA_PREFIX', 'Text must not start with = + - @ or a control character', column);
+      fail('FORMULA_PREFIX', `${label(column)} must not start with = + - @ or a control character`, column);
         return false;
       }
       return true;
     };
 
     if (cells.length !== header.length) {
-      results.push({ row: n, ok: false, holderExists: false, errors: [{ code: 'COLUMN_COUNT', message: 'The row has the wrong number of columns' }] });
+      results.push({
+        row: n,
+        line: n + 1,
+        status: 'ERROR',
+        ok: false,
+        holderExists: false,
+        errors: [{ code: 'COLUMN_COUNT', message: 'The row has the wrong number of columns' }],
+      });
       data.push(null);
       continue;
     }
 
+    let formulaFound = false;
+    for (const [i, h] of header.entries()) {
+      if (opts.formulas?.has(`${n}:${i}`) && !formulaFound) {
+        formulaFound = true;
+        fail('FORMULA_NOT_ALLOWED', 'Formulas are not allowed, paste values', h === '' ? undefined : h);
+      }
+    }
     const rawName = col(cells, 'fullName') ?? '';
+    if (EXAMPLE_NAME.test(rawName.trim())) fail('EXAMPLE_ROW', 'This is the example row: delete it or replace it with a real person', 'fullName');
     const rawExt = col(cells, 'externalId') ?? '';
     const rawEmail = (col(cells, 'email') ?? '').trim();
     const rawType = (col(cells, 'credentialType') ?? '').trim();
@@ -199,30 +335,36 @@ export function validateRows(
       ? safe('fullName', () => parseHolderBody({ fullName: rawName }, 'patch').fullName!)
       : undefined;
     let externalId: string | undefined;
-    if (rawExt.trim() === '') fail('INVALID_EXTERNAL_ID', 'External id is required', 'externalId');
+    if (rawExt.trim() === '') fail('INVALID_EXTERNAL_ID', 'External ID is required', 'externalId');
     else if (noFormula('externalId', rawExt)) {
       externalId = safe('externalId', () => parseHolderBody({ externalId: rawExt }, 'patch').externalId ?? undefined);
     }
     const email = rawEmail === '' ? null : safe('email', () => parseHolderBody({ email: rawEmail }, 'patch').email ?? null);
 
     if (externalId !== undefined) {
-      if (seenExternal.has(externalId)) fail('DUPLICATE_EXTERNAL_ID', 'This external id appears earlier in the file', 'externalId');
-      seenExternal.add(externalId);
+      const first = seenExternal.get(externalId);
+      if (first !== undefined) fail('DUPLICATE_EXTERNAL_ID', `Same ID as row ${first + 1}`, 'externalId');
+      else seenExternal.set(externalId, n);
     }
 
-    const type = rawType === '' ? undefined : types.find((t) => (isUuid(rawType) ? t.id === rawType.toLowerCase() : t.code === rawType));
-    if (!type) fail('UNKNOWN_CREDENTIAL_TYPE', 'Unknown credential type', 'credentialType');
+    const type =
+      rawType === ''
+        ? defaultTypeDef
+        : types.find((t) => (isUuid(rawType) ? t.id === rawType.toLowerCase() : t.code === rawType));
+    if (!type) {
+      fail('UNKNOWN_CREDENTIAL_TYPE', rawType === '' ? 'Credential type is required' : 'Unknown credential type', 'credentialType');
+    }
 
     let attributes: Record<string, string> | undefined;
     if (type) {
       const supplied: Record<string, unknown> = {};
       for (const [i, h] of header.entries()) {
-        if ((CORE_COLUMNS as readonly string[]).includes(h)) continue;
+        if (h === '' || (CORE_COLUMNS as readonly string[]).includes(h)) continue;
         const v = cells[i] ?? '';
         if (v.trim() === '') continue;
         const def = type.defs.find((d) => d.key === h);
         if (!def) {
-          fail('UNKNOWN_ATTRIBUTE', 'This column does not belong to the credential type', h);
+          fail('UNKNOWN_ATTRIBUTE', `${label(h)} does not belong to the credential type`, h);
           continue;
         }
         if (def.type === 'string' && !noFormula(h, v)) continue;
@@ -232,7 +374,8 @@ export function validateRows(
         try {
           attributes = buildAttributes(type.schema, supplied);
         } catch (e) {
-          if (e instanceof AppError) fail(e.code, e.message);
+          // "Attribute program is required" -> "Programme is required": show the label the admin sees in the file.
+          if (e instanceof AppError) fail(e.code, e.message.replace(/^Attribute ([\w-]+)/, (_m, k: string) => label(k)));
           else fail('INVALID_ATTRIBUTES', 'Invalid attributes');
         }
       }
@@ -240,8 +383,9 @@ export function validateRows(
 
     let expiresAt: string | undefined;
     if (rawExpires !== '') {
-      if (isIsoSeconds(rawExpires) && Date.parse(rawExpires) > Date.now()) expiresAt = rawExpires;
-      else fail('INVALID_EXPIRES_AT', 'expiresAt must be a future UTC timestamp like 2027-01-31T00:00:00Z', 'expiresAt');
+      const iso = parseExpiry(rawExpires);
+      if (iso !== undefined && Date.parse(iso) > Date.now()) expiresAt = iso;
+      else fail('INVALID_EXPIRES_AT', 'Expiry date must be a future date like 2027-01-31', 'expiresAt');
     }
 
     // Group (T-083): must match an existing group case-insensitively, or be created when the import allows it.
@@ -270,24 +414,36 @@ export function validateRows(
 
     // Existing holder: reused by external id. A different name is refused rather than silently kept or overwritten.
     const existing = externalId === undefined ? undefined : holders.get(externalId);
+    if (existing?.archived) fail('HOLDER_ARCHIVED', 'Holder is archived', 'externalId');
     if (existing && fullName !== undefined && nfc(existing.fullName) !== nfc(fullName)) {
       fail('HOLDER_NAME_MISMATCH', 'A holder with this external id already exists under a different name', 'externalId');
     }
     let photo: 'zip' | 'holder' | undefined;
+    let photoFile: string | null = null;
     if (externalId !== undefined) {
       const key = nfc(externalId);
       if (photoNames.has(key)) {
         matched.add(key);
+        photoFile = opts.photoFiles?.get(key) ?? null;
         if (photoValid.get(key) === true) photo = 'zip';
-        else fail('PHOTO_INVALID', 'The photo is not a valid JPEG image', 'externalId');
+        else fail('PHOTO_INVALID', `The photo ${photoFile ?? 'file'} is not a valid JPEG image`, 'externalId');
       } else if (existing?.hasPhoto) photo = 'holder';
-      else fail('PHOTO_REQUIRED', 'No photo in the archive for this external id and the holder has none', 'externalId');
+      else {
+        fail(
+          'PHOTO_REQUIRED',
+          opts.zipProvided === false
+            ? `No photo: ${externalId}.jpg was not uploaded (add a ZIP with the photos)`
+            : `No photo: ${externalId}.jpg is not in the ZIP`,
+          'externalId',
+        );
+      }
     }
 
     const ok = errors.length === 0;
     // Where the holder ends up: the file's group, else the group the holder already has (it keeps it), else the type's default.
     const resultGroup = groupName ?? existing?.groupName ?? type?.defaultGroup ?? null;
-    results.push({ row: n, ok, holderExists: existing !== undefined, errors, group: resultGroup });
+    const status: RowStatus = ok ? 'READY' : errors.every((e) => e.code === 'PHOTO_REQUIRED') ? 'NO_PHOTO' : 'ERROR';
+    results.push({ row: n, line: n + 1, status, photoFile, ok, holderExists: existing !== undefined, errors, group: resultGroup });
     if (ok) {
       if (resultGroup === null) noGroupRows += 1;
       else {
@@ -309,6 +465,6 @@ export function validateRows(
       });
     } else data.push(null);
   }
-  return { results, data, matched, groups: [...tally.values()], noGroupRows };
+  return { results, data, matched, groups: [...tally.values()], noGroupRows, warnings };
 }
 

@@ -178,6 +178,7 @@ describe.skipIf(!url)('credential import (needs Postgres)', () => {
       storage,
       importBatch: queue,
       importLimits: { maxRows: 5, maxZipEntries: 4, maxPhotoBytes: 5000, maxZipUncompressedBytes: 8000, maxCsvBytes: 4000 },
+      importRateLimit: { max: 200, windowSeconds: 3600 },
       logStream,
     });
     pa = await loginAs(app, 'pa@example.test');
@@ -369,7 +370,10 @@ describe.skipIf(!url)('credential import (needs Postgres)', () => {
     expect(body(await send(a, [{ name: 'photos', filename: 'p.zip', data: makeZip([]) }], '?dryRun=true')).error.code).toBe('CSV_REQUIRED');
     expect(body(await send(a, [csvPart('')], '?dryRun=true')).error.code).toBe('CSV_REQUIRED');
     expect(body(await send(a, [csvPart(HEADER + '\n')], '?dryRun=true')).error.code).toBe('CSV_EMPTY');
-    expect(body(await send(a, [csvPart('fullName,externalId,evil\nA,b,c\n')], '?dryRun=true')).error.code).toBe('UNKNOWN_COLUMN');
+    // An unknown column is a warning (T-086), no longer a file error; the required columns are still checked.
+    expect(body(await send(a, [csvPart('fullName,externalId,evil\nA,b,c\n')], '?dryRun=true')).error.code).toBe('MISSING_COLUMN');
+    const warned = body(await send(a, [csvPart('fullName,externalId,credentialType,evil\nA,b,STUDENT_ID,c\n')], '?dryRun=true'));
+    expect(warned.warnings).toEqual([expect.objectContaining({ code: 'UNKNOWN_COLUMN', column: 'evil' })]);
     expect(body(await send(a, [csvPart('fullName,externalId\nA,b\n')], '?dryRun=true')).error.code).toBe('MISSING_COLUMN');
     expect(body(await send(a, [csvPart('fullName,fullName,externalId,credentialType\nA,A,b,c\n')], '?dryRun=true')).error.code).toBe('DUPLICATE_COLUMN');
     expect(body(await send(a, [csvPart('fullName,externalId,credentialType\n"A,b\n')], '?dryRun=true')).error.code).toBe('CSV_MALFORMED');
@@ -389,8 +393,11 @@ describe.skipIf(!url)('credential import (needs Postgres)', () => {
 
   it('another institution sees only its own types: type codes are not shared', async () => {
     const res = await send(b, [csvPart(csvOf(good('b-1')))], '?dryRun=true');
-    expect(res.statusCode).toBe(400); // inst B has no attribute "program": the column is unknown to it
-    expect(body(res).error.code).toBe('UNKNOWN_COLUMN');
+    // Inst B has no type STUDENT_ID and no attribute "program": every row fails and the column is only a warning.
+    expect(res.statusCode).toBe(200);
+    expect(body(res).warnings.map((w: { code: string }) => w.code)).toEqual(['UNKNOWN_COLUMN']);
+    expect(body(res).rows[0].errors.map((e: { code: string }) => e.code)).toContain('UNKNOWN_CREDENTIAL_TYPE');
+    expect(body(res).validRows).toBe(0);
   });
 
   it('storage failure leaves nothing behind; a failed enqueue marks the batch FAILED (503)', async () => {
