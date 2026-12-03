@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   canStartImport,
+  groupCountLines,
+  importQuery,
+  previewTableRows,
+  unknownGroupHint,
   countPhotoRequired,
   photoZipHint,
   isTerminalStatus,
@@ -93,5 +97,46 @@ describe('photo required summary', () => {
     expect(photoZipHint(withErr, true)).toBeUndefined();
     expect(photoZipHint(null, false)).toBeUndefined();
     expect(photoZipHint(preview(), false)).toBeUndefined();
+  });
+});
+
+describe('import groups (T-084)', () => {
+  const withGroups = preview({
+    errorRows: 1,
+    groups: [
+      { name: 'Students', rows: 3, exists: true },
+      { name: 'Alumni', rows: 1, exists: false },
+    ],
+    noGroupRows: 2,
+    rows: [
+      { row: 2, ok: true, holderExists: true, group: 'Students', errors: [] },
+      { row: 3, ok: false, holderExists: false, group: null, errors: [{ column: 'group', code: 'UNKNOWN_GROUP', message: 'Unknown group: X' }] },
+    ],
+  });
+  it('builds the query for dry run and real run', () => {
+    expect(importQuery({ dryRun: true, createMissingGroups: false })).toBe('?dryRun=true');
+    expect(importQuery({ dryRun: true, createMissingGroups: true })).toBe('?dryRun=true&createMissingGroups=true');
+    expect(importQuery({ dryRun: false, createMissingGroups: true })).toBe('?createMissingGroups=true');
+    expect(importQuery({ dryRun: false, createMissingGroups: false })).toBe('');
+  });
+  it('lists per-group counts, marking groups that will be created', () => {
+    expect(groupCountLines(withGroups)).toEqual([
+      { label: 'Students', rows: 3, willCreate: false },
+      { label: 'Alumni', rows: 1, willCreate: true },
+      { label: 'No group', rows: 2, willCreate: false },
+    ]);
+    expect(groupCountLines(preview())).toEqual([]);
+  });
+  it('hints about unknown groups only while the option is off', () => {
+    expect(unknownGroupHint(withGroups, false)).toMatch(/1 row\(s\).*Create missing groups/);
+    expect(unknownGroupHint(withGroups, true)).toBeUndefined();
+    expect(unknownGroupHint(preview(), false)).toBeUndefined();
+  });
+  it('maps rows for the preview table with the group column', () => {
+    expect(previewTableRows(withGroups)).toEqual([
+      { row: 2, ok: true, holder: 'Existing', group: 'Students', problems: 0 },
+      { row: 3, ok: false, holder: 'New', group: '', problems: 1 },
+    ]);
+    expect(previewTableRows(withGroups, 1)).toHaveLength(1);
   });
 });

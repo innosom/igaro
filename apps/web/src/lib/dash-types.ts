@@ -31,8 +31,46 @@ export interface Holder {
   hasPhoto: boolean;
   photoSha256: string | null;
   credentialCount: number;
+  /** T-082: the institution's own grouping; never on a card or public page. */
+  groupId?: string | null;
+  group?: GroupRef | null;
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface GroupRef {
+  id: string;
+  name: string;
+  colour: string;
+}
+
+export interface HolderGroup extends GroupRef {
+  sortOrder: number;
+  holderCount: number;
+  createdAt: string;
+}
+
+export interface HolderProfile extends Holder {
+  photoUrl?: string;
+  credentials: {
+    id: string;
+    credentialNumber: string;
+    type: { code: string; name: string };
+    status: string;
+    storedStatus: string;
+    issuedAt: string | null;
+    expiresAt: string | null;
+    supersededBy: string | null;
+  }[];
+  history: {
+    at: string;
+    action: string;
+    targetType: string | null;
+    targetId: string | null;
+    actorName: string | null;
+    details: Record<string, unknown> | null;
+  }[];
 }
 
 export interface CredentialType {
@@ -42,6 +80,7 @@ export interface CredentialType {
   kind: 'ID_CARD' | 'CERTIFICATE';
   attributes: AttributeDef[];
   defaultValidityDays: number | null;
+  defaultGroupId?: string | null;
   credentialCount: number;
 }
 

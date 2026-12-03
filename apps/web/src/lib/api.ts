@@ -101,6 +101,8 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body) as Promise<T>,
     put: <T>(path: string, body: unknown) => request<T>('PUT', path, body) as Promise<T>,
     del: (path: string) => request<undefined>('DELETE', path).then(() => undefined),
+    /** DELETE that returns the JSON body (e.g. the holder group delete returns `holdersUngrouped`). */
+    remove: <T>(path: string) => request<T>('DELETE', path) as Promise<T>,
     /** Multipart upload; the browser sets the boundary, so no Content-Type is sent. */
     upload: <T>(path: string, form: FormData) => request<T>('POST', path, form) as Promise<T>,
     async acceptInvite(token: string, password: string, name?: string): Promise<void> {

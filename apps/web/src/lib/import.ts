@@ -16,7 +16,11 @@ export interface ImportPreview {
   validRows: number;
   errorRows: number;
   photos: { provided: boolean; matched: number; unmatched: number };
-  rows: { row: number; ok: boolean; holderExists: boolean; errors: ImportRowError[] }[];
+  /** T-083: valid rows per resulting group; `exists:false` means the group will be created. */
+  groups?: { name: string; rows: number; exists: boolean }[];
+  noGroupRows?: number;
+  createMissingGroups?: boolean;
+  rows: { row: number; ok: boolean; holderExists: boolean; group?: string | null; errors: ImportRowError[] }[];
 }
 export interface ImportBatch {
   id: string;
@@ -58,6 +62,46 @@ export function photoZipHint(preview: ImportPreview | null, zipChosen: boolean):
   const n = countPhotoRequired(preview);
   if (n === 0) return undefined;
   return `${n} row(s) are for people who have no photo yet. Choose a photos ZIP (files named externalId.jpg) and check the file again.`;
+}
+
+/** Query for the import calls. `createMissingGroups` is only sent when ticked; the dry run adds `dryRun=true`. */
+export function importQuery(o: { dryRun: boolean; createMissingGroups: boolean }): string {
+  const p: string[] = [];
+  if (o.dryRun) p.push('dryRun=true');
+  if (o.createMissingGroups) p.push('createMissingGroups=true');
+  return p.length ? `?${p.join('&')}` : '';
+}
+
+export function countUnknownGroup(preview: ImportPreview): number {
+  let n = 0;
+  for (const r of preview.rows) if (r.errors.some((e) => e.code === 'UNKNOWN_GROUP')) n++;
+  return n;
+}
+
+/** Hint under the errors when rows name a group that does not exist and the option is off. */
+export function unknownGroupHint(preview: ImportPreview | null, createMissing: boolean): string | undefined {
+  if (!preview || createMissing) return undefined;
+  const n = countUnknownGroup(preview);
+  if (n === 0) return undefined;
+  return `${n} row(s) name a group that does not exist. Fix the names, or tick "Create missing groups" and check the file again.`;
+}
+
+/** One line per group for the preview: counts of valid rows, and which groups will be created. */
+export function groupCountLines(preview: ImportPreview): { label: string; rows: number; willCreate: boolean }[] {
+  const out = (preview.groups ?? []).map((g) => ({ label: g.name, rows: g.rows, willCreate: !g.exists }));
+  if (preview.noGroupRows) out.push({ label: 'No group', rows: preview.noGroupRows, willCreate: false });
+  return out;
+}
+
+/** Preview rows for the table, capped for rendering (the full list is in the file). */
+export function previewTableRows(preview: ImportPreview, cap = 100) {
+  return preview.rows.slice(0, cap).map((r) => ({
+    row: r.row,
+    ok: r.ok,
+    holder: r.holderExists ? 'Existing' : 'New',
+    group: r.group ?? '',
+    problems: r.errors.length,
+  }));
 }
 
 /** The ZIP file may be left out; rows for people with no photo yet then fail with PHOTO_REQUIRED. */
