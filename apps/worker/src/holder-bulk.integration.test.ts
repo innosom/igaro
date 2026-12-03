@@ -47,6 +47,7 @@ describe.skipIf(!url)('holder bulk jobs via pg-boss (needs Postgres at DATABASE_
       itemCalls.push(`${job.jobId}:${holderId}`);
       return { status: 'DONE', reasonCode: null, credentialId: null, linksSent: 0, replayed: false };
     },
+    async failItem() {},
     async finish(job, failed) {
       (finished[job.jobId] ??= []).push(failed);
       return { status: failed ? 'FAILED' : 'COMPLETED', counts: { pending: 0, done: 1, skipped: 0, failed: 0 } };

@@ -6,7 +6,9 @@ import { buildAttributes, dateToIso } from '@/lib/dashboard';
 import type { CredentialType, HolderGroup } from '@/lib/dash-types';
 import {
   NEW_LINK_WARNING,
+  duplicateJobId,
   holderErrorText,
+  idempotencyHeaders,
   jobPercent,
   jobSummary,
   pollJob,
@@ -153,17 +155,28 @@ export function BulkIssueDialog(props: { holderIds: string[]; onClose: () => voi
     setError(null);
     try {
       const exp = dateToIso(expires);
-      const r = await api.post<{ jobId: string }>('/holders/bulk/issue', {
-        holderIds: props.holderIds,
-        credentialTypeCode: type.code,
-        attributes: buildAttributes(type.attributes, values).values,
-        ...(exp ? { expiresAt: exp } : {}),
-      });
+      // A fresh key per confirmed action: the server returns the same job if this exact request is sent twice.
+      const r = await api.post<{ jobId: string }>(
+        '/holders/bulk/issue',
+        {
+          holderIds: props.holderIds,
+          credentialTypeCode: type.code,
+          attributes: buildAttributes(type.attributes, values).values,
+          ...(exp ? { expiresAt: exp } : {}),
+        },
+        idempotencyHeaders(),
+      );
       setJobId(r.jobId);
       setStep('job');
     } catch (e) {
-      setError(holderErrorText(e));
-      setStep('form');
+      const existing = duplicateJobId(e);
+      if (existing) {
+        setJobId(existing); // the same work is already queued or running: show that job
+        setStep('job');
+      } else {
+        setError(holderErrorText(e));
+        setStep('form');
+      }
     } finally {
       setBusy(false);
     }
@@ -245,10 +258,12 @@ export function BulkLinksDialog(props: { holderIds: string[]; onClose: () => voi
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<{ jobId: string }>('/holders/bulk/new-links', { holderIds: props.holderIds });
+      const r = await api.post<{ jobId: string }>('/holders/bulk/new-links', { holderIds: props.holderIds }, idempotencyHeaders());
       setJobId(r.jobId);
     } catch (e) {
-      setError(holderErrorText(e));
+      const existing = duplicateJobId(e);
+      if (existing) setJobId(existing);
+      else setError(holderErrorText(e));
     } finally {
       setBusy(false);
     }

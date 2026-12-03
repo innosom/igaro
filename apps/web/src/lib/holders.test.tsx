@@ -9,7 +9,11 @@ import {
   ariaSort,
   buildTabs,
   deleteGroupText,
-  exportHref,
+  downloadExport,
+  duplicateJobId,
+  exportBody,
+  idempotencyHeaders,
+  newIdempotencyKey,
   fetchMatchingIds,
   historyLabel,
   historyReason,
@@ -58,13 +62,35 @@ describe('list query', () => {
     expect(p.get('archived')).toBe('true');
     expect(p.get('offset')).toBe('100');
   });
-  it('exports the same filters without paging', () => {
-    const href = exportHref({ ...DEFAULT_FILTERS, group: 'g1', q: 'a b' });
-    expect(href.startsWith('/api/v1/holders/export.csv?')).toBe(true);
-    expect(href).toContain('group=g1');
-    expect(href).not.toContain('limit');
-    expect(href).not.toContain('offset');
-    expect(exportHref(DEFAULT_FILTERS)).not.toContain('archived');
+  it('exports the same filters without paging, as a POST body', () => {
+    const body = exportBody({ ...DEFAULT_FILTERS, group: 'g1', q: 'a b' });
+    expect(body).toMatchObject({ group: 'g1', q: 'a b' });
+    expect(body).not.toHaveProperty('limit');
+    expect(body).not.toHaveProperty('offset');
+    expect(exportBody(DEFAULT_FILTERS)).not.toHaveProperty('archived');
+    expect(exportBody({ ...DEFAULT_FILTERS, archived: true }).archived).toBe('true');
+  });
+  it('downloads the export with a POST (fetch and blob), never a link', async () => {
+    const blob = new Blob(['x']);
+    const postForFile = vi.fn(async () => ({ blob, filename: null }));
+    const r = await downloadExport({ postForFile }, { ...DEFAULT_FILTERS, group: 'g1' });
+    expect(postForFile).toHaveBeenCalledWith('/holders/export', expect.objectContaining({ group: 'g1' }));
+    expect(r).toEqual({ blob, filename: 'holders.csv' });
+    expect((await downloadExport({ postForFile: async () => ({ blob, filename: 'a.csv' }) }, DEFAULT_FILTERS)).filename).toBe('a.csv');
+  });
+  it('makes a fresh Idempotency-Key for each confirmed bulk action and finds the job of a duplicate', () => {
+    const a = newIdempotencyKey();
+    const b = newIdempotencyKey();
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^[\x21-\x7e]{8,128}$/); // what the API accepts
+    expect(idempotencyHeaders()['Idempotency-Key']).toMatch(/^[\x21-\x7e]{8,128}$/);
+    expect(idempotencyHeaders('k')).toEqual({ 'Idempotency-Key': 'k' });
+    expect(idempotencyHeaders()['Idempotency-Key']).not.toBe(idempotencyHeaders()['Idempotency-Key']);
+    const dup = new ApiError(409, 'DUPLICATE_BULK_JOB', 'x', { error: { code: 'DUPLICATE_BULK_JOB', jobId: 'job-1' } });
+    expect(duplicateJobId(dup)).toBe('job-1');
+    expect(duplicateJobId(new ApiError(409, 'OTHER', 'x', { error: { jobId: 'job-1' } }))).toBeNull();
+    expect(duplicateJobId(new Error('x'))).toBeNull();
+    expect(holderErrorText(dup)).toMatch(/already running/);
   });
   it('flips or starts the sort and reports aria-sort', () => {
     expect(nextSort({ sort: 'name', order: 'asc' }, 'name')).toEqual({ sort: 'name', order: 'desc' });

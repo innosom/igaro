@@ -116,9 +116,42 @@ export function listQuery(f: HolderFilters, page: number, limit = PAGE_SIZE): st
   return buildQuery({ ...filterParams(f), limit, offset: Math.max(0, page) * limit });
 }
 
-/** Same filters and sort, no paging (the export endpoint rejects limit/offset). */
-export function exportHref(f: HolderFilters): string {
-  return `/api/v1/holders/export.csv${buildQuery(filterParams(f))}`;
+/** Same filters and sort, no paging (the export endpoint rejects limit/offset), as the JSON body of POST /holders/export. */
+export function exportBody(f: HolderFilters): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(filterParams(f))) if (v !== undefined && v !== '') out[k] = v;
+  return out;
+}
+
+/**
+ * The export is a POST (it is audit-logged and counts against a quota), so it is downloaded with fetch and a blob
+ * rather than a link. Returns the CSV and its file name.
+ */
+export async function downloadExport(
+  client: { postForFile: (path: string, body: unknown) => Promise<{ blob: Blob; filename: string | null }> },
+  f: HolderFilters,
+): Promise<{ blob: Blob; filename: string }> {
+  const r = await client.postForFile('/holders/export', exportBody(f));
+  return { blob: r.blob, filename: r.filename ?? 'holders.csv' };
+}
+
+/** A fresh Idempotency-Key for one confirmed bulk action: a retry of the same click is the same job, a new click is new. */
+export function newIdempotencyKey(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const b = new Uint8Array(16);
+  c.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** Headers for a bulk-job POST. */
+export const idempotencyHeaders = (key: string = newIdempotencyKey()): Record<string, string> => ({ 'Idempotency-Key': key });
+
+/** The id of the job that already does this work, from a 409 DUPLICATE_BULK_JOB, or null. */
+export function duplicateJobId(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.code !== 'DUPLICATE_BULK_JOB') return null;
+  const id = (err.body as { error?: { jobId?: unknown } } | undefined)?.error?.jobId;
+  return typeof id === 'string' ? id : null;
 }
 
 /** Clicking a sortable header: same column flips the order, a new column starts ascending (dates start newest first). */
@@ -259,6 +292,8 @@ const REASONS: Record<string, string> = {
   RATE_LIMITED: 'Skipped: a link was sent too recently. Try again later.',
   PARTIAL_RATE_LIMITED: 'Sent, but some credentials were skipped by the hourly limit.',
   QUEUE_UNAVAILABLE: 'The email service was not available. Try again.',
+  ITEM_REJECTED: 'The service refused this holder. Nothing was changed.',
+  HOLDER_NOT_FOUND: 'The holder could not be found.',
 };
 /** Reason codes are a fixed vocabulary; anything else is shown generically (never the raw code as trusted HTML). */
 export function reasonText(code: string | null | undefined): string {
@@ -317,6 +352,8 @@ export function bulkErrorText(code: string): string | null {
       return 'The service that sends and issues in the background is not available. Try again in a few minutes.';
     case 'DELIVERY_UNAVAILABLE':
       return 'Email delivery is not set up, so no link was sent.';
+    case 'DUPLICATE_BULK_JOB':
+      return 'The same job is already running. Showing its progress.';
     case 'DUPLICATE_GROUP_NAME':
       return 'A group with this name already exists.';
     case 'TOO_MANY_GROUPS':

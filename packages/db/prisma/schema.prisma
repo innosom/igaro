@@ -656,6 +656,8 @@ model BulkJob {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   startedAt     DateTime? @map("started_at") @db.Timestamptz(6)
   completedAt   DateTime? @map("completed_at") @db.Timestamptz(6)
+  idempotencyKeyHash String? @map("idempotency_key_hash")
+  requestHash        String? @map("request_hash")
 
   institution Institution   @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   items       BulkJobItem[]
@@ -675,6 +677,7 @@ model BulkJobItem {
   credentialId  String?   @map("credential_id") @db.Uuid
   linksSent     Int       @default(0) @map("links_sent")
   processedAt   DateTime? @map("processed_at") @db.Timestamptz(6)
+  deliveryPending Boolean @default(false) @map("delivery_pending")
 
   job BulkJob @relation(fields: [institutionId, jobId], references: [institutionId, id], onDelete: Cascade, onUpdate: Restrict)
 

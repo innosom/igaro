@@ -360,10 +360,15 @@ export class HolderGroupRepository {
         [id],
       );
       if (!cur.rows[0]) throw new NotFoundError();
-      const n = await c.query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM credential_holders WHERE group_id = $1 AND institution_id = app_institution_id()`,
+      // History (T-085 L4): one holder.group_changed entry per affected holder (archived ones too), written before the
+      // delete so each holder's history shows when and why the group went away.
+      const members = await c.query<{ id: string }>(
+        `SELECT id FROM credential_holders WHERE group_id = $1 AND institution_id = app_institution_id() ORDER BY id`,
         [id],
       );
+      const ctx = { institutionId: this.session.institutionId, actorId: this.session.userId, ipHash: this.ipHash };
+      for (const m of members.rows) await setHolderGroup(c, ctx, m.id, null, 'group_deleted');
+      const n = { rows: [{ n: members.rows.length }] };
       await c.query(`DELETE FROM holder_groups WHERE id = $1 AND institution_id = app_institution_id()`, [id]);
       const out = { id, name: cur.rows[0].name, holdersUngrouped: n.rows[0]!.n };
       await this.audit(c, 'holder_group.deleted', id, { name: out.name, holdersUngrouped: out.holdersUngrouped });
