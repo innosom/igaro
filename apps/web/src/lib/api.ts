@@ -34,12 +34,12 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   const base = (opts.baseUrl ?? '/api/v1').replace(/\/+$/, '');
   let csrfToken: string | null = null;
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T | undefined> {
+  async function send(method: string, path: string, body: unknown, extraHeaders?: Record<string, string>): Promise<Response> {
     if (opts.browserOnly && typeof window === 'undefined') {
       throw new Error('The session API client must only be used in the browser');
     }
     const doFetch =opts.fetch ?? globalThis.fetch.bind(globalThis);
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders };
     const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
     if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
     if (method !== 'GET' && method !== 'HEAD' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
@@ -57,7 +57,11 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     } catch {
       throw new ApiError(0, 'NETWORK_ERROR', NETWORK);
     }
+    return res;
+  }
 
+  async function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T | undefined> {
+    const res = await send(method, path, body, extraHeaders);
     if (res.status === 204) return undefined;
     let data: unknown;
     try {
@@ -97,7 +101,25 @@ export function createApiClient(opts: ApiClientOptions = {}) {
     },
     /** Generic same-origin calls for the dashboard. Paths are relative to /api/v1. */
     get: <T>(path: string) => request<T>('GET', path) as Promise<T>,
-    post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body) as Promise<T>,
+    post: <T>(path: string, body: unknown = {}, headers?: Record<string, string>) => request<T>('POST', path, body, headers) as Promise<T>,
+    /**
+     * POST that returns the response body as a file (for downloads that must not be a GET, e.g. the holders export).
+     * Sends the CSRF header like every other mutating call; errors are the usual ApiError.
+     */
+    async postForFile(path: string, body: unknown = {}): Promise<{ blob: Blob; filename: string | null }> {
+      const res = await send('POST', path, body);
+      if (!res.ok) {
+        let data: unknown;
+        try {
+          data = await res.json();
+        } catch {
+          data = undefined;
+        }
+        throw toApiError(res.status, data);
+      }
+      const m = /filename="?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '');
+      return { blob: await res.blob(), filename: m?.[1] ?? null };
+    },
     patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body) as Promise<T>,
     put: <T>(path: string, body: unknown) => request<T>('PUT', path, body) as Promise<T>,
     del: (path: string) => request<undefined>('DELETE', path).then(() => undefined),

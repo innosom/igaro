@@ -46,6 +46,30 @@ describe('api client', () => {
     expect(client.csrfToken).toBe('csrf-2');
   });
 
+  it('post sends extra headers (Idempotency-Key) and the CSRF header', async () => {
+    const { fetchMock, client } = setup(json(200, me), json(202, { jobId: 'j' }));
+    await client.login('a@b.co', 'pw');
+    await client.post('/holders/bulk/new-links', { holderIds: ['h'] }, { 'Idempotency-Key': 'key-12345678' });
+    const init = fetchMock.mock.calls[1]![1];
+    expect(init.headers['Idempotency-Key']).toBe('key-12345678');
+    expect(init.headers['X-CSRF-Token']).toBe('csrf-1');
+  });
+
+  it('postForFile POSTs with the CSRF header and returns the blob and file name; errors are ApiErrors', async () => {
+    const csv = new Response('a,b', { status: 200, headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="holders.csv"' } });
+    const { fetchMock, client } = setup(json(200, me), csv, json(429, { error: { code: 'RATE_LIMITED', message: 'x' } }));
+    await client.login('a@b.co', 'pw');
+    const r = await client.postForFile('/holders/export', { group: 'g' });
+    const [url, init] = fetchMock.mock.calls[1]!;
+    expect(url).toBe('/api/v1/holders/export');
+    expect(init.method).toBe('POST');
+    expect(init.headers['X-CSRF-Token']).toBe('csrf-1');
+    expect(JSON.parse(init.body)).toEqual({ group: 'g' });
+    expect(r.filename).toBe('holders.csv');
+    expect(await r.blob.text()).toBe('a,b');
+    await expect(client.postForFile('/holders/export', {})).rejects.toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+  });
+
   it('clears the CSRF token even when logout fails', async () => {
     const { client } = setup(json(200, me), json(403, { error: { code: 'CSRF_REQUIRED', message: 'x' } }));
     await client.login('a@b.co', 'pw');

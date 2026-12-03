@@ -12,14 +12,14 @@
 // shared secret). Every query runs in Db.withTenant and filters on app_institution_id(); another tenant's holder, group
 // or job is a 404. Nothing here logs or stores a token, salt or key.
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { canonicalize } from '@igaro/core';
 import type { PoolClient } from 'pg';
 import { appendAudit } from './audit.js';
-import { enqueueCardAfterCommit } from './card-endpoints.js';
-import { buildAttributes, issueInTransaction, parseIssueBody, type IssuedCredential } from './credentials.js';
+import { buildAttributes, issueInTransaction, parseIssueBody } from './credentials.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
-import { enqueueDeliveryAfterCommit, type HolderDeliveryHook } from './holder-delivery.js';
+import { usableEmail, type HolderDeliveryHook } from './holder-delivery.js';
 import { setHolderGroup, tenantScope } from './holder-groups.js';
 import type { HolderLimiters } from './holder-limits.js';
 import { prepareHolderLink, rotateHolderLink, type PreparedLink } from './holder-link.js';
@@ -76,6 +76,20 @@ export function parseBulkIssueBody(body: unknown): BulkIssueInput {
   return out;
 }
 
+/** Idempotency-Key: 8-128 visible ASCII characters. Absent is allowed (the duplicate-job guard still applies). */
+export function parseIdempotencyKey(v: unknown): string | null {
+  if (v === undefined) return null;
+  if (typeof v !== 'string' || !/^[\x21-\x7e]{8,128}$/.test(v)) throw bad('INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key must be 8-128 visible ASCII characters');
+  return v;
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+
+/** Hash of (kind, params, sorted holder set): two requests with the same hash would do the same work. */
+export function bulkRequestHash(kind: Kind, params: Record<string, unknown>, holderIds: string[]): string {
+  return sha256(canonicalize({ kind, params, holderIds: [...holderIds].sort() }));
+}
+
 const statusUrl = (id: string) => `/api/v1/holders/bulk/jobs/${id}`;
 
 interface JobRow {
@@ -98,12 +112,39 @@ async function insertJob(
   holderIds: string[],
   ipHash: string | null,
   auditExtra: Record<string, unknown>,
-): Promise<string> {
+  idempotencyKey: string | null,
+): Promise<{ jobId: string; replayed: boolean }> {
+  // One writer at a time per institution, so the duplicate check and the insert cannot interleave (a double click
+  // that raced past the browser guard sees the first job).
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`igaro.bulk_jobs:${scope.institutionId}`]);
+  const requestHash = bulkRequestHash(kind, params, holderIds);
+  const keyHash = idempotencyKey === null ? null : sha256(`${scope.institutionId}:${idempotencyKey}`);
+  if (keyHash) {
+    const prior = (
+      await c.query<{ id: string; request_hash: string | null }>(
+        `SELECT id, request_hash FROM bulk_jobs WHERE institution_id = app_institution_id() AND idempotency_key_hash = $1`,
+        [keyHash],
+      )
+    ).rows[0];
+    if (prior) {
+      if (prior.request_hash !== requestHash) throw new AppError(422, 'IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was used for a different request');
+      return { jobId: prior.id, replayed: true };
+    }
+  }
+  const dup = (
+    await c.query<{ id: string }>(
+      `SELECT id FROM bulk_jobs
+        WHERE institution_id = app_institution_id() AND request_hash = $1 AND status IN ('PENDING', 'RUNNING')
+        ORDER BY created_at LIMIT 1`,
+      [requestHash],
+    )
+  ).rows[0];
+  if (dup) throw new AppError(409, 'DUPLICATE_BULK_JOB', 'An identical job is already waiting or running', { jobId: dup.id, statusUrl: statusUrl(dup.id) });
   const id = randomUUID();
   await c.query(
-    `INSERT INTO bulk_jobs (id, institution_id, kind, params, total, created_by)
-     VALUES ($1, app_institution_id(), $2, $3::jsonb, $4, $5)`,
-    [id, kind, JSON.stringify(params), holderIds.length, scope.userId],
+    `INSERT INTO bulk_jobs (id, institution_id, kind, params, total, created_by, idempotency_key_hash, request_hash)
+     VALUES ($1, app_institution_id(), $2, $3::jsonb, $4, $5, $6, $7)`,
+    [id, kind, JSON.stringify(params), holderIds.length, scope.userId, keyHash, requestHash],
   );
   await c.query(
     `INSERT INTO bulk_job_items (job_id, institution_id, holder_id, position)
@@ -119,7 +160,7 @@ async function insertJob(
     metadata: { count: holderIds.length, ...auditExtra },
     ip: ipHash,
   });
-  return id;
+  return { jobId: id, replayed: false };
 }
 
 /** Every id must be one of this institution's holders (a foreign or unknown id fails the whole request with 404). */
@@ -167,8 +208,9 @@ export function registerHolderBulk(app: FastifyInstance, o: BulkRoutesOptions): 
     noStore(reply);
     const scope = tenantScope(req);
     const input = parseBulkIssueBody(req.body);
+    const key = parseIdempotencyKey(req.headers['idempotency-key']);
     await o.limiters.bulkJob(scope.institutionId);
-    const jobId = await o.db.withTenant(scope, async (c) => {
+    const { jobId, replayed } = await o.db.withTenant(scope, async (c) => {
       await assertInstitutionActive(c);
       const type = (
         await c.query<{ attribute_schema: unknown }>(
@@ -203,9 +245,9 @@ export function registerHolderBulk(app: FastifyInstance, o: BulkRoutesOptions): 
       return insertJob(c, scope, 'ISSUE', params, holderIds, o.hashIp?.(req.ip) ?? null, {
         credentialType: input.credentialTypeCode,
         ...(input.groupId ? { groupId: input.groupId } : {}),
-      });
+      }, key);
     });
-    await queueJob(scope, 'ISSUE', jobId);
+    if (!replayed) await queueJob(scope, 'ISSUE', jobId);
     o.log.info({ event: 'holders.bulk_issue_requested', actorId: scope.userId, institutionId: scope.institutionId, jobId }, 'bulk issue queued');
     return reply.status(202).send(await jobAccepted(scope, jobId));
   });
@@ -215,13 +257,14 @@ export function registerHolderBulk(app: FastifyInstance, o: BulkRoutesOptions): 
     const scope = tenantScope(req);
     const b = object(req.body, ['holderIds']);
     const holderIds = parseHolderIds(b.holderIds);
+    const key = parseIdempotencyKey(req.headers['idempotency-key']);
     await o.limiters.bulkJob(scope.institutionId);
-    const jobId = await o.db.withTenant(scope, async (c) => {
+    const { jobId, replayed } = await o.db.withTenant(scope, async (c) => {
       await assertInstitutionActive(c);
       await assertHolders(c, holderIds);
-      return insertJob(c, scope, 'NEW_LINKS', {}, holderIds, o.hashIp?.(req.ip) ?? null, {});
+      return insertJob(c, scope, 'NEW_LINKS', {}, holderIds, o.hashIp?.(req.ip) ?? null, {}, key);
     });
-    await queueJob(scope, 'NEW_LINKS', jobId);
+    if (!replayed) await queueJob(scope, 'NEW_LINKS', jobId);
     o.log.info({ event: 'holders.bulk_new_links_requested', actorId: scope.userId, institutionId: scope.institutionId, jobId }, 'bulk new links queued');
     return reply.status(202).send(await jobAccepted(scope, jobId));
   });
@@ -311,6 +354,8 @@ export interface InternalBulkOptions {
 
 /** Preconditions a holder can fail: recorded as SKIPPED. Anything else below 500 is recorded as FAILED. */
 const SKIP_CODES = new Set(['HOLDER_ARCHIVED', 'HOLDER_PHOTO_REQUIRED']);
+/** Fixed reason code for an item the worker could not get the API to accept (a 4xx it cannot retry). */
+export const ITEM_REJECTED = 'ITEM_REJECTED';
 
 export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulkOptions): void {
   const authenticate = internalAuthenticator(o.token, o.allowedCidrs);
@@ -347,15 +392,16 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
         if (job.status === 'PENDING') {
           await c.query(`UPDATE bulk_jobs SET status = 'RUNNING', started_at = now() WHERE id = $1 AND institution_id = app_institution_id()`, [jobId]);
         }
-        const items = await c.query<{ holder_id: string; status: ItemStatus }>(
-          `SELECT holder_id, status FROM bulk_job_items WHERE job_id = $1 AND institution_id = app_institution_id() ORDER BY position`,
+        const items = await c.query<{ holder_id: string; status: ItemStatus; delivery_pending: boolean }>(
+          `SELECT holder_id, status, delivery_pending FROM bulk_job_items WHERE job_id = $1 AND institution_id = app_institution_id() ORDER BY position`,
           [jobId],
         );
         return {
           kind: job.kind,
           status: job.status === 'PENDING' ? 'RUNNING' : job.status,
           params: job.params,
-          items: items.rows.map((x) => ({ holderId: x.holder_id, status: x.status })),
+          // deliveryPending: the item committed but its card render or holder email was never queued; call it again.
+          items: items.rows.map((x) => ({ holderId: x.holder_id, status: x.status, deliveryPending: x.delivery_pending })),
         };
       });
     });
@@ -367,35 +413,63 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
       const holderId = idParam(req, 'holderId');
       const result = await o.db.withTenant(scope, (c) => processItem(c, scope, jobId, holderId));
       // After commit only: card render and holder email (sealed token), exactly as single issuance and single link do.
-      for (const issued of result.issued) {
-        await enqueueCardAfterCommit(o.cardRender, o.log, { institutionId: scope.institutionId, credentialId: issued.id });
-        await enqueueDeliveryAfterCommit(o.delivery, o.log, scope, issued);
-      }
-      if (result.links.length > 0 && o.delivery) {
+      // The item row already says delivery_pending (written in the item's transaction), so a crash or a refusing queue
+      // here is repaired by the next call for this item (the worker lists such items again).
+      const { cards, emails } = result.outbox;
+      if (cards.length + emails.length > 0) {
         let failed = false;
-        for (const l of result.links) {
+        const attempt = async (what: string, credentialId: string, run: () => Promise<void>) => {
           try {
-            await o.delivery.queue.enqueue({ institutionId: scope.institutionId, credentialId: l.p.credentialId, to: l.p.to, holderToken: l.token });
+            await run();
           } catch (err) {
             failed = true;
             o.log.error(
-              { event: 'holder_bulk.delivery_enqueue_failed', institutionId: scope.institutionId, jobId, credentialId: l.p.credentialId, errorClass: err instanceof Error ? err.name : 'UnknownError' },
-              'holder link email could not be queued',
+              { event: 'holder_bulk.enqueue_failed', what, institutionId: scope.institutionId, jobId, credentialId, errorClass: err instanceof Error ? err.name : 'UnknownError' },
+              'bulk item job could not be queued',
             );
           }
+        };
+        for (const credentialId of cards) {
+          await attempt('card', credentialId, () => o.cardRender!.enqueue({ institutionId: scope.institutionId, credentialId }));
         }
-        if (failed) {
-          await o.db.withTenant(scope, (c) =>
-            c.query(
-              `UPDATE bulk_job_items SET status = 'FAILED', reason_code = 'QUEUE_UNAVAILABLE'
-                WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id()`,
-              [jobId, holderId],
-            ),
+        for (const e of emails) {
+          await attempt('email', e.credentialId, () =>
+            o.delivery!.queue.enqueue({ institutionId: scope.institutionId, credentialId: e.credentialId, to: e.to, holderToken: e.token }),
           );
-          return { status: 'FAILED', reasonCode: 'QUEUE_UNAVAILABLE', credentialId: null, linksSent: result.out.linksSent, replayed: false };
         }
+        if (failed) throw new AppError(503, 'QUEUE_UNAVAILABLE', 'The job queue is unavailable; the item will be retried');
+        await o.db.withTenant(scope, (c) =>
+          c.query(
+            `UPDATE bulk_job_items SET delivery_pending = false WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id()`,
+            [jobId, holderId],
+          ),
+        );
       }
       return result.out;
+    });
+
+    // The worker gives up on an item the API refused with a 4xx it cannot fix: record it FAILED with a fixed reason code
+    // so the job can complete with the other holders processed.
+    sub.post('/internal/holders/bulk/jobs/:id/items/:holderId/fail', async (req, reply) => {
+      noStore(reply);
+      const { scope } = scopeOf(req.body);
+      const jobId = idParam(req, 'id');
+      const holderId = idParam(req, 'holderId');
+      return o.db.withTenant(scope, async (c) => {
+        const job = await lockJob(c, jobId);
+        if (job.status !== 'RUNNING' && job.status !== 'PENDING') throw new AppError(409, 'JOB_FINISHED', 'This job has finished');
+        await c.query(
+          `UPDATE bulk_job_items SET status = 'FAILED', reason_code = $3, processed_at = now()
+            WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id() AND status = 'PENDING'`,
+          [jobId, holderId, ITEM_REJECTED],
+        );
+        const r = await c.query<{ status: ItemStatus; reason_code: string | null }>(
+          `SELECT status, reason_code FROM bulk_job_items WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id()`,
+          [jobId, holderId],
+        );
+        if (!r.rows[0]) throw new NotFoundError();
+        return { status: r.rows[0].status, reasonCode: r.rows[0].reason_code };
+      });
     });
 
     sub.post('/internal/holders/bulk/jobs/:id/finish', async (req, reply) => {
@@ -406,7 +480,8 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
       return o.db.withTenant(scope, async (c) => {
         const job = await lockJob(c, jobId);
         const n = await c.query<{ pending: number; done: number; skipped: number; failed: number }>(
-          `SELECT count(*) FILTER (WHERE status = 'PENDING')::int AS pending, count(*) FILTER (WHERE status = 'DONE')::int AS done,
+          // An item whose card render or email was never queued is not finished (L2), whatever its status.
+          `SELECT count(*) FILTER (WHERE status = 'PENDING' OR delivery_pending)::int AS pending, count(*) FILTER (WHERE status = 'DONE')::int AS done,
                   count(*) FILTER (WHERE status = 'SKIPPED')::int AS skipped, count(*) FILTER (WHERE status = 'FAILED')::int AS failed
              FROM bulk_job_items WHERE job_id = $1 AND institution_id = app_institution_id()`,
           [jobId],
@@ -440,39 +515,82 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
     replayed: boolean;
   }
 
-  async function record(c: PoolClient, jobId: string, holderId: string, r: Omit<ItemResult, 'replayed'>): Promise<ItemResult> {
+  /** Jobs to queue after the item's transaction commits. Emails carry the sealed one-time token. */
+  interface Outbox {
+    cards: string[];
+    emails: { credentialId: string; to: string; token: string }[];
+  }
+  const NO_OUTBOX = (): Outbox => ({ cards: [], emails: [] });
+  type ItemOutcome = { out: ItemResult; outbox: Outbox };
+
+  /**
+   * Store the item's result. When something must still be queued after commit, delivery_pending is set in the same
+   * statement, so an item is never DONE without its render and email being either queued or flagged for a re-queue.
+   */
+  async function record(c: PoolClient, jobId: string, holderId: string, r: Omit<ItemResult, 'replayed'>, outbox: Outbox = NO_OUTBOX()): Promise<ItemOutcome> {
     await c.query(
-      `UPDATE bulk_job_items SET status = $3, reason_code = $4, credential_id = $5, links_sent = $6, processed_at = now()
+      `UPDATE bulk_job_items SET status = $3, reason_code = $4, credential_id = $5, links_sent = $6, processed_at = now(), delivery_pending = $7
         WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id()`,
-      [jobId, holderId, r.status, r.reasonCode, r.credentialId, r.linksSent],
+      [jobId, holderId, r.status, r.reasonCode, r.credentialId, r.linksSent, outbox.cards.length + outbox.emails.length > 0],
     );
-    return { ...r, replayed: false };
+    return { out: { ...r, replayed: false }, outbox };
   }
 
-  async function processItem(
-    c: PoolClient,
-    scope: TenantSession,
-    jobId: string,
-    holderId: string,
-  ): Promise<{ out: ItemResult; issued: IssuedCredential[]; links: { p: PreparedLink; token: string }[] }> {
+  /**
+   * Rebuild the outbox of an item that committed but whose jobs were never queued. The earlier email never left, so the
+   * holder has not seen that link: a fresh token replaces it (the hash is the only thing stored, ADR 0002).
+   */
+  async function rebuildOutbox(c: PoolClient, ctx: { institutionId: string; actorId: string | null }, job: JobRow, credentialId: string | null, holderId: string): Promise<Outbox> {
+    const outbox = NO_OUTBOX();
+    const ids: string[] = [];
+    if (job.kind === 'ISSUE') {
+      if (credentialId) {
+        if (o.cardRender) outbox.cards.push(credentialId);
+        ids.push(credentialId);
+      }
+    } else {
+      const r = await c.query<{ id: string }>(
+        `SELECT id FROM credentials WHERE holder_id = $1 AND institution_id = app_institution_id() AND status IN ('ACTIVE', 'SUSPENDED') ORDER BY created_at, id`,
+        [holderId],
+      );
+      ids.push(...r.rows.map((x) => x.id));
+    }
+    if (o.delivery) {
+      for (const id of ids) {
+        const p = await prepareHolderLink(c, id);
+        if (typeof p === 'string') continue; // no longer linkable (archived, revoked, no email): nothing to send
+        outbox.emails.push({ credentialId: p.credentialId, to: p.to, token: await rotateHolderLink(c, ctx, p) });
+      }
+    }
+    return outbox;
+  }
+
+  async function processItem(c: PoolClient, scope: TenantSession, jobId: string, holderId: string): Promise<ItemOutcome> {
     const job = await lockJob(c, jobId);
-    const it = await c.query<{ status: ItemStatus; reason_code: string | null; credential_id: string | null; links_sent: number }>(
-      `SELECT status, reason_code, credential_id, links_sent FROM bulk_job_items
+    const it = await c.query<{ status: ItemStatus; reason_code: string | null; credential_id: string | null; links_sent: number; delivery_pending: boolean }>(
+      `SELECT status, reason_code, credential_id, links_sent, delivery_pending FROM bulk_job_items
         WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id() FOR UPDATE`,
       [jobId, holderId],
     );
     const item = it.rows[0];
     if (!item) throw new NotFoundError();
-    // Idempotent per (job, holder): a processed item answers with its stored result and does nothing.
+    const ctx = { institutionId: scope.institutionId, actorId: job.created_by, ipHash: undefined };
+    // Idempotent per (job, holder): a processed item answers with its stored result and does nothing, except that an item
+    // whose card render or email was never queued (delivery_pending) gets them queued now.
     if (item.status !== 'PENDING') {
-      return { out: { status: item.status, reasonCode: item.reason_code, credentialId: item.credential_id, linksSent: item.links_sent, replayed: true }, issued: [], links: [] };
+      const stored: ItemResult = { status: item.status, reasonCode: item.reason_code, credentialId: item.credential_id, linksSent: item.links_sent, replayed: true };
+      if (!item.delivery_pending || (job.status !== 'RUNNING' && job.status !== 'PENDING')) return { out: stored, outbox: NO_OUTBOX() };
+      const outbox = await rebuildOutbox(c, ctx, job, item.credential_id, holderId);
+      if (outbox.cards.length + outbox.emails.length === 0) {
+        await c.query(`UPDATE bulk_job_items SET delivery_pending = false WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id()`, [jobId, holderId]);
+      }
+      return { out: stored, outbox };
     }
     if (job.status !== 'RUNNING' && job.status !== 'PENDING') throw new AppError(409, 'JOB_FINISHED', 'This job has finished');
-    const ctx = { institutionId: scope.institutionId, actorId: job.created_by, ipHash: undefined };
 
     const inst = await c.query<{ status: string }>(`SELECT status FROM institutions WHERE id = app_institution_id()`);
     if (inst.rows[0]?.status !== 'ACTIVE') {
-      return { out: await record(c, jobId, holderId, { status: 'FAILED', reasonCode: 'INSTITUTION_SUSPENDED', credentialId: null, linksSent: 0 }), issued: [], links: [] };
+      return record(c, jobId, holderId, { status: 'FAILED', reasonCode: 'INSTITUTION_SUSPENDED', credentialId: null, linksSent: 0 });
     }
 
     if (job.kind === 'ISSUE') {
@@ -489,14 +607,22 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
           },
         );
         await c.query('RELEASE SAVEPOINT bulk_item');
-        return { out: await record(c, jobId, holderId, { status: 'DONE', reasonCode: null, credentialId: issued.id, linksSent: 0 }), issued: [issued], links: [] };
+        // The render and the holder email are recorded as owed in this same transaction (delivery_pending).
+        const outbox = NO_OUTBOX();
+        if (o.cardRender) outbox.cards.push(issued.id);
+        if (o.delivery) {
+          const em = await c.query<{ email: string | null }>(`SELECT email FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id()`, [holderId]);
+          const to = em.rows[0]?.email ?? null;
+          if (usableEmail(to)) outbox.emails.push({ credentialId: issued.id, to, token: issued.holderToken });
+        }
+        return await record(c, jobId, holderId, { status: 'DONE', reasonCode: null, credentialId: issued.id, linksSent: 0 }, outbox);
       } catch (e) {
         await c.query('ROLLBACK TO SAVEPOINT bulk_item');
         // 5xx (signing or key custody unavailable) is transient: leave the item PENDING so the worker retries it.
         if (!(e instanceof AppError) || e.statusCode >= 500) throw e;
         const reasonCode = e.code === 'NOT_FOUND' ? 'NOT_FOUND' : e.code;
         const status: ItemStatus = SKIP_CODES.has(e.code) ? 'SKIPPED' : 'FAILED';
-        return { out: await record(c, jobId, holderId, { status, reasonCode: reasonCode === 'HOLDER_PHOTO_REQUIRED' ? 'PHOTO_REQUIRED' : reasonCode, credentialId: null, linksSent: 0 }), issued: [], links: [] };
+        return record(c, jobId, holderId, { status, reasonCode: reasonCode === 'HOLDER_PHOTO_REQUIRED' ? 'PHOTO_REQUIRED' : reasonCode, credentialId: null, linksSent: 0 });
       }
     }
 
@@ -506,9 +632,9 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
       `SELECT archived_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id()`,
       [holderId],
     );
-    if (!h.rows[0]) throw new NotFoundError();
+    if (!h.rows[0]) return record(c, jobId, holderId, { status: 'FAILED', reasonCode: 'HOLDER_NOT_FOUND', credentialId: null, linksSent: 0 });
     if (h.rows[0].archived_at) {
-      return { out: await record(c, jobId, holderId, { status: 'SKIPPED', reasonCode: 'HOLDER_ARCHIVED', credentialId: null, linksSent: 0 }), issued: [], links: [] };
+      return record(c, jobId, holderId, { status: 'SKIPPED', reasonCode: 'HOLDER_ARCHIVED', credentialId: null, linksSent: 0 });
     }
     const creds = await c.query<{ id: string }>(
       `SELECT id FROM credentials WHERE holder_id = $1 AND institution_id = app_institution_id() AND status IN ('ACTIVE', 'SUSPENDED')
@@ -516,7 +642,7 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
       [holderId],
     );
     if (creds.rows.length === 0) {
-      return { out: await record(c, jobId, holderId, { status: 'SKIPPED', reasonCode: 'NO_ACTIVE_CREDENTIAL', credentialId: null, linksSent: 0 }), issued: [], links: [] };
+      return record(c, jobId, holderId, { status: 'SKIPPED', reasonCode: 'NO_ACTIVE_CREDENTIAL', credentialId: null, linksSent: 0 });
     }
     const links: { p: PreparedLink; token: string }[] = [];
     let rateLimited = 0;
@@ -555,13 +681,10 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
       links.push({ p, token: await rotateHolderLink(c, ctx, p) });
     }
     if (links.length > 0) {
-      return {
-        out: await record(c, jobId, holderId, { status: 'DONE', reasonCode: rateLimited > 0 ? 'PARTIAL_RATE_LIMITED' : null, credentialId: null, linksSent: links.length }),
-        issued: [],
-        links,
-      };
+      const outbox: Outbox = { cards: [], emails: links.map((l) => ({ credentialId: l.p.credentialId, to: l.p.to, token: l.token })) };
+      return record(c, jobId, holderId, { status: 'DONE', reasonCode: rateLimited > 0 ? 'PARTIAL_RATE_LIMITED' : null, credentialId: null, linksSent: links.length }, outbox);
     }
     const reasonCode = rateLimited > 0 ? 'RATE_LIMITED' : (refusal ?? 'NO_ACTIVE_CREDENTIAL');
-    return { out: await record(c, jobId, holderId, { status: 'SKIPPED', reasonCode, credentialId: null, linksSent: 0 }), issued: [], links: [] };
+    return record(c, jobId, holderId, { status: 'SKIPPED', reasonCode, credentialId: null, linksSent: 0 });
   }
 }

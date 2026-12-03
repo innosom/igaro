@@ -209,8 +209,9 @@ function parseFilter(q: Record<string, unknown>): HolderFilter {
   };
 }
 
-/** Filters only (no paging): used by GET /holders/export.csv. */
+/** Filters only (no paging): the JSON body of POST /holders/export (same names and values as the list's query string). */
 export function parseExportQuery(query: unknown): HolderFilter & { sort: HolderSort; order: 'asc' | 'desc' } {
+  if (query !== undefined && query !== null && (typeof query !== 'object' || Array.isArray(query))) throw badRequest('BAD_REQUEST', 'Invalid request');
   const q = (query ?? {}) as Record<string, unknown>;
   const known = new Set(['q', 'group', 'photo', 'credentials', 'archived', 'sort', 'order']);
   if (Object.keys(q).some((k) => !known.has(k))) throw badRequest('UNKNOWN_PROPERTY', 'Unknown query parameter');
@@ -726,11 +727,20 @@ export function registerHolders(app: FastifyInstance, o: HolderRoutesOptions): v
   });
 
   // Export of the current filter (T-082). Audit-logged inside the repository; never contains tokens.
-  app.get('/holders/export.csv', ia, async (req, reply) => {
+  // It writes an audit entry and uses quota, so it is a POST that needs the CSRF header (a GET could be triggered
+  // cross-site under SameSite=Lax). The old GET answers 405 and points here (ADR 0059).
+  app.get('/holders/export.csv', ia, async (_req, reply) => {
+    noStore(reply);
+    void reply.header('Allow', 'POST');
+    return reply.status(405).send({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST /api/v1/holders/export with the filters as a JSON body', use: 'POST /api/v1/holders/export' } });
+  });
+
+  app.post('/holders/export', ia, async (req, reply) => {
     noStore(reply);
     const scope = tenantScope(req);
+    const filters = parseExportQuery(req.body);
     await o.limiters?.exportCsv(scope.institutionId);
-    const rows = await repo(req).exportRows(parseExportQuery(req.query));
+    const rows = await repo(req).exportRows(filters);
     o.log.info({ event: 'holders.exported', actorId: scope.userId, institutionId: scope.institutionId, count: rows.length }, 'holders exported');
     void reply.header('Content-Type', 'text/csv; charset=utf-8');
     void reply.header('Content-Disposition', 'attachment; filename="holders.csv"');

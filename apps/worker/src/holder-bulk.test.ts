@@ -63,6 +63,15 @@ class FakeApi implements HolderBulkApi {
     it.reasonCode = why ?? null;
     return { status: it.status, reasonCode: it.reasonCode, credentialId: why ? null : 'c', linksSent: 0, replayed: false };
   }
+  failItemError: number | undefined;
+  async failItem(_job: unknown, holderId: string) {
+    if (this.failItemError !== undefined) throw new HolderBulkApiError(this.failItemError);
+    const it = this.items.get(holderId)!;
+    if (it.status === 'PENDING') {
+      it.status = 'FAILED';
+      it.reasonCode = 'ITEM_REJECTED';
+    }
+  }
   async finish(_job: unknown, failed: boolean) {
     this.finishes.push(failed);
     const pending = [...this.items.values()].filter((v) => v.status === 'PENDING').length;
@@ -151,11 +160,29 @@ describe('runHolderBulk', () => {
     await expect(runHolderBulk(deps(gone, { concurrency: 1 }), 'ISSUE', JOB)).resolves.toBe('skipped_finished');
     expect(gone.calls).toEqual([ids[0]]);
 
+    // T-085 L3: a refused item (4xx) is recorded FAILED with a fixed reason and the job still completes.
     const refused = new FakeApi(ids);
     refused.errors.set(ids[1]!, [404]);
-    // The refused item stays pending, so finishing is refused by the API and the job is retried (then failed).
-    await expect(runHolderBulk(deps(refused, { concurrency: 1 }), 'ISSUE', JOB)).rejects.toMatchObject({ status: 409 });
+    await expect(runHolderBulk(deps(refused, { concurrency: 1 }), 'ISSUE', JOB)).resolves.toBe('completed');
     expect(refused.calls).toEqual(ids);
+    expect(refused.items.get(ids[1]!)).toEqual({ status: 'FAILED', reasonCode: 'ITEM_REJECTED' });
+    expect(refused.items.get(ids[2]!)!.status).toBe('DONE');
+
+    // If the failure cannot be recorded, the run is retried rather than hiding the item.
+    const stuck = new FakeApi(ids);
+    stuck.errors.set(ids[1]!, [404]);
+    stuck.failItemError = 503;
+    await expect(runHolderBulk(deps(stuck, { concurrency: 1 }), 'ISSUE', JOB)).rejects.toBeInstanceOf(HolderBulkIncompleteError);
+  });
+
+  it('also calls items whose card render or email was never queued (deliveryPending)', async () => {
+    const ids = [1, 2].map(holder);
+    const api = new FakeApi(ids);
+    api.items.get(ids[0]!)!.status = 'DONE';
+    const start = api.start.bind(api);
+    api.start = async () => ({ ...(await start()), items: [{ holderId: ids[0]!, status: 'DONE' as const, deliveryPending: true }, { holderId: ids[1]!, status: 'PENDING' as const }] });
+    await expect(runHolderBulk(deps(api, { concurrency: 1 }), 'ISSUE', JOB)).resolves.toBe('completed');
+    expect(api.calls).toEqual(ids);
   });
 
   it('refuses a job queued on the wrong queue and does not start work', async () => {

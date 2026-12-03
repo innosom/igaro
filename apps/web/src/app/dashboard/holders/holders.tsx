@@ -10,7 +10,7 @@ import {
   SORT_LABEL,
   ariaSort,
   buildTabs,
-  exportHref,
+  downloadExport,
   fetchMatchingIds,
   holderErrorText,
   listQuery,
@@ -84,6 +84,26 @@ export function HoldersView() {
     setPage(0);
     setSelected(new Set());
   }
+  /** POST /holders/export, saved from a blob. Not a link: the export is audit-logged and needs the CSRF header. */
+  async function exportCsv() {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const { blob, filename } = await downloadExport(api, filters);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setActionError(holderErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   function refreshAll() {
     reload();
     groupsState.reload();
@@ -118,10 +138,10 @@ export function HoldersView() {
           New holder
         </Btn>
         <Btn onClick={() => setDialog('groups')}>Manage groups</Btn>
-        <a href={exportHref(filters)} download className={`${btnBase} ${btnKind.secondary}`}>
+        <button type="button" disabled={busy} onClick={() => void exportCsv()} className={`${btnBase} ${btnKind.secondary}`}>
           <Icon name="download" size={16} className="mr-1.5" />
           Export CSV
-        </a>
+        </button>
       </div>
 
       <div role="group" aria-label="Filter by group" className="mb-4 flex flex-wrap gap-2">

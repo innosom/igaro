@@ -220,6 +220,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
         ['PATCH', `/holder-groups/${MISSING}`, { name: 'x' }],
         ['DELETE', `/holder-groups/${MISSING}`],
         ['GET', '/holders/export.csv'],
+        ['POST', '/holders/export', {}],
         ['POST', `/holders/${MISSING}/archive`, {}],
         ['POST', `/holders/${MISSING}/unarchive`, {}],
         ['POST', `/credentials/${MISSING}/holder-link`],
@@ -608,6 +609,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       return {
         start: (j) => post(`/${j.jobId}/start`, { institutionId: j.institutionId }),
         processItem: (j, h) => post(`/${j.jobId}/items/${h}`, { institutionId: j.institutionId }),
+        failItem: async (j, h) => void (await post(`/${j.jobId}/items/${h}/fail`, { institutionId: j.institutionId })),
         finish: (j, failed) => post(`/${j.jobId}/finish`, { institutionId: j.institutionId, ...(failed ? { failed: true } : {}) }),
       };
     };
@@ -754,6 +756,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
         const api: HolderBulkApi = {
           start: () => post(`/${jobId}/start`),
           processItem: (_j, h) => post(`/${jobId}/items/${h}`),
+          failItem: async (_j, h) => void (await post(`/${jobId}/items/${h}/fail`)),
           finish: () => post(`/${jobId}/finish`),
         };
         await expect(runHolderBulk({ api, logger, concurrency: 1 }, 'NEW_LINKS', { institutionId: INST_A, jobId })).resolves.toBe('completed');
@@ -864,7 +867,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       expect(res.statusCode).toBe(202);
       expect(res.json().total).toBe(1);
       const jobId = res.json().jobId as string;
-      expect((await internal(`/${jobId}/start`, { institutionId: INST_A })).json().items).toEqual([{ holderId: h1, status: 'PENDING' }]);
+      expect((await internal(`/${jobId}/start`, { institutionId: INST_A })).json().items).toEqual([{ holderId: h1, status: 'PENDING', deliveryPending: false }]);
       const empty = await mkGroup(a, 'Bulk Empty');
       const none = await call(a, 'POST', '/holders/bulk/issue', { groupId: empty.id, credentialTypeCode: 'CERT', attributes: { program: 'x' } });
       expect(none.statusCode).toBe(400);
@@ -974,6 +977,280 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
     });
   });
 
+  // T-085 (ADR 0059): security follow-ups from the review of T-082..T-084.
+  describe('follow-ups (T-085)', () => {
+    const withKey = (c: Client, path: string, payload: unknown, key?: string) =>
+      app.inject({ method: 'POST', url: `/api/v1${path}`, headers: { ...c.headers, ...json, ...(key ? { 'idempotency-key': key } : {}) }, payload: payload as Record<string, unknown> });
+    const freshKey = () => `key-${randomBytes(8).toString('hex')}`;
+    const startItems = async (jobId: string) => (await internal(`/${jobId}/start`, { institutionId: INST_A })).json().items as { holderId: string; status: string; deliveryPending: boolean }[];
+
+    it('M1: an Idempotency-Key replays the same job, a different request with the same key is 422, only hashes are stored', async () => {
+      const h = await mkHolder(INST_A, 'M1 Holder', { email: 'm1@h.test' });
+      const key = freshKey();
+      bulkQueue.jobs.length = 0;
+      const first = await withKey(a, '/holders/bulk/new-links', { holderIds: [h] }, key);
+      expect(first.statusCode).toBe(202);
+      const again = await withKey(a, '/holders/bulk/new-links', { holderIds: [h] }, key);
+      expect(again.statusCode).toBe(202);
+      expect(again.json().jobId).toBe(first.json().jobId);
+      expect(bulkQueue.jobs).toHaveLength(1); // not queued twice
+      expect(Number((await ownerQuery(`SELECT count(*)::int AS n FROM bulk_jobs WHERE id = $1`, [first.json().jobId])).rows[0]!.n)).toBe(1);
+      const other = await mkHolder(INST_A, 'M1 Other');
+      const diff = await withKey(a, '/holders/bulk/new-links', { holderIds: [other] }, key);
+      expect(diff.statusCode).toBe(422);
+      expect(diff.json().error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+      const row = (await ownerQuery(`SELECT idempotency_key_hash, request_hash FROM bulk_jobs WHERE id = $1`, [first.json().jobId])).rows[0]!;
+      expect(row.idempotency_key_hash).toBe(sha(`${INST_A}:${key}`));
+      expect(JSON.stringify(row)).not.toContain(key);
+      // The key is scoped to the institution: the same key in another tenant is its own job.
+      const hb = await mkHolder(INST_B, 'M1 B Holder');
+      expect((await withKey(b, '/holders/bulk/new-links', { holderIds: [hb] }, key)).statusCode).toBe(202);
+      for (const bad of ['short', 'x'.repeat(129), 'has space in it']) {
+        expect((await withKey(a, '/holders/bulk/new-links', { holderIds: [h] }, bad)).json().error.code).toBe('INVALID_IDEMPOTENCY_KEY');
+      }
+    });
+
+    it('M1: an identical PENDING or RUNNING job is refused with 409 DUPLICATE_BULK_JOB and the existing job id; a finished one is not', async () => {
+      const hs = [await mkHolder(INST_A, 'M1 Dup 1', { email: 'd1@h.test' }), await mkHolder(INST_A, 'M1 Dup 2')];
+      const body = { holderIds: hs, credentialTypeCode: 'CERT', attributes: { program: 'Dup' } };
+      const first = await withKey(a, '/holders/bulk/issue', body, freshKey());
+      expect(first.statusCode).toBe(202);
+      const jobId = first.json().jobId as string;
+      // Different key, same work, holder order reversed: still the same job.
+      const dup = await withKey(a, '/holders/bulk/issue', { ...body, holderIds: [...hs].reverse() }, freshKey());
+      expect(dup.statusCode).toBe(409);
+      expect(dup.json().error).toMatchObject({ code: 'DUPLICATE_BULK_JOB', jobId });
+      // No key at all: same refusal. RUNNING counts too.
+      await internal(`/${jobId}/start`, { institutionId: INST_A });
+      expect((await withKey(a, '/holders/bulk/issue', body)).json().error).toMatchObject({ code: 'DUPLICATE_BULK_JOB', jobId });
+      // Different params or holder set: allowed.
+      expect((await withKey(a, '/holders/bulk/issue', { ...body, attributes: { program: 'Other' } })).statusCode).toBe(202);
+      expect((await withKey(a, '/holders/bulk/issue', { ...body, holderIds: [hs[0]] })).statusCode).toBe(202);
+      // Once finished, the same request is a legitimate new job.
+      await ownerQuery(`UPDATE bulk_jobs SET status = 'COMPLETED', completed_at = now() WHERE id = $1`, [jobId]);
+      expect((await withKey(a, '/holders/bulk/issue', body)).statusCode).toBe(202);
+      // new-links has the same guard.
+      const nl = await withKey(a, '/holders/bulk/new-links', { holderIds: hs });
+      expect(nl.statusCode).toBe(202);
+      expect((await withKey(a, '/holders/bulk/new-links', { holderIds: hs })).json().error).toMatchObject({ code: 'DUPLICATE_BULK_JOB', jobId: nl.json().jobId });
+      // A foreign holder in the set is still a 404, never a hint about the other tenant's jobs.
+      const hb = await mkHolder(INST_B, 'M1 B Dup');
+      expect((await withKey(a, '/holders/bulk/new-links', { holderIds: [hb] })).statusCode).toBe(404);
+    });
+
+    it('M1: concurrent identical requests create exactly one job', async () => {
+      const h = await mkHolder(INST_A, 'M1 Race', { email: 'race@h.test' });
+      const res = await Promise.all(Array.from({ length: 4 }, () => withKey(a, '/holders/bulk/new-links', { holderIds: [h] }, freshKey())));
+      expect(res.filter((r) => r.statusCode === 202)).toHaveLength(1);
+      expect(res.filter((r) => r.statusCode === 409)).toHaveLength(3);
+    });
+
+    it('L1: export is POST with the CSRF header; the old GET is 405 with a pointer and has no side effects', async () => {
+      await mkHolder(INST_A, 'L1 Holder');
+      const before = await auditCount(INST_A, 'holders.exported');
+      const get = await call(a, 'GET', '/holders/export.csv?archived=all');
+      expect(get.statusCode).toBe(405);
+      expect(get.headers.allow).toBe('POST');
+      expect(get.json().error.use).toBe('POST /api/v1/holders/export');
+      expect(get.body).not.toContain('L1 Holder');
+      const noCsrf = await app.inject({ method: 'POST', url: '/api/v1/holders/export', headers: { cookie: a.headers.cookie!, ...json }, payload: {} });
+      expect(noCsrf.statusCode).toBe(403);
+      expect(await auditCount(INST_A, 'holders.exported')).toBe(before);
+      const ok = await call(a, 'POST', '/holders/export', { q: 'L1 Holder' });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.body).toContain('L1 Holder');
+      expect(await auditCount(INST_A, 'holders.exported')).toBe(before + 1);
+      expect((await call(a, 'POST', '/holders/export', { evil: 1 })).statusCode).toBe(400);
+      expect((await call(a, 'POST', '/holders/export', [1])).statusCode).toBe(400);
+    });
+
+    it('L2: a queue failure after the item commits leaves delivery_pending, blocks completion, and the replay queues the email', async () => {
+      const h = await mkHolder(INST_A, 'L2 Links', { email: 'l2@h.test' });
+      const c = await issue(a, h);
+      const jobId = (await withKey(a, '/holders/bulk/new-links', { holderIds: [h] })).json().jobId as string;
+      await internal(`/${jobId}/start`, { institutionId: INST_A });
+      delivery.jobs.length = 0;
+      delivery.fail = true;
+      try {
+        const bad = await internal(`/${jobId}/items/${h}`, { institutionId: INST_A });
+        expect(bad.statusCode).toBe(503);
+        expect(bad.json().error.code).toBe('QUEUE_UNAVAILABLE');
+      } finally {
+        delivery.fail = false;
+      }
+      const row = (await ownerQuery(`SELECT status, delivery_pending FROM bulk_job_items WHERE job_id = $1`, [jobId])).rows[0]!;
+      expect(row).toMatchObject({ status: 'DONE', delivery_pending: true });
+      expect(await startItems(jobId)).toEqual([{ holderId: h, status: 'DONE', deliveryPending: true }]);
+      const early = await internal(`/${jobId}/finish`, { institutionId: INST_A });
+      expect(early.statusCode).toBe(409);
+      expect(early.json().error.code).toBe('JOB_NOT_FINISHED');
+      // Replay: email queued with a token whose hash is the stored one; flag cleared; the job completes.
+      const replay = await internal(`/${jobId}/items/${h}`, { institutionId: INST_A });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.json()).toMatchObject({ status: 'DONE', replayed: true });
+      expect(delivery.jobs).toHaveLength(1);
+      expect(delivery.jobs[0]).toMatchObject({ credentialId: c.id, to: 'l2@h.test' });
+      expect((await ownerQuery(`SELECT holder_token_hash FROM credentials WHERE id = $1`, [c.id])).rows[0]!.holder_token_hash).toBe(sha(delivery.jobs[0]!.holderToken));
+      expect(await startItems(jobId)).toEqual([{ holderId: h, status: 'DONE', deliveryPending: false }]);
+      // Nothing more to do on a third call.
+      await internal(`/${jobId}/items/${h}`, { institutionId: INST_A });
+      expect(delivery.jobs).toHaveLength(1);
+      expect((await internal(`/${jobId}/finish`, { institutionId: INST_A })).json().status).toBe('COMPLETED');
+      expect(logs.join('')).not.toContain(delivery.jobs[0]!.holderToken);
+    });
+
+    it('L2: a bulk issue item whose card render or email could not be queued is repaired on replay', async () => {
+      const h = await mkHolder(INST_A, 'L2 Issue', { email: 'l2i@h.test' });
+      const jobId = (await withKey(a, '/holders/bulk/issue', { holderIds: [h], credentialTypeCode: 'STUDENT_ID', attributes: { program: 'L2 Prog' } })).json().jobId as string;
+      await internal(`/${jobId}/start`, { institutionId: INST_A });
+      delivery.jobs.length = 0;
+      cards.jobs.length = 0;
+      cards.fail = true;
+      try {
+        expect((await internal(`/${jobId}/items/${h}`, { institutionId: INST_A })).statusCode).toBe(503);
+      } finally {
+        cards.fail = false;
+      }
+      expect(await credentialsOf(h)).toHaveLength(1); // the credential committed once
+      expect(Number((await ownerQuery(`SELECT count(*)::int AS n FROM bulk_job_items WHERE job_id = $1 AND delivery_pending`, [jobId])).rows[0]!.n)).toBe(1);
+      const replay = await internal(`/${jobId}/items/${h}`, { institutionId: INST_A });
+      expect(replay.statusCode).toBe(200);
+      expect(await credentialsOf(h)).toHaveLength(1); // never signed twice
+      const credId = (await credentialsOf(h))[0]!;
+      expect(cards.jobs).toContainEqual({ institutionId: INST_A, credentialId: credId });
+      expect(delivery.jobs.filter((j) => j.credentialId === credId).length).toBeGreaterThanOrEqual(1);
+      expect((await internal(`/${jobId}/finish`, { institutionId: INST_A })).json().status).toBe('COMPLETED');
+    });
+
+    it('L2: with the queues healthy the item is never left pending', async () => {
+      const h = await mkHolder(INST_A, 'L2 Healthy', { email: 'l2h@h.test' });
+      await issue(a, h);
+      const jobId = (await withKey(a, '/holders/bulk/new-links', { holderIds: [h] })).json().jobId as string;
+      await internal(`/${jobId}/start`, { institutionId: INST_A });
+      expect((await internal(`/${jobId}/items/${h}`, { institutionId: INST_A })).statusCode).toBe(200);
+      expect((await startItems(jobId))[0]!.deliveryPending).toBe(false);
+    });
+
+    const credentialsOf = async (holderId: string) =>
+      (await ownerQuery(`SELECT id FROM credentials WHERE holder_id = $1 ORDER BY created_at`, [holderId])).rows.map((r: { id: string }) => r.id);
+
+    it('L3: an item the worker cannot get accepted is recorded FAILED with a fixed reason and the job completes', async () => {
+      const ok = await mkHolder(INST_A, 'L3 Ok', { email: 'l3@h.test' });
+      const bad = await mkHolder(INST_A, 'L3 Bad');
+      await issue(a, ok);
+      const jobId = (await withKey(a, '/holders/bulk/new-links', { holderIds: [ok, bad] })).json().jobId as string;
+      await internal(`/${jobId}/start`, { institutionId: INST_A });
+      const api: HolderBulkApi = {
+        start: async (j) => (await internal(`/${j.jobId}/start`, { institutionId: j.institutionId })).json(),
+        // The API refuses `bad` with a 4xx the worker cannot retry.
+        processItem: async (j, h) => {
+          if (h === bad) throw new HolderBulkApiError(400);
+          return (await internal(`/${j.jobId}/items/${h}`, { institutionId: j.institutionId })).json();
+        },
+        failItem: async (j, h) => {
+          const r = await internal(`/${j.jobId}/items/${h}/fail`, { institutionId: j.institutionId });
+          if (r.statusCode !== 200) throw new HolderBulkApiError(r.statusCode);
+        },
+        finish: async (j, failed) => {
+          const r = await internal(`/${j.jobId}/finish`, { institutionId: j.institutionId, ...(failed ? { failed: true } : {}) });
+          if (r.statusCode !== 200) throw new HolderBulkApiError(r.statusCode);
+          return r.json();
+        },
+      };
+      const wlog = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((l) => [l, () => undefined])) as unknown as HolderBulkDeps['logger'];
+      await expect(runHolderBulk({ api, logger: wlog, concurrency: 1 }, 'NEW_LINKS', { institutionId: INST_A, jobId })).resolves.toBe('completed');
+      const s = (await call(a, 'GET', `/holders/bulk/jobs/${jobId}`)).json();
+      expect(s).toMatchObject({ status: 'COMPLETED', counts: { pending: 0, done: 1, failed: 1 } });
+      expect(s.items.find((i: { holderId: string }) => i.holderId === bad)).toMatchObject({ status: 'FAILED', reasonCode: 'ITEM_REJECTED' });
+      // The fail route never overwrites a processed item, and a finished job refuses it.
+      expect((await internal(`/${jobId}/items/${ok}/fail`, { institutionId: INST_A })).statusCode).toBe(409);
+    });
+
+    it('L3: the fail route does not touch a DONE item and is a 404 for a foreign job', async () => {
+      const h = await mkHolder(INST_A, 'L3 Done', { email: 'l3d@h.test' });
+      await issue(a, h);
+      const jobId = (await withKey(a, '/holders/bulk/new-links', { holderIds: [h] })).json().jobId as string;
+      await internal(`/${jobId}/start`, { institutionId: INST_A });
+      await internal(`/${jobId}/items/${h}`, { institutionId: INST_A });
+      const r = await internal(`/${jobId}/items/${h}/fail`, { institutionId: INST_A });
+      expect(r.json()).toMatchObject({ status: 'DONE', reasonCode: null });
+      expect((await internal(`/${jobId}/items/${h}/fail`, { institutionId: INST_B })).statusCode).toBe(404);
+      expect((await internal(`/${jobId}/items/${h}/fail`, {}, {})).statusCode).toBe(401);
+    });
+
+    it('L4: deleting a group writes one holder.group_changed entry per affected holder (archived too), before the delete', async () => {
+      const g = await mkGroup(a, 'L4 Doomed');
+      const h1 = await mkHolder(INST_A, 'L4 One', { group: g.id });
+      const h2 = await mkHolder(INST_A, 'L4 Two archived', { group: g.id, archived: true });
+      const bystander = await mkHolder(INST_A, 'L4 Bystander');
+      const before = await auditCount(INST_A, 'holder.group_changed');
+      const del = await call(a, 'DELETE', `/holder-groups/${g.id}`);
+      expect(del.json()).toMatchObject({ holdersUngrouped: 2 });
+      expect(await auditCount(INST_A, 'holder.group_changed')).toBe(before + 2);
+      const rows = (await ownerQuery(
+        `SELECT target_id, metadata FROM audit_logs WHERE institution_id = $1 AND action = 'holder.group_changed' AND metadata->>'via' = 'group_deleted' ORDER BY seq DESC LIMIT 2`,
+        [INST_A],
+      )).rows as { target_id: string; metadata: Record<string, unknown> }[];
+      expect(rows.map((r) => r.target_id).sort()).toEqual([h1, h2].sort());
+      for (const r of rows) expect(r.metadata).toMatchObject({ fromGroupId: g.id, toGroupId: null, via: 'group_deleted' });
+      // It shows in the holder's history, and the bystander has nothing.
+      const hist = (await call(a, 'GET', `/holders/${h1}`)).json().history as { action: string }[];
+      expect(hist.some((e) => e.action === 'holder.group_changed')).toBe(true);
+      expect((await call(a, 'GET', `/holders/${bystander}`)).json().history.some((e: { action: string }) => e.action === 'holder.group_changed')).toBe(false);
+      // Chain still verifies after the burst of entries.
+      expect((await call(a, 'GET', '/audit-logs/verify-chain')).json()).toMatchObject({ valid: true });
+    });
+
+    it('L4: a holder with bulk records cannot be deleted (RESTRICT), so the records are never erased', async () => {
+      const h = await mkHolder(INST_A, 'L4 Keep');
+      await withKey(a, '/holders/bulk/new-links', { holderIds: [h] });
+      await expect(ownerQuery(`DELETE FROM credential_holders WHERE id = $1`, [h])).rejects.toMatchObject({ code: expect.stringMatching(/^23(001|503)$/) });
+      expect(Number((await ownerQuery(`SELECT count(*)::int AS n FROM bulk_job_items WHERE holder_id = $1`, [h])).rows[0]!.n)).toBe(1);
+    });
+
+    it('every mutating holders route needs the CSRF header (and changes nothing without it)', async () => {
+      const g = await mkGroup(a, 'CSRF Group');
+      const h = await mkHolder(INST_A, 'Csrf Holder', { email: 'csrf@h.test' });
+      const c = await issue(a, h);
+      const noCsrf = { cookie: a.headers.cookie!, ...json };
+      const routes: ['POST' | 'PATCH' | 'PUT' | 'DELETE', string, unknown][] = [
+        ['POST', '/holders', { fullName: 'X' }],
+        ['PATCH', `/holders/${h}`, { fullName: 'Changed' }],
+        ['DELETE', `/holders/${h}`, undefined],
+        ['POST', `/holders/${h}/photo`, {}],
+        ['POST', `/holders/${h}/archive`, {}],
+        ['POST', `/holders/${h}/unarchive`, {}],
+        ['POST', '/holders/export', {}],
+        ['POST', '/holders/bulk/issue', { holderIds: [h], credentialTypeCode: 'CERT', attributes: { program: 'x' } }],
+        ['POST', '/holders/bulk/move', { holderIds: [h], groupId: g.id }],
+        ['POST', '/holders/bulk/new-links', { holderIds: [h] }],
+        ['POST', `/credentials/${c.id}/holder-link`, undefined],
+        ['POST', '/holder-groups', { name: 'No csrf' }],
+        ['POST', '/holder-groups/suggested', { names: ['Nope'] }],
+        ['PUT', '/holder-groups/order', { ids: [g.id] }],
+        ['PATCH', `/holder-groups/${g.id}`, { name: 'Renamed' }],
+        ['DELETE', `/holder-groups/${g.id}`, undefined],
+      ];
+      const jobsBefore = Number((await ownerQuery(`SELECT count(*)::int AS n FROM bulk_jobs WHERE institution_id = $1`, [INST_A])).rows[0]!.n);
+      const exportsBefore = await auditCount(INST_A, 'holders.exported');
+      delivery.jobs.length = 0;
+      for (const [method, path, payload] of routes) {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${path}`,
+          headers: payload === undefined ? { cookie: a.headers.cookie! } : noCsrf,
+          ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }),
+        });
+        expect(res.statusCode, `${method} ${path}`).toBe(403);
+      }
+      expect(Number((await ownerQuery(`SELECT count(*)::int AS n FROM bulk_jobs WHERE institution_id = $1`, [INST_A])).rows[0]!.n)).toBe(jobsBefore);
+      expect(await auditCount(INST_A, 'holders.exported')).toBe(exportsBefore);
+      expect(delivery.jobs).toHaveLength(0);
+      expect((await call(a, 'GET', `/holders/${h}`)).json()).toMatchObject({ fullName: 'Csrf Holder', archivedAt: null });
+      expect((await call(a, 'GET', '/holder-groups')).json().items.some((i: { id: string; name: string }) => i.id === g.id && i.name === 'CSRF Group')).toBe(true);
+    });
+  });
+
   describe('export.csv', () => {
     it('exports the filtered list with the documented columns, audit-logs it and holds no tokens', async () => {
       const g = await mkGroup(a, '=Evil Group');
@@ -983,7 +1260,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       await mkHolder(INST_B, 'Other Tenant Export', { email: 'nope@h.test' });
       const c = await issue(a, h1);
       const before = await auditCount(INST_A, 'holders.exported');
-      const res = await call(a, 'GET', `/holders/export.csv?group=${g.id}&sort=name&order=asc`);
+      const res = await call(a, 'POST', '/holders/export', { group: g.id, sort: 'name', order: 'asc' });
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-type']).toContain('text/csv');
       expect(res.headers['content-disposition']).toContain('attachment');
@@ -998,10 +1275,10 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       expect(res.body).not.toContain(c.holderToken);
       expect(res.body).not.toContain(c.verificationToken);
       expect(await auditCount(INST_A, 'holders.exported')).toBe(before + 1);
-      const arch = await call(a, 'GET', `/holders/export.csv?group=${g.id}&archived=true`);
+      const arch = await call(a, 'POST', '/holders/export', { group: g.id, archived: 'true' });
       expect(arch.body).toContain('Export Archived');
       expect(arch.body).not.toContain('=cmd');
-      expect((await call(a, 'GET', '/holders/export.csv?limit=5')).statusCode).toBe(400);
+      expect((await call(a, 'POST', '/holders/export', { limit: '5' })).statusCode).toBe(400);
       expect(h2).toBeTruthy();
     });
   });
@@ -1043,7 +1320,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       // the other tenant's lists never contain it
       expect(JSON.stringify((await call(b, 'GET', '/holders?archived=all')).json())).not.toContain('A Private Holder');
       expect(JSON.stringify((await call(b, 'GET', '/holder-groups')).json())).not.toContain('A Private Group');
-      expect((await call(b, 'GET', '/holders/export.csv')).body).not.toContain('A Private Holder');
+      expect((await call(b, 'POST', '/holders/export', {})).body).not.toContain('A Private Holder');
       // same body as an unknown id
       const known = await call(b, 'GET', `/holders/${hA}`);
       const unknown = await call(b, 'GET', `/holders/${MISSING}`);
@@ -1071,7 +1348,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
         await c.query('BEGIN');
         await c.query(`SELECT set_config('app.institution_id', $1, true)`, [INST_B]);
         expect((await c.query(`SELECT 1 FROM holder_groups WHERE id = $1`, [gA.id])).rowCount).toBe(0);
-        expect((await c.query(`SELECT 1 FROM bulk_jobs`)).rowCount).toBe(0);
+        expect((await c.query(`SELECT 1 FROM bulk_jobs WHERE institution_id = $1`, [INST_A])).rowCount).toBe(0);
         await c.query('ROLLBACK');
       } finally {
         c.release();

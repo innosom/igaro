@@ -10,7 +10,9 @@
 // Resumable and idempotent: items that are no longer PENDING are not called again, and the API answers a repeated item
 // with its stored result. A transient failure (API unreachable, 5xx) leaves the item PENDING and makes the run throw
 // so pg-boss retries it; after the last retry the job is marked FAILED. A per-holder refusal (archived, no photo, rate
-// limit) is a stored SKIPPED/FAILED result, never an error here. Never log tokens, names, addresses or attributes:
+// limit) is a stored SKIPPED/FAILED result, never an error here. A 4xx the API gives for an item is recorded through
+// failItem (FAILED, ITEM_REJECTED) so the job still completes (T-085). Items the API flags deliveryPending (committed,
+// but their card render or email was never queued) are called again until the API has queued them. Never log tokens, names, addresses or attributes:
 // ids, counts and fixed codes only.
 import type { Logger } from 'pino';
 import { parseHolderBulkJobData, type HolderBulkJobData, type HolderBulkKind } from './holder-bulk-job.js';
@@ -20,7 +22,8 @@ export type BulkItemStatus = 'PENDING' | 'DONE' | 'SKIPPED' | 'FAILED';
 export interface BulkStartResponse {
   kind: HolderBulkKind;
   status: string;
-  items: { holderId: string; status: BulkItemStatus }[];
+  /** deliveryPending: the item committed but its render/email jobs were never queued; call processItem again. */
+  items: { holderId: string; status: BulkItemStatus; deliveryPending?: boolean }[];
 }
 export interface BulkItemResponse {
   status: BulkItemStatus;
@@ -37,6 +40,8 @@ export interface BulkFinishResponse {
 export interface HolderBulkApi {
   start(job: HolderBulkJobData): Promise<BulkStartResponse>;
   processItem(job: HolderBulkJobData, holderId: string): Promise<BulkItemResponse>;
+  /** Record an item the API refused with a 4xx as FAILED (the API stores the fixed reason code ITEM_REJECTED). */
+  failItem(job: HolderBulkJobData, holderId: string): Promise<void>;
   finish(job: HolderBulkJobData, failed: boolean): Promise<BulkFinishResponse>;
 }
 
@@ -83,6 +88,9 @@ export class HttpHolderBulkApi implements HolderBulkApi {
   processItem(job: HolderBulkJobData, holderId: string): Promise<BulkItemResponse> {
     return this.post(`/internal/holders/bulk/jobs/${job.jobId}/items/${holderId}`, { institutionId: job.institutionId });
   }
+  async failItem(job: HolderBulkJobData, holderId: string): Promise<void> {
+    await this.post(`/internal/holders/bulk/jobs/${job.jobId}/items/${holderId}/fail`, { institutionId: job.institutionId });
+  }
   finish(job: HolderBulkJobData, failed: boolean): Promise<BulkFinishResponse> {
     return this.post(`/internal/holders/bulk/jobs/${job.jobId}/finish`, {
       institutionId: job.institutionId,
@@ -126,7 +134,7 @@ export async function runHolderBulk(deps: HolderBulkDeps, expectedKind: HolderBu
     return 'skipped_finished';
   }
 
-  const pending = started.items.filter((i) => i.status === 'PENDING');
+  const pending = started.items.filter((i) => i.status === 'PENDING' || i.deliveryPending === true);
   const counts = { done: 0, skipped: 0, failed: 0, replayed: 0 };
   let transient = 0;
   let consecutive = 0;
@@ -152,8 +160,21 @@ export async function runHolderBulk(deps: HolderBulkDeps, expectedKind: HolderBu
           return;
         }
         if (status >= 400 && status < 500 && status !== 429) {
-          // Not retryable (the holder vanished, the call was refused): the item stays PENDING and finish reports it.
+          // Not retryable (the call was refused): record the item FAILED so the job completes with the others processed.
           log.error({ ...ids, holderId: item.holderId, status }, 'holder bulk item refused');
+          try {
+            await deps.api.failItem(job, item.holderId);
+            counts.failed += 1;
+            consecutive = 0;
+          } catch (e2) {
+            const s2 = e2 instanceof HolderBulkApiError ? e2.status : 0;
+            if (s2 === 409) {
+              ended = true;
+              return;
+            }
+            transient += 1; // could not even record it: retry the whole item later
+            consecutive += 1;
+          }
           continue;
         }
         transient += 1;
