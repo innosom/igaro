@@ -120,6 +120,20 @@ export function createApiClient(opts: ApiClientOptions = {}) {
       const m = /filename="?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '');
       return { blob: await res.blob(), filename: m?.[1] ?? null };
     },
+    /** GET that returns the response body as a file (templates). Same-origin; errors are the usual ApiError. */
+    async getFile(path: string): Promise<Blob> {
+      const res = await send('GET', path, undefined, { Accept: '*/*' });
+      if (!res.ok) {
+        let data: unknown;
+        try {
+          data = await res.json();
+        } catch {
+          data = undefined;
+        }
+        throw toApiError(res.status, data);
+      }
+      return res.blob();
+    },
     patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body) as Promise<T>,
     put: <T>(path: string, body: unknown) => request<T>('PUT', path, body) as Promise<T>,
     del: (path: string) => request<undefined>('DELETE', path).then(() => undefined),
