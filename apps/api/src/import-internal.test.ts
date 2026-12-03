@@ -334,6 +334,143 @@ describe.skipIf(!url)('internal import endpoints and worker consumer (needs Post
     }
   });
 
+  describe('group column (T-083)', () => {
+    const GH = 'fullName,externalId,email,credentialType,program,group';
+    const gcsv = (...rows: string[]) => [GH, ...rows].join('\n') + '\n';
+    const photosFor = (...ids: string[]) => ids.map((id) => ({ name: `${id}.jpg`, data: JPEG() }));
+    const upload = async (csv: string, query: string, photos: { name: string; data: Buffer }[] = []) => {
+      const parts: Part[] = [{ name: 'csv', filename: 'people.csv', data: csv }];
+      if (photos.length) parts.push({ name: 'photos', filename: 'p.zip', data: makeZip(photos) });
+      const m = multipartBody(parts);
+      return app.inject({ method: 'POST', url: `/api/v1/credentials/import${query}`, headers: { ...a.headers, 'content-type': m.contentType }, payload: m.payload });
+    };
+    const mkGroup = async (inst: string, name: string): Promise<string> => {
+      const id = crypto.randomUUID();
+      await ownerQuery(`INSERT INTO holder_groups (id, institution_id, name, colour, sort_order) VALUES ($1,$2,$3,'blue',0)`, [id, inst, name]);
+      return id;
+    };
+    const groupOf = async (ext: string) =>
+      (await ownerQuery(`SELECT g.name FROM credential_holders h LEFT JOIN holder_groups g ON g.id = h.group_id WHERE h.institution_id = $1 AND h.external_id = $2`, [INST_A, ext])).rows[0]?.name as string | null | undefined;
+
+    it('previews per-group counts, flags unknown groups, and creates them only with createMissingGroups', async () => {
+      const students = await mkGroup(INST_A, 'Students T083');
+      const dflt = await mkGroup(INST_A, 'Default T083');
+      await mkGroup(INST_B, 'OnlyB T083'); // another tenant's group is not visible
+      await ownerQuery(`UPDATE credential_types SET default_group_id = $1 WHERE id = $2`, [dflt, T_A]);
+      try {
+        const csv = gcsv(
+          'P One,g83-1,,STUDENT_ID,Maths,students t083',
+          'P Two,g83-2,,STUDENT_ID,Maths,Nurses T083',
+          'P Three,g83-3,,STUDENT_ID,Maths,',
+          'P Four,g83-4,,STUDENT_ID,Maths,STUDENTS T083',
+          'P Five,g83-5,,STUDENT_ID,Maths,OnlyB T083',
+          'P Six,g83-6,,STUDENT_ID,Maths,nurses t083',
+        );
+        const photos = photosFor('g83-1', 'g83-2', 'g83-3', 'g83-4', 'g83-5', 'g83-6');
+
+        const strict = await upload(csv, '?dryRun=true', photos);
+        expect(strict.statusCode).toBe(200);
+        const p = body(strict);
+        expect(p).toMatchObject({ totalRows: 6, validRows: 3, errorRows: 3, createMissingGroups: false, noGroupRows: 0 });
+        expect(p.groups).toEqual([
+          { name: 'Students T083', rows: 2, exists: true },
+          { name: 'Default T083', rows: 1, exists: true },
+        ]);
+        expect(p.rows[0]).toMatchObject({ ok: true, group: 'Students T083' }); // matched case-insensitively, canonical spelling
+        expect(p.rows[1].errors).toEqual([{ column: 'group', code: 'UNKNOWN_GROUP', message: 'Unknown group: Nurses T083' }]);
+        expect(p.rows[2]).toMatchObject({ ok: true, group: 'Default T083' }); // the type's default group
+        expect(p.rows[4].errors[0]).toMatchObject({ code: 'UNKNOWN_GROUP' });
+
+        const lenient = body(await upload(csv, '?dryRun=true&createMissingGroups=true', photos));
+        expect(lenient).toMatchObject({ validRows: 6, errorRows: 0, createMissingGroups: true });
+        expect(lenient.groups).toEqual([
+          { name: 'Students T083', rows: 2, exists: true },
+          { name: 'Nurses T083', rows: 2, exists: false }, // rows 2 and 6 share one group to create (first spelling wins)
+          { name: 'Default T083', rows: 1, exists: true },
+          { name: 'OnlyB T083', rows: 1, exists: false }, // another tenant's group does not count as existing
+        ]);
+        // A dry run writes nothing.
+        expect((await ownerQuery(`SELECT 1 FROM holder_groups WHERE institution_id = $1 AND name = 'Nurses T083'`, [INST_A])).rowCount).toBe(0);
+
+        // Real run without the option is refused with the same preview; nothing is stored.
+        const batches = await count('import_batches');
+        const refused = await upload(csv, '', photos);
+        expect(refused.statusCode).toBe(422);
+        expect(body(refused).error.code).toBe('IMPORT_VALIDATION_FAILED');
+        expect(body(refused).preview.groups).toHaveLength(2);
+        expect(await count('import_batches')).toBe(batches);
+
+        // With the option the batch is accepted; the groups are created when the rows are processed.
+        const ok = await upload(csv, '?createMissingGroups=true', photos);
+        expect(ok.statusCode).toBe(202);
+        const batchId = body(ok).batchId as string;
+        const audit = (await ownerQuery(`SELECT metadata FROM audit_logs WHERE action = 'import.created' AND target_id = $1`, [batchId])).rows[0]!;
+        expect(audit.metadata).toMatchObject({ createMissingGroups: true, groupsToCreate: 2 });
+        await expect(runImportBatch(deps(), { institutionId: INST_A, batchId })).resolves.toBe('completed');
+        expect((await rowStates(batchId)).map((r) => r.status)).toEqual(Array(6).fill('IMPORTED'));
+        expect(await Promise.all(['g83-1', 'g83-2', 'g83-3', 'g83-4', 'g83-5', 'g83-6'].map(groupOf))).toEqual([
+          'Students T083', 'Nurses T083', 'Default T083', 'Students T083', 'OnlyB T083', 'Nurses T083',
+        ]);
+        // Created once each, audit-logged, and invisible to the other tenant.
+        const created = await ownerQuery(`SELECT metadata->>'name' AS name FROM audit_logs WHERE institution_id = $1 AND action = 'holder_group.created' AND metadata->>'via' = $2 ORDER BY 1`, [INST_A, `import:${batchId}`]);
+        expect(created.rows.map((r) => r.name)).toEqual(['Nurses T083', 'OnlyB T083']);
+        expect((await ownerQuery(`SELECT 1 FROM holder_groups WHERE institution_id = $1 AND lower(name) = 'nurses t083'`, [INST_B])).rowCount).toBe(0);
+        // The group never reaches the signed payload.
+        const pl = (await ownerQuery(`SELECT c.payload::text AS p FROM credentials c JOIN credential_holders h ON h.id = c.holder_id WHERE h.external_id = 'g83-2'`)).rows[0]!;
+        expect(pl.p).not.toContain('Nurses');
+        void students;
+      } finally {
+        await ownerQuery(`UPDATE credential_types SET default_group_id = NULL WHERE id = $1`, [T_A]);
+      }
+    });
+
+    it('an explicit group moves an existing holder (audited); no column value keeps the holder in its group', async () => {
+      const keep = await mkGroup(INST_A, 'Keep T083');
+      const target = await mkGroup(INST_A, 'Target T083');
+      const moveId = crypto.randomUUID();
+      const keepId = crypto.randomUUID();
+      for (const [id, ext, name, grp] of [[moveId, 'g83-m', 'Move Me', keep], [keepId, 'g83-k', 'Keep Me', keep]] as const) {
+        await ownerQuery(
+          `INSERT INTO credential_holders (id, institution_id, full_name, external_id, group_id, photo_key, photo_sha256, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())`,
+          [id, INST_A, name, ext, grp, `institutions/${INST_A}/holders/${id}/photo/${PHOTO_SHA}.jpg`, PHOTO_SHA],
+        );
+      }
+      const batchId = await intake(gcsv('Move Me,g83-m,,STUDENT_ID,Maths,Target T083', 'Keep Me,g83-k,,STUDENT_ID,Maths,'));
+      await expect(runImportBatch(deps(), { institutionId: INST_A, batchId })).resolves.toBe('completed');
+      expect(await groupOf('g83-m')).toBe('Target T083');
+      expect(await groupOf('g83-k')).toBe('Keep T083');
+      const moved = await ownerQuery(`SELECT metadata FROM audit_logs WHERE action = 'holder.group_changed' AND target_id = $1`, [moveId]);
+      expect(moved.rows[0]!.metadata).toMatchObject({ fromGroupId: keep, toGroupId: target, via: 'import' });
+    });
+
+    it('rejects formula prefixes and bad names without echoing them, and a bad query value', async () => {
+      const csv = gcsv('F One,g83-f1,,STUDENT_ID,Maths,=SUM(1)', `F Two,g83-f2,,STUDENT_ID,Maths,${'x'.repeat(61)}`);
+      const res = body(await upload(csv, '?dryRun=true&createMissingGroups=true', photosFor('g83-f1', 'g83-f2')));
+      expect(res.rows[0].errors[0]).toMatchObject({ column: 'group', code: 'FORMULA_PREFIX' });
+      expect(res.rows[1].errors[0]).toMatchObject({ column: 'group', code: 'INVALID_GROUP_NAME' });
+      expect(JSON.stringify(res.rows)).not.toContain('SUM(1)');
+      expect(JSON.stringify(res.rows)).not.toContain('xxxxxxxx');
+      const bad = await upload(csv, '?dryRun=true&createMissingGroups=maybe');
+      expect(bad.statusCode).toBe(400);
+      expect(body(bad).error.code).toBe('INVALID_CREATE_MISSING_GROUPS');
+    });
+
+    it('a group deleted between intake and processing is a row error unless the import may create it', async () => {
+      const gone = await mkGroup(INST_A, 'Gone T083');
+      const batchId = await intake(gcsv('G One,g83-d1,,STUDENT_ID,Maths,Gone T083'), photosFor('g83-d1'));
+      await ownerQuery(`DELETE FROM holder_groups WHERE id = $1`, [gone]);
+      await runImportBatch(deps(), { institutionId: INST_A, batchId });
+      expect((await rowStates(batchId)).map((r) => [r.status, r.error])).toEqual([['ERROR', 'UNKNOWN_GROUP']]);
+      expect((await ownerQuery(`SELECT 1 FROM credential_holders WHERE external_id = 'g83-d1'`)).rowCount).toBe(0); // rolled back
+
+      const m = multipartBody([{ name: 'csv', filename: 'p.csv', data: gcsv('G Two,g83-d2,,STUDENT_ID,Maths,Gone Again T083') }, { name: 'photos', filename: 'p.zip', data: makeZip(photosFor('g83-d2')) }]);
+      const accepted = await app.inject({ method: 'POST', url: '/api/v1/credentials/import?createMissingGroups=true', headers: { ...a.headers, 'content-type': m.contentType }, payload: m.payload });
+      const b2 = body(accepted).batchId as string;
+      await runImportBatch(deps(), { institutionId: INST_A, batchId: b2 });
+      expect(await groupOf('g83-d2')).toBe('Gone Again T083');
+    });
+  });
+
   it('tolerates and records worker-side photo failures (PNG renamed, missing entry) while good rows go through', async () => {
     const batchId = await intake(
       csvOf('Ok One,p-1,,STUDENT_ID,Maths,', 'Ok Two,p-2,,STUDENT_ID,Maths,'),

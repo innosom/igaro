@@ -76,6 +76,18 @@ export {
   type ImportBatchDeps,
 } from './import-batch.js';
 
+export * from './holder-bulk-job.js';
+export { PgBossHolderBulkQueue } from './holder-bulk-producer.js';
+export {
+  runHolderBulk,
+  failHolderBulk,
+  HttpHolderBulkApi,
+  HolderBulkApiError,
+  HolderBulkIncompleteError,
+  type HolderBulkApi,
+  type HolderBulkDeps,
+} from './holder-bulk.js';
+
 // --- Slots for later tasks (not implemented here) ---
 // (import.batch: import-batch.ts, T-044.) (email.deliver: holder-delivery.ts, T-041.) (audit.dailyHead: audit-head.ts, T-028; card.render: card-render.ts, T-039.)
 // anchor.credential: Phase 1 only. It will read credential_events (the outbox); do NOT implement in the MVP.

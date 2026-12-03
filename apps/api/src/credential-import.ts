@@ -11,6 +11,7 @@
 import { buildAttributes, isIsoSeconds } from './credentials.js';
 import { isUuid } from './db.js';
 import { AppError } from './errors.js';
+import { MAX_GROUPS, parseGroupName } from './holder-groups.js';
 import { parseHolderBody } from './holders.js';
 import type { AttributeDef } from './credential-types.js';
 
@@ -45,7 +46,9 @@ export interface ImportRateLimit {
 }
 export const DEFAULT_IMPORT_RATE_LIMIT: ImportRateLimit = { max: 30, windowSeconds: 3600 };
 
-const CORE_COLUMNS = ['fullName', 'externalId', 'email', 'credentialType', 'expiresAt'] as const;
+// `group` (T-083, ADR 0057) is a core column: a credential type attribute with the key `group` can no longer be imported
+// from a CSV column (the column always means the holder group).
+const CORE_COLUMNS = ['fullName', 'externalId', 'email', 'credentialType', 'expiresAt', 'group'] as const;
 const REQUIRED_COLUMNS = ['fullName', 'externalId', 'credentialType'] as const;
 // A cell that starts like this is a spreadsheet formula when someone re-opens the data in Excel/Sheets.
 const FORMULA_START = /^[=+\-@\t\r]/;
@@ -60,6 +63,8 @@ export interface RowResult {
   ok: boolean;
   holderExists: boolean;
   errors: RowError[];
+  /** The group the holder will be in after the import (CSV value, else the holder's current group, else the type's default). */
+  group?: string | null;
 }
 /** What import_rows.data holds for a valid row: normalised values the worker feeds to the issuance path. */
 export interface ImportRowData {
@@ -71,6 +76,17 @@ export interface ImportRowData {
   expiresAt?: string;
   /** Where the photo comes from: the uploaded ZIP, or a photo the existing holder already has. */
   photo: 'zip' | 'holder';
+  /** Group name from the CSV `group` column (the existing group's own spelling when it matches). Absent = no column value. */
+  group?: string;
+  /** The group did not exist at intake and the import was started with createMissingGroups: create it if still missing. */
+  createGroup?: true;
+}
+export interface GroupCount {
+  name: string;
+  /** Valid rows that end up in this group. */
+  rows: number;
+  /** False = the group does not exist yet and createMissingGroups will create it. */
+  exists: boolean;
 }
 export interface Preview {
   dryRun: boolean;
@@ -78,6 +94,11 @@ export interface Preview {
   validRows: number;
   errorRows: number;
   photos: { provided: number; matched: number; unmatched: number };
+  /** Valid rows per resulting group, in order of first appearance. */
+  groups: GroupCount[];
+  /** Valid rows that end up with no group. */
+  noGroupRows: number;
+  createMissingGroups: boolean;
   rows: RowResult[];
 }
 
@@ -86,10 +107,19 @@ export interface TypeInfo {
   code: string;
   schema: unknown;
   defs: AttributeDef[];
+  /** Name of the type's default group, when it has one. */
+  defaultGroup?: string | null;
 }
 export interface ExistingHolder {
   fullName: string;
   hasPhoto: boolean;
+  /** Name of the holder's current group. */
+  groupName?: string | null;
+}
+export interface GroupOptions {
+  /** The institution's groups by lower-cased name -> the group's own spelling. */
+  existing: ReadonlyMap<string, string>;
+  createMissing: boolean;
 }
 
 export const fileError =(code: string, message: string, status = 400) => new AppError(status, code, message);
@@ -103,7 +133,8 @@ export function validateRows(
   holders: ReadonlyMap<string, ExistingHolder>,
   photoNames: ReadonlySet<string>,
   photoValid: ReadonlyMap<string, boolean>,
-): { results: RowResult[]; data: (ImportRowData | null)[]; matched: Set<string> } {
+  groupOpts: GroupOptions = { existing: new Map(), createMissing: false },
+): { results: RowResult[]; data: (ImportRowData | null)[]; matched: Set<string>; groups: GroupCount[]; noGroupRows: number } {
   const header = records[0]!.map((h) => h.trim());
   const attrKeys = new Set<string>();
   for (const t of types) for (const d of t.defs) attrKeys.add(d.key);
@@ -126,6 +157,10 @@ export function validateRows(
   const data: (ImportRowData | null)[] = [];
   const seenExternal = new Set<string>();
   const matched = new Set<string>();
+  // Groups the file asks for that do not exist yet (lower-cased -> first spelling), and the per-group tally of valid rows.
+  const newGroups = new Map<string, string>();
+  const tally = new Map<string, GroupCount>();
+  let noGroupRows = 0;
 
   for (let n = 1; n < records.length; n++) {
     const cells = records[n]!;
@@ -209,6 +244,30 @@ export function validateRows(
       else fail('INVALID_EXPIRES_AT', 'expiresAt must be a future UTC timestamp like 2027-01-31T00:00:00Z', 'expiresAt');
     }
 
+    // Group (T-083): must match an existing group case-insensitively, or be created when the import allows it.
+    const rawGroup = (col(cells, 'group') ?? '').trim();
+    let groupName: string | undefined;
+    let createGroup = false;
+    if (rawGroup !== '' && noFormula('group', rawGroup)) {
+      const name = safe('group', () => parseGroupName(rawGroup));
+      if (name !== undefined) {
+        const key = name.toLowerCase();
+        const have = groupOpts.existing.get(key) ?? newGroups.get(key);
+        if (have !== undefined) {
+          groupName = have;
+          createGroup = !groupOpts.existing.has(key);
+        } else if (!groupOpts.createMissing) {
+          fail('UNKNOWN_GROUP', `Unknown group: ${name}`, 'group');
+        } else if (groupOpts.existing.size + newGroups.size >= MAX_GROUPS) {
+          fail('TOO_MANY_GROUPS', `An institution can have at most ${MAX_GROUPS} groups`, 'group');
+        } else {
+          newGroups.set(key, name);
+          groupName = name;
+          createGroup = true;
+        }
+      }
+    }
+
     // Existing holder: reused by external id. A different name is refused rather than silently kept or overwritten.
     const existing = externalId === undefined ? undefined : holders.get(externalId);
     if (existing && fullName !== undefined && nfc(existing.fullName) !== nfc(fullName)) {
@@ -226,9 +285,20 @@ export function validateRows(
     }
 
     const ok = errors.length === 0;
-    results.push({ row: n, ok, holderExists: existing !== undefined, errors });
+    // Where the holder ends up: the file's group, else the group the holder already has (it keeps it), else the type's default.
+    const resultGroup = groupName ?? existing?.groupName ?? type?.defaultGroup ?? null;
+    results.push({ row: n, ok, holderExists: existing !== undefined, errors, group: resultGroup });
     if (ok) {
+      if (resultGroup === null) noGroupRows += 1;
+      else {
+        const k = resultGroup.toLowerCase();
+        const t = tally.get(k) ?? { name: resultGroup, rows: 0, exists: groupOpts.existing.has(k) || !newGroups.has(k) };
+        t.rows += 1;
+        tally.set(k, t);
+      }
       data.push({
+        ...(groupName !== undefined ? { group: groupName } : {}),
+        ...(groupName !== undefined && createGroup ? { createGroup: true as const } : {}),
         fullName: fullName!,
         externalId: externalId!,
         email: email ?? null,
@@ -239,6 +309,6 @@ export function validateRows(
       });
     } else data.push(null);
   }
-  return { results, data, matched };
+  return { results, data, matched, groups: [...tally.values()], noGroupRows };
 }
 

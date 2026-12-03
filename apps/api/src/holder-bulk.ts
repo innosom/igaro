@@ -520,12 +520,28 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
     }
     const links: { p: PreparedLink; token: string }[] = [];
     let rateLimited = 0;
+    let instExhausted = false;
     let refusal: string | null = null;
     for (const row of creds.rows) {
       const p = await prepareHolderLink(c, row.id);
       if (typeof p === 'string') {
         refusal = p;
         continue;
+      }
+      if (instExhausted) {
+        rateLimited += 1;
+        continue;
+      }
+      try {
+        // Same allowance as the single "Send a new link" route: per institution first, then per credential.
+        await o.limiters.linkForInstitution(scope.institutionId);
+      } catch (e) {
+        if (e instanceof RateLimitedError) {
+          instExhausted = true; // the rest of this holder's links, and later holders' links, are skipped
+          rateLimited += 1;
+          continue;
+        }
+        throw e;
       }
       try {
         await o.limiters.linkForCredential(scope.institutionId, p.credentialId);

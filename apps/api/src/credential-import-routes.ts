@@ -99,7 +99,7 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
   };
 
   /** Parse and validate everything. Reads the DB only; writes nothing. */
-  const analyse = async (scope: TenantSession, up: Upload, dryRun: boolean) => {
+  const analyse = async (scope: TenantSession, up: Upload, dryRun: boolean, createMissingGroups: boolean) => {
     let records: string[][];
     try {
       records = parseCsv(decodeCsv(up.csv), {
@@ -139,11 +139,17 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
 
     const header = records[0]!.map((h) => h.trim());
     const extIdx = header.indexOf('externalId');
-    const { types, holders } = await o.db.withTenant(scope, async (c) => {
+    const { types, holders, groups } = await o.db.withTenant(scope, async (c) => {
       await assertInstitutionActive(c);
-      const t = await c.query<{ id: string; code: string; attribute_schema: unknown }>(
-        `SELECT id, code, attribute_schema FROM credential_types WHERE institution_id = app_institution_id()`,
+      const t = await c.query<{ id: string; code: string; attribute_schema: unknown; default_group: string | null }>(
+        `SELECT t.id, t.code, t.attribute_schema, g.name AS default_group
+           FROM credential_types t
+           LEFT JOIN holder_groups g ON g.id = t.default_group_id AND g.institution_id = t.institution_id
+          WHERE t.institution_id = app_institution_id()`,
       );
+      const gr = await c.query<{ name: string }>(`SELECT name FROM holder_groups WHERE institution_id = app_institution_id()`);
+      const groupMap = new Map<string, string>();
+      for (const r of gr.rows) groupMap.set(r.name.toLowerCase(), r.name);
       const infos: TypeInfo[] = t.rows.map((r) => {
         let defs: AttributeDef[] = [];
         try {
@@ -151,17 +157,18 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
         } catch {
           defs = []; // a broken stored schema surfaces per row as TYPE_SCHEMA_INVALID from buildAttributes
         }
-        return { id: r.id, code: r.code, schema: r.attribute_schema, defs };
+        return { id: r.id, code: r.code, schema: r.attribute_schema, defs, defaultGroup: r.default_group };
       });
       const ext = extIdx < 0 ? [] : records.slice(1).map((r) => (r[extIdx] ?? '').trim()).filter((v) => v !== '' && v.length <= 100);
-      const h = await c.query<{ external_id: string; full_name: string; photo_sha256: string | null }>(
-        `SELECT external_id, full_name, photo_sha256 FROM credential_holders
-          WHERE institution_id = app_institution_id() AND external_id = ANY($1::text[])`,
+      const h = await c.query<{ external_id: string; full_name: string; photo_sha256: string | null; group_name: string | null }>(
+        `SELECT h.external_id, h.full_name, h.photo_sha256, g.name AS group_name FROM credential_holders h
+           LEFT JOIN holder_groups g ON g.id = h.group_id AND g.institution_id = h.institution_id
+          WHERE h.institution_id = app_institution_id() AND h.external_id = ANY($1::text[])`,
         [ext],
       );
       const map = new Map<string, ExistingHolder>();
-      for (const r of h.rows) map.set(r.external_id, { fullName: r.full_name, hasPhoto: r.photo_sha256 !== null });
-      return { types: infos, holders: map };
+      for (const r of h.rows) map.set(r.external_id, { fullName: r.full_name, hasPhoto: r.photo_sha256 !== null, groupName: r.group_name });
+      return { types: infos, holders: map, groups: groupMap };
     });
 
     // Inflate and validate only the photos some row asks for; other entries are counted, never decoded.
@@ -179,7 +186,10 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
         }
       }
     }
-    const v = validateRows(records, types, holders, new Set(photoEntries.keys()), photoValid);
+    const v = validateRows(records, types, holders, new Set(photoEntries.keys()), photoValid, {
+      existing: groups,
+      createMissing: createMissingGroups,
+    });
     const errorRows = v.results.filter((r) => !r.ok).length;
     const preview: Preview = {
       dryRun,
@@ -187,6 +197,9 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
       validRows: v.results.length - errorRows,
       errorRows,
       photos: { provided: photoEntries.size, matched: v.matched.size, unmatched: photoEntries.size - v.matched.size },
+      groups: v.groups,
+      noGroupRows: v.noGroupRows,
+      createMissingGroups,
       rows: v.results,
     };
     return { preview, data: v.data };
@@ -204,11 +217,15 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
       noStore(reply);
       const scope = tenantScope(req);
       const q = (req.query ?? {}) as Record<string, unknown>;
-      if (Object.keys(q).some((k) => k !== 'dryRun')) throw fileError('UNKNOWN_PROPERTY', 'Unknown query parameter');
+      if (Object.keys(q).some((k) => k !== 'dryRun' && k !== 'createMissingGroups')) throw fileError('UNKNOWN_PROPERTY', 'Unknown query parameter');
       if (q.dryRun !== undefined && q.dryRun !== 'true' && q.dryRun !== 'false') {
         throw fileError('INVALID_DRY_RUN', 'dryRun must be true or false');
       }
+      if (q.createMissingGroups !== undefined && q.createMissingGroups !== 'true' && q.createMissingGroups !== 'false') {
+        throw fileError('INVALID_CREATE_MISSING_GROUPS', 'createMissingGroups must be true or false');
+      }
       const dryRun = q.dryRun === 'true';
+      const createMissingGroups = q.createMissingGroups === 'true';
 
       const wait = await limiter.consume(scope.institutionId);
       if (wait > 0) throw new RateLimitedError(wait);
@@ -217,7 +234,7 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
       await o.db.withTenant(scope, assertInstitutionActive);
 
       const up = await readUpload(req);
-      const { preview, data } = await analyse(scope, up, dryRun);
+      const { preview, data } = await analyse(scope, up, dryRun, createMissingGroups);
 
       if (dryRun) {
         o.log.info(
@@ -286,6 +303,8 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
             metadata: {
               totalRows: preview.totalRows,
               photosProvided: preview.photos.provided,
+              createMissingGroups,
+              groupsToCreate: preview.groups.filter((g) => !g.exists).length,
               csvSha256: sha256(up.csv),
               ...(up.zip ? { photosSha256: sha256(up.zip) } : {}),
             },

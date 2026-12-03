@@ -24,6 +24,7 @@ import { issueInTransaction } from './credentials.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError } from './errors.js';
 import { enqueueDeliveryAfterCommit, type HolderDeliveryHook } from './holder-delivery.js';
+import { findOrCreateGroup, setHolderGroup } from './holder-groups.js';
 import { sniffImage, stripMetadata } from './image.js';
 import { assertInstitutionActive } from './institution-guard.js';
 import type { CardRenderQueue } from './notifications.js';
@@ -397,6 +398,16 @@ async function processRow(
             metadata: { photoSha256: photo.sha256, previousPhotoSha256: holder.photo_sha256, viaImport: batchId },
           });
         }
+      }
+
+      // Group (T-083, ADR 0057): the file's group wins, also for an existing holder (audited). The name was validated at
+      // intake; a group deleted since then is a row error unless the import may create it. No group column value = the
+      // holder keeps its group, else the type's default applies inside issueInTransaction.
+      if (data.group !== undefined) {
+        const gctx = { institutionId, actorId: batch.created_by };
+        const g = await findOrCreateGroup(c, gctx, data.group, data.createGroup === true, `import:${batchId}`);
+        if (!g) throw new AppError(422, 'UNKNOWN_GROUP', 'The group no longer exists');
+        await setHolderGroup(c, gctx, holder.id, g.id, 'import');
       }
 
       const issued = await issueInTransaction(
