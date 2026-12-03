@@ -7,12 +7,14 @@ import {
   NoopAccountMailQueue,
   NoopCardRenderQueue,
   NoopHolderDeliveryQueue,
+  NoopHolderBulkQueue,
   NoopImportBatchQueue,
   type AccountMailQueue,
   type CardPreviewQueue,
   type CardRenderQueue,
   type CardRerenderQueue,
   type DesignAssetQueue,
+  type HolderBulkQueue,
   type HolderDeliveryQueue,
   type ImportBatchQueue,
   type OpsAlertQueue,
@@ -31,6 +33,7 @@ let accountMail: AccountMailQueue = new NoopAccountMailQueue();
 let cardRender: CardRenderQueue = new NoopCardRenderQueue();
 let holderDelivery: HolderDeliveryQueue = new NoopHolderDeliveryQueue();
 let importBatch: ImportBatchQueue = new NoopImportBatchQueue();
+let holderBulk: HolderBulkQueue = new NoopHolderBulkQueue();
 let opsAlerts: OpsAlertQueue | undefined;
 // Branding asset processing (T-076, ADR 0052). Undefined = the upload route's own default (drops the job).
 // Re-render fan-out after publish/revert/theme change and design previews (T-077). Undefined = the routes' own default (drops the job).
@@ -64,6 +67,7 @@ if (config.accountMail.driver === 'pgboss') {
   else console.warn('DELIVERY_PAYLOAD_KEY not set: invite and password reset mail is not queued');
   cardRender = q.cardRender;
   importBatch = q.importBatch;
+  holderBulk = q.holderBulk;
   designAssetQueue = q.designAsset;
   cardRerender = q.cardRerender;
   cardPreviewQueue = q.cardPreview;
@@ -76,7 +80,7 @@ if (config.accountMail.driver === 'pgboss') {
 }
 
 const storage = config.s3 ? new S3ObjectStorage(config.s3) : undefined;
-const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, storage, opsAlerts, ...(designAssetQueue ? { designAssetQueue } : {}), ...(cardRerender ? { cardRerender } : {}), ...(cardPreviewQueue ? { cardPreviewQueue } : {}), ...(queueCheck ? { queueCheck } : {}) });
+const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, holderBulk, storage, opsAlerts, ...(designAssetQueue ? { designAssetQueue } : {}), ...(cardRerender ? { cardRerender } : {}), ...(cardPreviewQueue ? { cardPreviewQueue } : {}), ...(queueCheck ? { queueCheck } : {}) });
 app.addHook('onClose', async () => {
   await stopQueue?.();
   await db.close();

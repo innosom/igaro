@@ -8,6 +8,8 @@ import { HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS } from './holder-d
 import { PgBossHolderDeliveryQueue } from './holder-delivery-producer.js';
 import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-job.js';
 import { PgBossImportBatchQueue } from './import-batch-producer.js';
+import { HOLDER_BULK_ISSUE_QUEUE, HOLDER_BULK_NEW_LINKS_QUEUE, HOLDER_BULK_QUEUE_OPTIONS } from './holder-bulk-job.js';
+import { PgBossHolderBulkQueue } from './holder-bulk-producer.js';
 import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { PgBossOpsAlertQueue } from './ops-alert-producer.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
@@ -40,6 +42,8 @@ export interface ConnectedProducerQueues {
   accountMail: PgBossAccountMailQueue | undefined;
   cardRender: PgBossCardRenderQueue;
   importBatch: PgBossImportBatchQueue;
+  /** Holder bulk jobs (T-083, ADR 0057). Ids only. */
+  holderBulk: PgBossHolderBulkQueue;
   /** Present only when a delivery payload key was given (ADR 0030). */
   holderDelivery: PgBossHolderDeliveryQueue | undefined;
   /** Ops alert emails (T-065, ADR 0047). Ids only. */
@@ -82,6 +86,8 @@ export async function connectProducerQueues(opts: {
     await boss.createQueue(ACCOUNT_MAIL_QUEUE, ACCOUNT_MAIL_QUEUE_OPTIONS);
     await boss.createQueue(CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS);
     await boss.createQueue(IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS);
+    await boss.createQueue(HOLDER_BULK_ISSUE_QUEUE, HOLDER_BULK_QUEUE_OPTIONS);
+    await boss.createQueue(HOLDER_BULK_NEW_LINKS_QUEUE, HOLDER_BULK_QUEUE_OPTIONS);
     await boss.createQueue(OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS);
     await boss.createQueue(DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS);
     await boss.createQueue(CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS);
@@ -92,6 +98,7 @@ export async function connectProducerQueues(opts: {
     accountMail: opts.deliveryKey ? new PgBossAccountMailQueue(boss, opts.deliveryKey) : undefined,
     cardRender: new PgBossCardRenderQueue(boss),
     importBatch: new PgBossImportBatchQueue(boss),
+    holderBulk: new PgBossHolderBulkQueue(boss),
     holderDelivery: opts.deliveryKey ? new PgBossHolderDeliveryQueue(boss, opts.deliveryKey) : undefined,
     opsAlert: new PgBossOpsAlertQueue(boss),
     designAsset: new PgBossDesignAssetQueue(boss),

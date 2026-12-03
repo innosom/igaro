@@ -80,6 +80,11 @@ export interface WorkerConfig {
    */
   importBatch: { s3: S3Config; apiUrl: string; token: string } | undefined;
   /**
+   * holders.bulk_issue and holders.bulk_new_links (T-083, ADR 0057). `undefined` = jobs not registered. Needs only the
+   * API's internal endpoints (INTERNAL_API_URL, INTERNAL_API_TOKEN); no storage and no database grant.
+   */
+  holderBulk: { apiUrl: string; token: string } | undefined;
+  /**
    * OPS_ALERT_EMAIL (T-065, ADR 0047): where ops alert mail goes (verification integrity failure, card integrity failure,
    * a job failing repeatedly). Unset = alerts are logged only.
    */
@@ -191,6 +196,7 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
     cardRender: parseCardRender(env, nodeEnv),
     holderDelivery: parseHolderDelivery(env, nodeEnv),
     importBatch: parseImportBatch(env, nodeEnv),
+    holderBulk: parseInternalApi(env, nodeEnv),
     opsAlertEmail: parseOpsAlertEmail(env),
   };
 }
@@ -214,6 +220,16 @@ function parseSchemaMode(raw: string | undefined, nodeEnv: string): PgbossSchema
 }
 
 function parseImportBatch(env: Env, nodeEnv: string): WorkerConfig['importBatch'] {
+  const api = parseInternalApi(env, nodeEnv);
+  if (!api) return undefined;
+  const s3 = parseS3(env, nodeEnv);
+  // Without private storage the photo archive cannot be read: the job is not registered (startup warning).
+  if (!s3) return undefined;
+  return { s3, apiUrl: api.apiUrl, token: api.token };
+}
+
+/** INTERNAL_API_URL + INTERNAL_API_TOKEN, shared by every job that drives the API's internal routes. */
+function parseInternalApi(env: Env, nodeEnv: string): { apiUrl: string; token: string } | undefined {
   const rawUrl = env.INTERNAL_API_URL;
   const token = env.INTERNAL_API_TOKEN;
   if (!rawUrl && !token) return undefined;
@@ -235,10 +251,7 @@ function parseImportBatch(env: Env, nodeEnv: string): WorkerConfig['importBatch'
   if (u.username || u.password || u.search || u.hash) {
     throw new ConfigError('INTERNAL_API_URL must not contain credentials, query or fragment');
   }
-  const s3 = parseS3(env, nodeEnv);
-  // Without private storage the photo archive cannot be read: the job is not registered (startup warning).
-  if (!s3) return undefined;
-  return { s3, apiUrl: `${u.origin}${u.pathname.replace(/\/+$/, '')}`, token };
+  return { apiUrl: `${u.origin}${u.pathname.replace(/\/+$/, '')}`, token };
 }
 
 function parseHolderDelivery(env: Env, nodeEnv: string): WorkerConfig['holderDelivery'] {

@@ -57,6 +57,14 @@ import {
   OPS_ALERT_QUEUE_OPTIONS,
   type OpsAlertJob,
 } from './ops-alert-job.js';
+import {
+  HOLDER_BULK_ISSUE_QUEUE,
+  HOLDER_BULK_NEW_LINKS_QUEUE,
+  HOLDER_BULK_QUEUE_OPTIONS,
+  InvalidHolderBulkJobError,
+  type HolderBulkKind,
+} from './holder-bulk-job.js';
+import { failHolderBulk, HttpHolderBulkApi, runHolderBulk, type HolderBulkDeps } from './holder-bulk.js';
 import { failImportBatch, HttpImportApi, runImportBatch, type ImportBatchDeps } from './import-batch.js';
 
 export interface WorkerHandle {
@@ -87,6 +95,8 @@ export interface StartWorkerOptions {
   holderDelivery?: Pick<HolderDeliveryDeps, 'pool' | 'key' | 'assumeRole'>;
   /** import.batch (T-044, ADR 0034). Omitted = the job is not registered. */
   importBatch?: Omit<ImportBatchDeps, 'logger'>;
+  /** holders.bulk_issue and holders.bulk_new_links (T-083, ADR 0057). Omitted = the jobs are not registered. */
+  holderBulk?: Omit<HolderBulkDeps, 'logger'>;
   /**
    * ops.alert (T-065, ADR 0047). `to` is OPS_ALERT_EMAIL; `pool` reads the pg-boss job table for the rolling one-hour
    * dedupe. Omitted = no alert email: failures are only logged (as before).
@@ -420,6 +430,39 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     logger.info({ queue: IMPORT_BATCH_QUEUE }, 'import batch job registered');
   }
 
+  if (opts.holderBulk) {
+    const deps: HolderBulkDeps = { ...opts.holderBulk, logger };
+    const queues: [string, HolderBulkKind][] = [
+      [HOLDER_BULK_ISSUE_QUEUE, 'ISSUE'],
+      [HOLDER_BULK_NEW_LINKS_QUEUE, 'NEW_LINKS'],
+    ];
+    for (const [queue, kind] of queues) {
+      await boss.createQueue(queue, HOLDER_BULK_QUEUE_OPTIONS);
+      // One job at a time per queue: items are signed by the API one after another per institution anyway.
+      await boss.work(queue, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+        for (const job of jobs) {
+          try {
+            const outcome = await runHolderBulk(deps, kind, job.data);
+            logger.info({ jobId: job.id, queue, outcome }, 'holder bulk job done');
+          } catch (err) {
+            if (err instanceof InvalidHolderBulkJobError) {
+              logger.error({ jobId: job.id, queue }, 'invalid job dropped');
+              continue;
+            }
+            if (job.retryCount >= job.retryLimit) {
+              // Last attempt: record the bulk job as FAILED so the admin sees it, then let pg-boss mark the job failed.
+              await failHolderBulk(deps, job.data).catch(() => logger.error({ jobId: job.id, queue }, 'could not mark holder bulk job failed'));
+            }
+            logger.warn({ jobId: job.id, queue, retryCount: job.retryCount, err }, 'holder bulk job failed');
+            await alertFailedJob(queue, job);
+            throw err;
+          }
+        }
+      });
+      logger.info({ queue }, 'holder bulk job registered');
+    }
+  }
+
   return {
     boss,
     stop: async () => {
@@ -455,6 +498,8 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
   if (!config.opsAlertEmail) logger.warn('OPS_ALERT_EMAIL not set: ops alerts are logged only');
   const ib = config.importBatch;
   if (!ib) logger.warn('INTERNAL_API_URL/INTERNAL_API_TOKEN or S3_* not set: import.batch is not registered');
+  const hb = config.holderBulk;
+  if (!hb) logger.warn('INTERNAL_API_URL/INTERNAL_API_TOKEN not set: holders.bulk_issue and holders.bulk_new_links are not registered');
   return startWorker({
     databaseUrl: config.databaseUrl,
     schema: config.pgbossSchema,
@@ -477,6 +522,7 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
     ...(ib
       ? { importBatch: { api: new HttpImportApi({ baseUrl: ib.apiUrl, token: ib.token }), storage: new S3WorkerStorage(ib.s3) } }
       : {}),
+    ...(hb ? { holderBulk: { api: new HttpHolderBulkApi({ baseUrl: hb.apiUrl, token: hb.token }) } } : {}),
     ...(cr
       ? {
           cardRender: {

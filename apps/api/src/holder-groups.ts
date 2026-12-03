@@ -171,6 +171,62 @@ export async function setHolderGroup(
   return true;
 }
 
+/** Insert a group (next sort order, palette colour by position). Serialised per institution; 409 TOO_MANY_GROUPS at the cap. */
+async function insertGroup(c: PoolClient, institutionId: string, name: string, colour: GroupColour | undefined): Promise<string> {
+  // Serialise group creation per institution so the count and the sort order cannot race.
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`igaro.holder_groups:${institutionId}`]);
+  const st = await c.query<{ n: number; next: number }>(
+    `SELECT count(*)::int AS n, COALESCE(max(sort_order), -1) + 1 AS next FROM holder_groups WHERE institution_id = app_institution_id()`,
+  );
+  const { n, next } = st.rows[0]!;
+  if (n >= MAX_GROUPS) throw tooMany();
+  const id = randomUUID();
+  await c.query(
+    `INSERT INTO holder_groups (id, institution_id, name, colour, sort_order) VALUES ($1, app_institution_id(), $2, $3, $4)`,
+    [id, name, colour ?? GROUP_COLOURS[n % GROUP_COLOURS.length], next],
+  );
+  return id;
+}
+
+/**
+ * Find a group by name (case-insensitive) inside the caller's tenant transaction; when it is missing and `create` is true,
+ * create it and write the `holder_group.created` audit entry (T-083, import `createMissingGroups`). Returns null when the
+ * group is missing and `create` is false. The name must already have passed `parseGroupName`.
+ */
+export async function findOrCreateGroup(
+  c: PoolClient,
+  ctx: GroupAuditContext,
+  name: string,
+  create: boolean,
+  via: string,
+): Promise<{ id: string; created: boolean } | null> {
+  const find = async () =>
+    (
+      await c.query<{ id: string }>(
+        `SELECT id FROM holder_groups WHERE institution_id = app_institution_id() AND lower(name) = lower($1)`,
+        [name],
+      )
+    ).rows[0];
+  const hit = await find();
+  if (hit) return { id: hit.id, created: false };
+  if (!create) return null;
+  // Take the creation lock first, then look again: a concurrent creator must not turn into a unique violation.
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`igaro.holder_groups:${ctx.institutionId}`]);
+  const again = await find();
+  if (again) return { id: again.id, created: false };
+  const id = await insertGroup(c, ctx.institutionId, name, undefined);
+  await appendAudit(c, {
+    institutionId: ctx.institutionId,
+    actorId: ctx.actorId,
+    action: 'holder_group.created',
+    targetType: 'holder_group',
+    targetId: id,
+    metadata: { name, via },
+    ip: ctx.ipHash ?? null,
+  });
+  return { id, created: true };
+}
+
 /** Request-scoped repository: constructed from the session, the institution is never a parameter. */
 export class HolderGroupRepository {
   constructor(
@@ -202,20 +258,8 @@ export class HolderGroupRepository {
     });
   }
 
-  private async insert(c: PoolClient, name: string, colour: GroupColour | undefined): Promise<string> {
-    // Serialise group creation per institution so the count and the sort order cannot race.
-    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`igaro.holder_groups:${this.session.institutionId}`]);
-    const st = await c.query<{ n: number; next: number }>(
-      `SELECT count(*)::int AS n, COALESCE(max(sort_order), -1) + 1 AS next FROM holder_groups WHERE institution_id = app_institution_id()`,
-    );
-    const { n, next } = st.rows[0]!;
-    if (n >= MAX_GROUPS) throw tooMany();
-    const id = randomUUID();
-    await c.query(
-      `INSERT INTO holder_groups (id, institution_id, name, colour, sort_order) VALUES ($1, app_institution_id(), $2, $3, $4)`,
-      [id, name, colour ?? GROUP_COLOURS[n % GROUP_COLOURS.length], next],
-    );
-    return id;
+  private insert(c: PoolClient, name: string, colour: GroupColour | undefined): Promise<string> {
+    return insertGroup(c, this.session.institutionId, name, colour);
   }
 
   private async one(c: PoolClient, id: string): Promise<GroupView> {

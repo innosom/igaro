@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { generateSigningKey } from '@igaro/core';
+import { failHolderBulk, HolderBulkApiError, HolderBulkIncompleteError, runHolderBulk, type HolderBulkApi, type HolderBulkDeps } from '@igaro/worker';
 import { buildApp } from './app.js';
 import { csrfTokenFor, hashPassword } from './auth.js';
 import { Db } from './db.js';
@@ -186,7 +187,7 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       holderDelivery: delivery,
       cardRender: cards,
       holderBulk: bulkQueue,
-      holderLimits: { linkPerInstitution: { max: 1000, windowSeconds: 3600 } },
+      holderLimits: { linkPerInstitution: { max: 1000, windowSeconds: 3600 }, bulkJobs: { max: 1000, windowSeconds: 3600 } },
       logStream: new Writable({
         write(c, _e, cb) {
           logs.push(String(c));
@@ -589,6 +590,190 @@ describe.skipIf(!url)('holders groups, profile, links and bulk (needs Postgres)'
       } finally {
         delivery.fail = false;
       }
+    });
+  });
+
+  // T-083: the real worker consumer (runHolderBulk) drives the job through this API, like HttpHolderBulkApi does over HTTP.
+  describe('worker consumer (T-083)', () => {
+    const workerLogs: string[] = [];
+    const logger = Object.fromEntries(['info', 'warn', 'error', 'debug'].map((l) => [l, (o: unknown, m?: string) => workerLogs.push(JSON.stringify([o, m]))])) as unknown as HolderBulkDeps['logger'];
+    const apiFor = (hook?: (path: string, n: number) => void): HolderBulkApi => {
+      let n = 0;
+      const post = async <T>(path: string, payload: object): Promise<T> => {
+        hook?.(path, n++);
+        const r = await internal(path, payload);
+        if (r.statusCode !== 200) throw new HolderBulkApiError(r.statusCode);
+        return r.json() as T;
+      };
+      return {
+        start: (j) => post(`/${j.jobId}/start`, { institutionId: j.institutionId }),
+        processItem: (j, h) => post(`/${j.jobId}/items/${h}`, { institutionId: j.institutionId }),
+        finish: (j, failed) => post(`/${j.jobId}/finish`, { institutionId: j.institutionId, ...(failed ? { failed: true } : {}) }),
+      };
+    };
+    const deps = (api: HolderBulkApi = apiFor()): HolderBulkDeps => ({ api, logger });
+    const jobOf = async (path: string, payload: unknown) => {
+      const res = await call(a, 'POST', path, payload);
+      expect(res.statusCode).toBe(202);
+      return { institutionId: INST_A, jobId: res.json().jobId as string };
+    };
+    const status = async (jobId: string) => (await call(a, 'GET', `/holders/bulk/jobs/${jobId}`)).json();
+    const credCount = async (h: string) => Number((await ownerQuery(`SELECT count(*)::int AS n FROM credentials WHERE holder_id = $1`, [h])).rows[0]!.n);
+
+    it('bulk issue: a mixed batch with skips is processed end to end, once, and a rerun does nothing', async () => {
+      const g = await mkGroup(a, 'W83 Issue');
+      const ok1 = await mkHolder(INST_A, 'W83 Ok One', { group: g.id, email: 'w83a@h.test' });
+      const ok2 = await mkHolder(INST_A, 'W83 Ok Two', { group: g.id });
+      const noPhoto = await mkHolder(INST_A, 'W83 No Photo', { photo: false });
+      const archived = await mkHolder(INST_A, 'W83 Archived', { archived: true });
+      cards.jobs.length = 0;
+      delivery.jobs.length = 0;
+      const job = await jobOf('/holders/bulk/issue', { holderIds: [ok1, noPhoto, ok2, archived], credentialTypeCode: 'STUDENT_ID', attributes: { program: 'W83 Programme' } });
+
+      await expect(runHolderBulk(deps(), 'ISSUE', job)).resolves.toBe('completed');
+      const s = await status(job.jobId);
+      expect(s).toMatchObject({ status: 'COMPLETED', counts: { pending: 0, done: 2, skipped: 2, failed: 0 } });
+      const by = (id: string) => s.items.find((i: { holderId: string }) => i.holderId === id);
+      expect(by(ok1)).toMatchObject({ status: 'DONE', reasonCode: null });
+      expect(by(ok2)).toMatchObject({ status: 'DONE' });
+      expect(by(noPhoto)).toMatchObject({ status: 'SKIPPED', reasonCode: 'PHOTO_REQUIRED' });
+      expect(by(archived)).toMatchObject({ status: 'SKIPPED', reasonCode: 'HOLDER_ARCHIVED' });
+      expect([await credCount(ok1), await credCount(ok2), await credCount(noPhoto), await credCount(archived)]).toEqual([1, 1, 0, 0]);
+      // Card render for both, holder email only for the one with an address, after commit.
+      expect(cards.jobs.map((j) => j.credentialId).sort()).toEqual([by(ok1).credentialId, by(ok2).credentialId].sort());
+      expect(delivery.jobs.map((j) => j.to)).toEqual(['w83a@h.test']);
+      // The credentials verify (signed by the API, not the worker).
+      const tok = (await ownerQuery(`SELECT verification_token FROM credentials WHERE id = $1`, [by(ok1).credentialId])).rows[0]!;
+      expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${tok.verification_token}` })).json().result).toBe('VERIFIED');
+
+      // Idempotent: the same queue message again changes nothing.
+      await expect(runHolderBulk(deps(), 'ISSUE', job)).resolves.toBe('skipped_finished');
+      expect(await credCount(ok1)).toBe(1);
+      expect(cards.jobs).toHaveLength(2);
+      // No token, name or address in the worker log.
+      const all = workerLogs.join('') + logs.join('');
+      for (const secret of [INTERNAL, 'W83 Ok One', 'w83a@h.test', delivery.jobs[0]!.holderToken]) expect(all).not.toContain(secret);
+    });
+
+    it('resumes after a transient failure: the item stays PENDING, the job is retried, nothing is issued twice', async () => {
+      const hs = [await mkHolder(INST_A, 'W83 R1'), await mkHolder(INST_A, 'W83 R2'), await mkHolder(INST_A, 'W83 R3')];
+      const job = await jobOf('/holders/bulk/issue', { holderIds: hs, credentialTypeCode: 'STUDENT_ID', attributes: { program: 'W83 Programme' } });
+      let failed = 0;
+      const flaky = apiFor((path) => {
+        if (path.includes('/items/') && failed === 0) {
+          failed += 1;
+          throw new HolderBulkApiError(503); // the API (or key custody) is unavailable for one call
+        }
+      });
+      await expect(runHolderBulk(deps(flaky), 'ISSUE', job)).rejects.toBeInstanceOf(HolderBulkIncompleteError);
+      const mid = await status(job.jobId);
+      expect(mid).toMatchObject({ status: 'RUNNING', counts: { pending: 1, done: 2 } });
+      await expect(runHolderBulk(deps(), 'ISSUE', job)).resolves.toBe('completed');
+      expect(await status(job.jobId)).toMatchObject({ status: 'COMPLETED', counts: { pending: 0, done: 3 } });
+      expect(await Promise.all(hs.map(credCount))).toEqual([1, 1, 1]);
+    });
+
+    it('marks the job FAILED when the last retry is used up, and refuses a job on the wrong queue', async () => {
+      const h = await mkHolder(INST_A, 'W83 Failed');
+      const job = await jobOf('/holders/bulk/issue', { holderIds: [h], credentialTypeCode: 'STUDENT_ID', attributes: { program: 'x' } });
+      await expect(runHolderBulk(deps(), 'NEW_LINKS', job)).resolves.toBe('skipped_finished'); // wrong kind: nothing runs
+      expect(await credCount(h)).toBe(0);
+      await failHolderBulk(deps(), job);
+      expect(await status(job.jobId)).toMatchObject({ status: 'FAILED', counts: { pending: 1 } });
+      await expect(runHolderBulk(deps(), 'ISSUE', job)).resolves.toBe('skipped_finished');
+      expect(await credCount(h)).toBe(0);
+    });
+
+    it('new links: a mixed batch with skips and a rate-limited holder, sealed emails queued once', async () => {
+      const withCred = await mkHolder(INST_A, 'W83 NL With', { email: 'w83nl@h.test' });
+      const c1 = await issue(a, withCred);
+      const revokedOnly = await mkHolder(INST_A, 'W83 NL Revoked', { email: 'w83nl2@h.test' });
+      const cr = await issue(a, revokedOnly);
+      await call(a, 'POST', `/credentials/${cr.id}/revoke`, { reason: 'r' });
+      const noMail = await mkHolder(INST_A, 'W83 NL No Mail');
+      await issue(a, noMail);
+      const archived = await mkHolder(INST_A, 'W83 NL Archived', { email: 'w83nl3@h.test' });
+      await issue(a, archived);
+      await call(a, 'POST', `/holders/${archived}/archive`, {});
+      const limited = await mkHolder(INST_A, 'W83 NL Limited', { email: 'w83nl4@h.test' });
+      const cl = await issue(a, limited);
+      for (let i = 0; i < 3; i++) expect((await call(a, 'POST', `/credentials/${cl.id}/holder-link`)).statusCode).toBe(202);
+      const oldHash = (await ownerQuery(`SELECT holder_token_hash FROM credentials WHERE id = $1`, [c1.id])).rows[0]!.holder_token_hash;
+      delivery.jobs.length = 0;
+
+      const job = await jobOf('/holders/bulk/new-links', { holderIds: [withCred, revokedOnly, noMail, archived, limited] });
+      await expect(runHolderBulk(deps(), 'NEW_LINKS', job)).resolves.toBe('completed');
+      const s = await status(job.jobId);
+      expect(s).toMatchObject({ status: 'COMPLETED', counts: { pending: 0, done: 1, skipped: 4, failed: 0 } });
+      const by = (id: string) => s.items.find((i: { holderId: string }) => i.holderId === id);
+      expect(by(withCred)).toMatchObject({ status: 'DONE', linksSent: 1 });
+      expect(by(revokedOnly)).toMatchObject({ status: 'SKIPPED', reasonCode: 'NO_ACTIVE_CREDENTIAL' });
+      expect(by(noMail)).toMatchObject({ status: 'SKIPPED', reasonCode: 'HOLDER_EMAIL_REQUIRED' });
+      expect(by(archived)).toMatchObject({ status: 'SKIPPED', reasonCode: 'HOLDER_ARCHIVED' });
+      expect(by(limited)).toMatchObject({ status: 'SKIPPED', reasonCode: 'RATE_LIMITED' });
+      expect(delivery.jobs).toHaveLength(1);
+      expect(delivery.jobs[0]).toMatchObject({ credentialId: c1.id, to: 'w83nl@h.test' });
+      // The old link is dead, the new one is the stored hash; the token is in no response or log.
+      const now = (await ownerQuery(`SELECT holder_token_hash FROM credentials WHERE id = $1`, [c1.id])).rows[0]!.holder_token_hash;
+      expect(now).not.toBe(oldHash);
+      expect(now).toBe(sha(delivery.jobs[0]!.holderToken));
+      expect(JSON.stringify(s) + workerLogs.join('') + logs.join('')).not.toContain(delivery.jobs[0]!.holderToken);
+      // Rerun: no second link.
+      await expect(runHolderBulk(deps(), 'NEW_LINKS', job)).resolves.toBe('skipped_finished');
+      expect(delivery.jobs).toHaveLength(1);
+    });
+
+    it('new links are charged to the per-institution link limiter; once exhausted the rest are SKIPPED as RATE_LIMITED', async () => {
+      await ownerQuery(`DELETE FROM rate_limit_counters WHERE "key" LIKE 'holder-%'`); // counters are shared by every app in this schema
+      const lim = await buildApp({
+        config: { logLevel: 'silent', rateLimit, masterKey: master, internalApiToken: INTERNAL },
+        db,
+        holderDelivery: delivery,
+        holderBulk: bulkQueue,
+        holderLimits: { linkPerInstitution: { max: 2, windowSeconds: 3600 }, bulkJobs: { max: 1000, windowSeconds: 3600 } },
+      });
+      try {
+        const hs: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          const h = await mkHolder(INST_A, `W83 Inst Lim ${i}`, { email: `w83il${i}@h.test` });
+          await issue(a, h);
+          hs.push(h);
+        }
+        delivery.jobs.length = 0;
+        const login = await lim.inject({ method: 'POST', url: '/api/v1/auth/login', headers: json, payload: { email: 'a@example.test', password: PW } });
+        const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+        const hdr = { cookie, 'x-csrf-token': csrfTokenFor(cookie.slice(cookie.indexOf('=') + 1)), ...json };
+        const created = await lim.inject({ method: 'POST', url: '/api/v1/holders/bulk/new-links', headers: hdr, payload: { holderIds: hs } });
+        expect(created.statusCode).toBe(202);
+        const jobId = created.json().jobId as string;
+        const post = async <T>(path: string): Promise<T> => {
+          const r = await lim.inject({ method: 'POST', url: `/api/v1/internal/holders/bulk/jobs${path}`, headers: { authorization: `Bearer ${INTERNAL}`, ...json }, payload: { institutionId: INST_A }, remoteAddress: '127.0.0.1' });
+          if (r.statusCode !== 200) throw new HolderBulkApiError(r.statusCode);
+          return r.json() as T;
+        };
+        const api: HolderBulkApi = {
+          start: () => post(`/${jobId}/start`),
+          processItem: (_j, h) => post(`/${jobId}/items/${h}`),
+          finish: () => post(`/${jobId}/finish`),
+        };
+        await expect(runHolderBulk({ api, logger, concurrency: 1 }, 'NEW_LINKS', { institutionId: INST_A, jobId })).resolves.toBe('completed');
+        const s = (await lim.inject({ method: 'GET', url: `/api/v1/holders/bulk/jobs/${jobId}`, headers: hdr })).json();
+        expect(s).toMatchObject({ status: 'COMPLETED', counts: { pending: 0, done: 2, skipped: 1, failed: 0 } });
+        const by = (id: string) => s.items.find((i: { holderId: string }) => i.holderId === id);
+        expect(by(hs[0]!)).toMatchObject({ status: 'DONE', linksSent: 1 });
+        expect(by(hs[1]!)).toMatchObject({ status: 'DONE', linksSent: 1 });
+        expect(by(hs[2]!)).toMatchObject({ status: 'SKIPPED', reasonCode: 'RATE_LIMITED', linksSent: 0 });
+        expect(delivery.jobs).toHaveLength(2);
+      } finally {
+        await lim.close();
+      }
+    });
+
+    it('a job of another institution is a 404 for the worker routes (no cross-tenant processing)', async () => {
+      const h = await mkHolder(INST_A, 'W83 Foreign');
+      const job = await jobOf('/holders/bulk/issue', { holderIds: [h], credentialTypeCode: 'STUDENT_ID', attributes: { program: 'x' } });
+      await expect(runHolderBulk(deps(), 'ISSUE', { institutionId: INST_B, jobId: job.jobId })).rejects.toMatchObject({ status: 404 });
+      expect(await credCount(h)).toBe(0);
     });
   });
 
