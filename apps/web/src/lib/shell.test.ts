@@ -113,7 +113,7 @@ describe('shell source (no component renderer in this project)', () => {
   it('sets aria-current, reads /ready, uses shell helpers and sign-out-everywhere', () => {
     expect(src).toContain("aria-current={current ? 'page' : undefined}");
     expect(src).toContain("'/ready'");
-    expect(src).toContain('searchHref(text)');
+    expect(readFileSync(new URL('../components/top-search.tsx', import.meta.url), 'utf8')).toContain('searchHref(text)');
     expect(src).toContain('logoutEverywhere');
     expect(src).toContain('writeCollapsed');
   });

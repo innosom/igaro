@@ -179,7 +179,7 @@ function FontSelect(props: { id: string; label: string; value: string; onChange:
         id={props.id}
         value={props.value}
         onChange={(e) => isKnownFont(e.target.value) && props.onChange(e.target.value)}
-        className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink"
+        className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink max-sm:min-h-11"
       >
         {FONT_OPTIONS.map((f) => (
           <option key={f.id} value={f.id}>
@@ -437,14 +437,14 @@ function ProfileCard({ profile, onSaved }: { profile: Profile; onSaved: () => vo
         <Field id="cardTitle" label="Card title" value={cardTitle} onChange={setCardTitle} error={titleError} hint="Shown on the card and the verification page header." />
         <fieldset className="mb-4">
           <legend className="mb-1 text-sm font-medium">Fields shown on the public verification page</legend>
-          <label className="flex items-center gap-2 py-1 text-sm">
+          <label className="flex items-center gap-2 py-1 text-sm max-sm:min-h-11">
             <input type="checkbox" checked disabled /> Name (always shown)
           </label>
-          <label className="flex items-center gap-2 py-1 text-sm">
+          <label className="flex items-center gap-2 py-1 text-sm max-sm:min-h-11">
             <input type="checkbox" checked disabled /> Status (always shown)
           </label>
           {PUBLIC_FIELD_OPTIONS.map((o) => (
-            <label key={o.key} className="flex items-center gap-2 py-1 text-sm">
+            <label key={o.key} className="flex items-center gap-2 py-1 text-sm max-sm:min-h-11">
               <input type="checkbox" checked={fields.includes(o.key)} onChange={(e) => setFields((f) => togglePublicField(f, o.key, e.target.checked))} />
               {o.label}
             </label>

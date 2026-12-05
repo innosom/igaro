@@ -35,6 +35,7 @@ import { Btn, Loading, PageTitle, Select, thCls, useLoad } from '@/components/da
 import { Alert, Field, btnBase, btnKind, linkClass } from '@/components/ui';
 import { BulkBar, BulkIssueDialog, BulkLinksDialog, BulkMoveDialog } from '@/components/holders/bulk';
 import { GroupTag } from '@/components/holders/group-tag';
+import { TapCheckbox } from '@/components/holders/tap-checkbox';
 import { HolderForm } from '@/components/holders/holder-form';
 import { ManageGroupsDialog } from '@/components/holders/manage-groups';
 import { useGroups } from '@/components/holders/use-groups';
@@ -229,7 +230,7 @@ export function HoldersView() {
               ]}
             />
           </div>
-          <label className="mb-4 flex min-h-10 items-center gap-2 text-sm font-medium text-ink">
+          <label className="mb-4 flex min-h-11 items-center gap-2 text-sm font-medium text-ink">
             <input type="checkbox" checked={filters.archived} onChange={(e) => change({ archived: e.target.checked })} />
             Show archived
           </label>
@@ -281,10 +282,9 @@ export function HoldersView() {
             <thead className={rtHead}>
               <tr>
                 <th className={`${thCls} w-8`}>
-                  <input
-                    ref={selectAllRef}
-                    type="checkbox"
-                    aria-label="Select all holders on this page"
+                  <TapCheckbox
+                    inputRef={selectAllRef}
+                    label="Select all holders on this page"
                     checked={ps === 'all'}
                     disabled={items.length === 0}
                     onChange={() => setSelected((s) => togglePage(s, pageIds))}
@@ -302,9 +302,8 @@ export function HoldersView() {
               {items.map((h) => (
                 <tr key={h.id} className={rtRow}>
                   <td className={rtCell}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${h.fullName}`}
+                    <TapCheckbox
+                      label={`Select ${h.fullName}`}
                       checked={selected.has(h.id)}
                       onChange={() => setSelected((s) => toggleOne(s, h.id))}
                     />

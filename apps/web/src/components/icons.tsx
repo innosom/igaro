@@ -3,6 +3,7 @@ import {
   Ban,
   CircleHelp,
   CircleUser,
+  Copy,
   Download,
   Eye,
   Layers,
@@ -20,6 +21,7 @@ import {
   Search,
   Sun,
   Upload,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -67,6 +69,8 @@ export const ICONS = {
   sun: Sun,
   moon: Moon,
   monitor: Monitor,
+  copy: Copy,
+  close: X,
 } as const satisfies Record<string, LucideIcon | KitIcon>;
 
 export type AnyIcon = keyof typeof ICONS;

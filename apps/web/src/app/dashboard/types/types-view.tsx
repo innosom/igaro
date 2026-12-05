@@ -8,6 +8,7 @@ import { GROUP_PRIVACY_NOTE, holderErrorText } from '@/lib/holders';
 import { useGroups } from '@/components/holders/use-groups';
 import { Btn, Card, Loading, PageTitle, Select, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
+import { TypeCards } from './type-cards';
 
 const emptyAttr = (): AttributeDef => ({ key: '', label: '', type: 'string', required: false });
 
@@ -129,7 +130,7 @@ export function TypesView() {
                       { value: 'number', label: 'Number' },
                     ]}
                   />
-                  <label className="flex items-center gap-2 text-sm">
+                  <label className="flex items-center gap-2 text-sm max-sm:min-h-11">
                     <input type="checkbox" checked={a.required} onChange={(e) => setAttr(i, { required: e.target.checked })} />
                     Required
                   </label>
@@ -148,7 +149,9 @@ export function TypesView() {
       )}
       <Loading error={error} loading={loading} />
       {data && (
-        <div className="overflow-x-auto">
+        <>
+        <TypeCards items={data.items} groupOptions={groupOptions} onDefaultGroup={(t, g) => void changeDefault(t, g)} onDelete={(t) => void remove(t)} />
+        <div className="hidden overflow-x-auto sm:block">
           <table className={tableCls}>
             <caption className="sr-only">Credential types</caption>
             <thead>
@@ -196,8 +199,9 @@ export function TypesView() {
               ))}
             </tbody>
           </table>
-          {data.items.length === 0 && <p className="mt-3 text-sm">No credential types yet.</p>}
         </div>
+        {data.items.length === 0 && <p className="mt-3 text-sm">No credential types yet.</p>}
+        </>
       )}
     </>
   );
