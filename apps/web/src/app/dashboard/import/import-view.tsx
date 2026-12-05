@@ -319,7 +319,7 @@ function Stepper({ phase }: { phase: Phase }) {
         {steps.map((s, i) => (
           <li key={s.label} aria-current={s.state === 'current' ? 'step' : undefined} className="min-w-0">
             <div
-              className={`h-1.5 rounded-full ${s.state === 'todo' ? 'bg-line' : s.state === 'done' ? 'bg-ok' : 'bg-btn-primary'}`}
+              className={`h-1.5 rounded-full ${s.state === 'todo' ? 'bg-line' : s.state === 'done' ? 'bg-ink' : 'bg-btn-primary'}`}
               aria-hidden="true"
             />
             <p className={`mt-1 flex items-center gap-1 text-xs sm:text-sm ${s.state === 'current' ? 'font-bold text-ink' : 'text-muted'}`}>
@@ -748,7 +748,7 @@ function ProgressAndResult(props: {
   const r = resultSummary(batch);
   return (
     <Card title="Import finished">
-      <Alert kind={r.tone === 'ok' ? 'success' : 'error'}>{r.headline}</Alert>
+      <Alert kind={r.tone === 'ok' ? 'success' : r.tone === 'warn' ? 'warn' : 'error'}>{r.headline}</Alert>
       <dl className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <div className={`rounded-md border p-2 ${toneCls.ok}`}>
           <dt className="text-xs font-medium">Issued</dt>

@@ -341,7 +341,7 @@ export function resultSummary(b: ImportBatch): ResultSummary {
   }
   return {
     tone: 'warn',
-    headline: `${issued} issued, ${notImported} not imported.`,
+    headline: `Done: ${issued} issued. ${notImported} ${notImported === 1 ? 'row was' : 'rows were'} left out; download them to fix and import again.`,
     issued,
     notImported,
     hasProblems: true,

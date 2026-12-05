@@ -31,10 +31,10 @@ export function templateColumns(defs: readonly AttributeDef[]): TemplateColumn[]
     note: noteFor(d),
   });
   return [
-    { heading: 'Full name', key: 'fullName', required: true, example: `${EXAMPLE_PREFIX}Jane Doe (delete this row)`, note: 'Text, up to 200 characters' },
+    { heading: 'Full name', key: 'fullName', required: true, example: `${EXAMPLE_PREFIX}Amina Ali (delete this row)`, note: 'Text, up to 200 characters' },
     { heading: 'External ID', key: 'externalId', required: true, example: 'EX-001', note: 'Your own ID for the person; the photo file is named after it (EX-001.jpg)' },
     ...req.map(attr),
-    { heading: 'Email', key: 'email', required: false, example: 'jane.doe@example.org', note: 'Optional; used to send the credential link' },
+    { heading: 'Email', key: 'email', required: false, example: 'amina.ali@example.org', note: 'Optional; used to send the credential link' },
     { heading: 'Group', key: 'group', required: false, example: '', note: 'Optional; must be an existing group (or tick "create missing groups")' },
     { heading: 'Expiry date', key: 'expiresAt', required: false, example: '', note: 'Optional; a future date like 2027-01-31' },
     ...opt.map(attr),

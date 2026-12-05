@@ -133,15 +133,16 @@ export function Alert({
   kind,
   children,
 }: {
-  kind: 'error' | 'success' | 'info';
+  kind: 'error' | 'success' | 'info' | 'warn';
   children: ReactNode;
 }) {
   const styles = {
+    warn: 'border-warn-line bg-warn-soft text-warn',
     error: 'border-bad-line bg-bad-soft text-bad',
     success: 'border-ok-line bg-ok-soft text-ok',
     info: 'border-line-strong bg-subtle text-ink',
   }[kind];
-  const prefix = { error: 'Error: ', success: 'Done: ', info: '' }[kind];
+  const prefix = { error: 'Error: ', success: 'Done: ', info: '', warn: '' }[kind];
   return (
     <div role={kind === 'error' ? 'alert' : 'status'} className={`mb-4 rounded-md border-l-4 p-3 text-sm ${styles}`}>
       {prefix && <strong>{prefix}</strong>}

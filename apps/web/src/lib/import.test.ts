@@ -190,7 +190,7 @@ describe('progress, result and history', () => {
     expect(progressPercent(batch())).toBe(100);
   });
   it('summarises the result', () => {
-    expect(resultSummary(batch())).toMatchObject({ tone: 'warn', headline: '7 issued, 3 not imported.', hasProblems: true });
+    expect(resultSummary(batch())).toMatchObject({ tone: 'warn', headline: 'Done: 7 issued. 3 rows were left out; download them to fix and import again.', hasProblems: true });
     expect(resultSummary(batch({ importedRows: 10, errorRows: 0, skippedRows: 0 }))).toMatchObject({ tone: 'ok', hasProblems: false });
     expect(resultSummary(batch({ importedRows: 1, errorRows: 0, skippedRows: 0 })).headline).toBe('1 credential was issued.');
     expect(resultSummary(batch({ status: 'FAILED', importedRows: 0 })).tone).toBe('bad');
@@ -296,5 +296,20 @@ describe('no developer wording in the web source', () => {
       const text = readFileSync(f, 'utf8');
       for (const b of banned) expect(text.includes(b), `${f} contains "${b}"`).toBe(false);
     }
+  });
+});
+
+describe('T-088 fixes', () => {
+  it('shows the external ID of a row with a missing photo', () => {
+    expect(rowIdentity(row({ fullName: 'Cy', externalId: 'C-3', status: 'NO_PHOTO' }))).toEqual({ name: 'Cy', id: 'C-3' });
+  });
+  it('a partial import is an amber notice, not an error', () => {
+    const s = resultSummary({
+      id: 'b', filename: 'f.xlsx', status: 'COMPLETED', totalRows: 6, importedRows: 3, errorRows: 1, skippedRows: 2,
+      pendingRows: 0, createdAt: '2026-12-01T10:00:00Z', completedAt: null, errors: [],
+    });
+    expect(s.tone).toBe('warn');
+    expect(s.headline).toBe('Done: 3 issued. 3 rows were left out; download them to fix and import again.');
+    expect(s.headline).not.toMatch(/^Error/);
   });
 });
