@@ -23,7 +23,7 @@ function CopyKid({ kid }: { kid: string }) {
         void navigator.clipboard?.writeText(kid).then(() => {
           setDone(true);
           setTimeout(() => setDone(false), 2000);
-        });
+        }, () => undefined);
       }}
       className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-line-strong bg-panel text-ink hover:bg-subtle"
     >
