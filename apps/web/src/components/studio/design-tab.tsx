@@ -381,7 +381,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
               value={scope}
               disabled={dirty || busy}
               onChange={(e) => setScope(e.target.value)}
-              className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink"
+              className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink max-sm:min-h-11"
             >
               <option value={ALL_TYPES}>All {words.thing} types</option>
               {types.map((t) => (
@@ -523,7 +523,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                     <select
                       value={String(grid)}
                       onChange={(e) => setGrid(Number(e.target.value))}
-                      className="rounded-md border border-line-strong bg-panel px-2 py-1"
+                      className="rounded-md border border-line-strong bg-panel px-2 py-1 max-sm:min-h-11"
                     >
                       <option value="0">Off</option>
                       {GRID_STEPS.map((g) => (
@@ -754,14 +754,16 @@ function ElementList(props: {
           return (
             <li key={e.id} className="flex items-center gap-3 py-1">
               {optional ? (
-                <input
-                  type="checkbox"
-                  aria-label={`Show ${elementLabel(e)}`}
-                  checked={!e.hidden}
-                  disabled={required}
-                  onChange={(ev) => props.onToggle(e.id, !ev.target.checked)}
-                  className="h-5 w-5"
-                />
+                <label className="flex h-11 w-11 shrink-0 items-center justify-center sm:h-auto sm:w-auto">
+                  <input
+                    type="checkbox"
+                    aria-label={`Show ${elementLabel(e)}`}
+                    checked={!e.hidden}
+                    disabled={required}
+                    onChange={(ev) => props.onToggle(e.id, !ev.target.checked)}
+                    className="h-5 w-5"
+                  />
+                </label>
               ) : (
                 <span className="inline-block h-5 w-5" aria-hidden="true" />
               )}

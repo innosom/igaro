@@ -6,6 +6,7 @@ import { buildQuery, formatDate, validateReason } from '@/lib/dashboard';
 import { validateInstitutionDraft, type PlatformInstitution } from '@/lib/platform';
 import { Btn, Card, PageTitle, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
+import { InstitutionCards } from './institution-cards';
 
 interface Page {
   items: PlatformInstitution[];
@@ -154,8 +155,23 @@ export function PlatformView() {
         </Card>
       )}
 
+      <InstitutionCards
+        items={items}
+        busy={busy}
+        suspending={suspending}
+        reason={reason}
+        reasonError={reasonError}
+        onReason={setReason}
+        onStartSuspend={(id) => {
+          setSuspending(id);
+          setReason('');
+          setReasonError(undefined);
+        }}
+        onCancelSuspend={() => setSuspending(null)}
+        onSetStatus={(inst, status) => void setStatus(inst, status)}
+      />
       <div className="overflow-x-auto">
-        <table className={tableCls}>
+        <table className={`${tableCls} max-sm:hidden`}>
           <caption className="sr-only">Institutions</caption>
           <thead>
             <tr>

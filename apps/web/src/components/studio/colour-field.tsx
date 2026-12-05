@@ -70,7 +70,7 @@ export function ColourField(props: {
               if (e.target.value === CUSTOM) props.onChange(normaliseHex(swatch) ?? '#000000');
               else props.onChange(e.target.value);
             }}
-            className="rounded-md border border-line-strong bg-panel px-2 py-2 text-sm text-ink"
+            className="rounded-md border border-line-strong bg-panel px-2 py-2 text-sm text-ink max-sm:min-h-11"
           >
             <option value={CUSTOM}>Custom colour</option>
             {THEME_REFS.map((r) => (

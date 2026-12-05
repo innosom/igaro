@@ -114,7 +114,7 @@ export function BackgroundCard(props: {
             id="bg-choose"
             value={props.currentId ?? ''}
             onChange={(e) => props.onChoose(e.target.value || null)}
-            className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink"
+            className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink max-sm:min-h-11"
           >
             <option value="">No background image</option>
             {usable.map((a) => (

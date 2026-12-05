@@ -13,13 +13,13 @@ import {
   navFor,
   readCollapsed,
   readyState,
-  searchHref,
   writeCollapsed,
   type NavItem,
   type ReadyState,
 } from '@/lib/shell';
 import { ICON_SIZE, Icon, IconButton } from './icons';
 import { ThemeSwitch } from './theme';
+import { TopSearch } from './top-search';
 import { Alert, BrandLogo, btnBase, btnKind, linkClass } from './ui';
 
 const DOT: Record<ReadyState, string> = {
@@ -112,7 +112,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-dvh flex-col bg-page text-ink">
-      <header className="topbar flex h-16 shrink-0 items-center gap-2 bg-igaro-amber px-3 text-igaro-ink md:gap-4 md:px-4">
+      <header className="topbar relative flex h-16 shrink-0 items-center gap-2 bg-igaro-amber px-3 text-igaro-ink md:gap-4 md:px-4">
         <IconButton
           icon="menu"
           label="Menu"
@@ -129,7 +129,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <span className="hidden max-w-48 truncate rounded-full bg-igaro-ink px-3 py-1 text-xs font-semibold text-igaro-paper sm:inline-block">
           {chip}
         </span>
-        {!isPlatform ? <SearchBox onGo={(href) => router.push(href)} /> : <div className="flex-1" />}
+        {!isPlatform ? <TopSearch onGo={(href) => router.push(href)} /> : <div className="flex-1" />}
         <a
           href={DOCS_HREF}
           target="_blank"
@@ -215,36 +215,6 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <span>v{APP_VERSION}</span>
       </footer>
     </div>
-  );
-}
-
-function SearchBox({ onGo }: { onGo: (href: string) => void }) {
-  const [text, setText] = useState('');
-  return (
-    <form
-      role="search"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onGo(searchHref(text));
-      }}
-      className="mx-auto flex min-w-0 max-w-xl flex-1 items-center"
-    >
-      <label htmlFor="shell-search" className="sr-only">
-        Search credentials by number or holder name
-      </label>
-      <div className="relative w-full">
-        <Icon name="search" size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-        <input
-          id="shell-search"
-          type="search"
-          value={text}
-          maxLength={100}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Search credentials"
-          className="w-full rounded-md border border-line-strong bg-panel py-2 pl-9 pr-3 text-sm text-ink"
-        />
-      </div>
-    </form>
   );
 }
 

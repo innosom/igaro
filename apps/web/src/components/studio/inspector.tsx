@@ -6,7 +6,7 @@ import { ALIGNS, alignBox, clampBox, round2, type Align, type Box, type Size } f
 import { FONT_OPTIONS, canHide, elementLabel, isTextEl, lockedRatio } from '@/lib/studio';
 import { ColourField } from './colour-field';
 
-const inputCls = 'block w-full rounded-md border border-line-strong bg-panel px-2 py-2 text-base text-ink';
+const inputCls = 'block w-full rounded-md border border-line-strong bg-panel px-2 py-2 text-base text-ink max-sm:min-h-11';
 const labelCls = 'mb-1 block text-sm font-medium text-ink';
 
 function NumField(props: { id: string; label: string; value: number; min: number; max: number; step: number; onCommit: (v: number) => void }) {
@@ -80,7 +80,7 @@ export function Inspector(props: {
       <h3 className="mb-3 text-base font-semibold text-ink">{elementLabel(e)}</h3>
 
       {canHide(e) ? (
-        <label className="mb-3 flex items-center gap-2 text-sm text-ink">
+        <label className="mb-3 flex items-center gap-2 text-sm text-ink max-sm:min-h-11">
           <input type="checkbox" checked={!e.hidden} disabled={ro} onChange={(ev) => props.onPatch({ hidden: !ev.target.checked })} />
           Show on the {props.canvas.width > 100 ? 'certificate' : 'card'}
         </label>
@@ -172,7 +172,7 @@ export function Inspector(props: {
           </div>
         )}
         {e.type === 'attribute' && (
-          <label className="mb-3 flex items-center gap-2 text-sm text-ink">
+          <label className="mb-3 flex items-center gap-2 text-sm text-ink max-sm:min-h-11">
             <input type="checkbox" checked={e.showLabel} onChange={(ev) => props.onPatch({ showLabel: ev.target.checked })} />
             Show the field name before the value
           </label>
@@ -242,7 +242,7 @@ function OptionalColour(props: {
 }) {
   return (
     <div className="mb-3">
-      <label className="mb-2 flex items-center gap-2 text-sm font-medium text-ink">
+      <label className="mb-2 flex items-center gap-2 text-sm font-medium text-ink max-sm:min-h-11">
         <input type="checkbox" checked={props.value !== null} onChange={(ev) => props.onChange(ev.target.checked ? props.fallback : null)} />
         {props.label}
       </label>
@@ -324,7 +324,7 @@ function TextSettings(props: {
           <option value="bottom">Bottom</option>
         </select>
       </div>
-      <label className="mb-3 flex items-center gap-2 text-sm text-ink">
+      <label className="mb-3 flex items-center gap-2 text-sm text-ink max-sm:min-h-11">
         <input type="checkbox" checked={e.uppercase} onChange={(ev) => props.onPatch({ uppercase: ev.target.checked })} />
         Capital letters
       </label>

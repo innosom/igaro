@@ -18,6 +18,7 @@ import {
 } from '@/lib/holders';
 import { Btn, Card, Loading, PageTitle, StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { Alert, btnBase, btnKind, linkClass } from '@/components/ui';
+import { CredentialCards } from './credential-cards';
 import { GroupTag } from '@/components/holders/group-tag';
 import { HolderForm } from '@/components/holders/holder-form';
 import { useGroups } from '@/components/holders/use-groups';
@@ -162,7 +163,9 @@ export function HolderProfileView() {
             {h.credentials.length === 0 ? (
               <p className="text-sm">No credentials yet.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              <CredentialCards credentials={h.credentials} archived={!!h.archivedAt} onSendLink={setLinkFor} />
+              <div className="hidden overflow-x-auto sm:block">
                 <table className={tableCls}>
                   <caption className="sr-only">Credentials of {h.fullName}</caption>
                   <thead>
@@ -201,6 +204,7 @@ export function HolderProfileView() {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </Card>
 
