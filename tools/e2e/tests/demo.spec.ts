@@ -73,6 +73,10 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
   const expectVerify = async (token: string, label: string) => {
     await anonPage.goto(`/v/${token}`);
     await expect(heading(anonPage, label)).toBeVisible();
+    // T-091: the kit's status badge is shown too, served from our own origin, with the status word as its alt text.
+    const badge = anonPage.getByRole('img', { name: label, exact: true });
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveAttribute('src', /^\/brand\/status\/status-[a-z-]+\.svg$/);
   };
 
   test('1. platform admin creates an institution and invites its admin', async () => {

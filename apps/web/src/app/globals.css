@@ -270,3 +270,21 @@ body {
 .brand-panel {
   border-top: 4px solid var(--brand-accent, #475569);
 }
+
+/* Brand pattern (kit 04-patterns-graphics, seamless tile), used subtly on Paper: a decorative band beside, never behind,
+   text, at low contrast (the tile is 22% Ink, shown at half strength). White tile on dark surfaces. Never on /v or /h. */
+.brand-pattern {
+  background-image: url('/brand/patterns/pattern-tile-seamless-ink.svg');
+  background-size: 120px 120px;
+  opacity: 0.5;
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+  mask-image: linear-gradient(to bottom, #000, transparent);
+}
+.dark .brand-pattern {
+  background-image: url('/brand/patterns/pattern-tile-seamless-white.svg');
+}
+@media (prefers-color-scheme: dark) {
+  .theme-system .brand-pattern {
+    background-image: url('/brand/patterns/pattern-tile-seamless-white.svg');
+  }
+}

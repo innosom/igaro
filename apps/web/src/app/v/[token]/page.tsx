@@ -15,6 +15,10 @@ import {
   type VerifyData,
 } from '../../../lib/verify';
 
+import { Clock, Minus } from 'lucide-react';
+import { KIT_ICONS } from '../../../components/kit-icons';
+import { StatusBadge, StatusIconLarge } from '../../../components/status-mark';
+import type { StatusMark } from '../../../lib/status-marks';
 import { VerifiedByIgaro } from '../../../components/ui';
 
 // Rendered on the server per request: the result is visible without JavaScript and never cached.
@@ -85,13 +89,30 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
   );
 }
 
-function Banner({ view, role }: { view: { label: string; icon: string; summary: string; classes: string }; role: string }) {
+/**
+ * The result banner. The kit status badge is the headline mark and the large matching icon sits above it; the status
+ * word is also real text in the heading and the colour is never the only signal. Fixed palette: never themed.
+ */
+function Banner({
+  view,
+  role,
+}: {
+  view: { label: string; summary: string; classes: string; iconClass?: string; mark?: StatusMark };
+  role: string;
+}) {
   return (
     <section role={role} aria-labelledby="result-label" className={`rounded-lg border-4 p-5 text-center ${view.classes}`}>
-      <p aria-hidden="true" className="text-5xl leading-none">
-        {view.icon}
-      </p>
-      <h1 id="result-label" className="mt-2 text-3xl font-extrabold tracking-wide">
+      {view.mark ? (
+        <>
+          <StatusIconLarge mark={view.mark} className={`mx-auto ${view.iconClass ?? ''}`} />
+          <div className="mt-3 flex justify-center">
+            <StatusBadge mark={view.mark} />
+          </div>
+        </>
+      ) : (
+        <Clock size={64} strokeWidth={1.8} aria-hidden="true" focusable="false" className="mx-auto" />
+      )}
+      <h1 id="result-label" className="mt-3 text-3xl font-extrabold tracking-wide">
         {view.label}
       </h1>
       <p className="mt-2 text-lg">{view.summary}</p>
@@ -151,7 +172,11 @@ function ProofPanel({ d }: { d: VerifyData }) {
         {rows.map((r) => (
           <li key={r.id} className="border-b border-slate-300 py-2 last:border-0">
             <p className="text-base text-slate-950">
-              <span aria-hidden="true">{r.ok ? '✓ ' : '– '}</span>
+              {r.ok ? (
+                <KIT_ICONS.verified size={18} aria-hidden="true" focusable="false" className="mr-1 inline text-status-verified" />
+              ) : (
+                <Minus size={18} aria-hidden="true" focusable="false" className="mr-1 inline text-igaro-stone" />
+              )}
               <strong>{r.label}: </strong>
               {r.value}
             </p>

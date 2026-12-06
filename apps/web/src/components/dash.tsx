@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { describeError } from '@/lib/api';
 import { statusClass, statusIcon } from '@/lib/dashboard';
 import { Icon } from './icons';
-import { Alert, btnBase, btnKind } from './ui';
+import { Alert, btnBase, btnKind, PatternBand } from './ui';
 
 /** Loads data on mount and whenever `load` changes. `load` must be memoised by the caller. */
 export function useLoad<T>(load: () => Promise<T>) {
@@ -45,10 +45,20 @@ export function Card({ title, children }: { title?: string; children: ReactNode 
   );
 }
 
+/** An empty list: a quiet brand pattern strip above the message (never behind it). */
+export function EmptyState({ children }: { children: ReactNode }) {
+  return (
+    <div className="mt-3">
+      <PatternBand className="h-12" />
+      <p className="mt-2 text-sm">{children}</p>
+    </div>
+  );
+}
+
 export function StatusChip({ status }: { status: string }) {
   const icon = statusIcon(status);
   return (
-    <span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-bold ${statusClass(status)}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold ${statusClass(status)}`}>
       {icon && <Icon name={icon} size={14} />}
       {status}
     </span>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, describeError } from '@/lib/api';
 import { buildQuery, formatDate, validateReason } from '@/lib/dashboard';
 import { validateInstitutionDraft, type PlatformInstitution } from '@/lib/platform';
-import { Btn, Card, PageTitle, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
+import { Btn, Card, EmptyState, PageTitle, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
 import { InstitutionCards } from './institution-cards';
 
@@ -233,7 +233,7 @@ export function PlatformView() {
           </tbody>
         </table>
         {loading && <p className="mt-3 text-sm">Loading...</p>}
-        {!loading && items.length === 0 && !error && <p className="mt-3 text-sm">No institutions yet.</p>}
+        {!loading && items.length === 0 && !error && <EmptyState>No institutions yet.</EmptyState>}
         {nextCursor && !loading && (
           <div className="mt-3">
             <Btn onClick={() => void loadPage(nextCursor)}>Load more</Btn>

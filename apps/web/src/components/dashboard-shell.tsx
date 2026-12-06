@@ -162,6 +162,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             drawer ? 'translate-x-0' : '-translate-x-full'
           } ${collapsed ? 'md:w-[72px]' : 'md:w-[280px]'} md:shrink-0`}
         >
+          {/* Phone drawer header: the stacked logo suits the square space (the top bar shows only the symbol there). */}
+          <div className="mb-3 flex justify-center border-b border-line pb-3 md:hidden">
+            <BrandLogo variant="stacked" className="h-20 w-auto" />
+          </div>
           <nav aria-label="Dashboard" className="flex-1">
             <ul className="space-y-1">{groups.main.map(link)}</ul>
             {groups.settings.length > 0 && (
