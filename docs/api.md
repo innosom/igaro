@@ -120,10 +120,10 @@ Institution Admin only; other tenants' ids are 404. Response shape: `{id, code, 
 | GET /credential-types/templates | built-in `STUDENT_ID` and `CERTIFICATE` templates |
 | POST /credential-types | `{code, name, kind: ID_CARD|CERTIFICATE, attributes, defaultValidityDays}`, or `{template, ...overrides}`. `code` is `^[A-Z][A-Z0-9_]{1,39}$`, unique per institution (409 `DUPLICATE_TYPE_CODE`); attribute keys are camelCase `^[a-z][A-Za-z0-9]{0,49}$`, unique, at most 30, Object.prototype names reserved. 201 |
 | GET /credential-types/:id | one type |
-| PATCH /credential-types/:id | `name`, `attributes`, `defaultValidityDays`, `defaultGroupId` (group id or null; T-082) only; `code` and `kind` are immutable (400) |
+| PATCH /credential-types/:id | `defaultGroupId` only (group id or null; T-082, T-090). Any other property: 400 `TYPE_NOT_EDITABLE` ("Credential types can't be changed after they are created. Create a new type instead."); a foreign or unknown type stays 404 |
 | DELETE /credential-types/:id | 204; 409 `TYPE_HAS_CREDENTIALS` if any credential uses it |
 
-Editing attributes never changes issued credentials: each signed payload carries its own attributes. See ADR 0011.
+Types are create-only since T-090 (attributes cannot be edited); each signed payload carries its own attributes regardless. See ADR 0011 and ADR 0062.
 
 ## Credentials (IA)
 | GET /credentials | `?status` (DRAFT, ACTIVE, SUSPENDED, REVOKED, SUPERSEDED, EXPIRED; EXPIRED is computed from ACTIVE past `expiresAt`, and ACTIVE excludes expired), `?type` (type code), `?q` (case-insensitive substring of credential number or holder name, max 100, wildcards literal), `?limit` (1-200, default 50), `?cursor`. Returns `{items:[{id, credentialNumber, status, holder:{id,fullName}, type:{code,name}, issuedAt, expiresAt, supersededBy, createdAt}], nextCursor}` newest first. Bad parameter 400 (`INVALID_STATUS`, `INVALID_TYPE`, `INVALID_SEARCH`, `INVALID_LIMIT`, `INVALID_CURSOR`, `UNKNOWN_PROPERTY`). ADR 0018 |

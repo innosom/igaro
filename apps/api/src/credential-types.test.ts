@@ -229,25 +229,19 @@ describe.skipIf(!url)('credential types (needs Postgres)', () => {
     expect((await call(a, 'POST', '/credential-types', [])).statusCode).toBe(400);
   });
 
-  it('gets and patches name/attributes/validity; code and kind are immutable', async () => {
+  it('only defaultGroupId is editable; everything else is TYPE_NOT_EDITABLE and changes nothing', async () => {
     const t = await createType(a, { ...valid, code: 'PATCHME' });
     expect((await call(a, 'GET', `/credential-types/${t.id}`)).statusCode).toBe(200);
-    const p = await call(a, 'PATCH', `/credential-types/${t.id}`, {
-      name: 'Renamed',
-      defaultValidityDays: null,
-      attributes: [],
-    });
-    expect(p.statusCode).toBe(200);
-    expect(p.json()).toMatchObject({
-      name: 'Renamed',
-      defaultValidityDays: null,
-      attributes: [],
-      code: 'PATCHME',
-      kind: 'ID_CARD',
-    });
-    expect((await call(a, 'PATCH', `/credential-types/${t.id}`, { code: 'OTHER' })).statusCode).toBe(400);
-    expect((await call(a, 'PATCH', `/credential-types/${t.id}`, { kind: 'CERTIFICATE' })).statusCode).toBe(400);
+    const bodies = [{ name: 'Renamed' }, { attributes: [] }, { defaultValidityDays: null }, { code: 'OTHER' }, { kind: 'CERTIFICATE' }, { name: 'x', defaultGroupId: null }];
+    for (const body of bodies) {
+      const r = await call(a, 'PATCH', `/credential-types/${t.id}`, body);
+      expect(r.statusCode).toBe(400);
+      expect(r.json().error.code).toBe('TYPE_NOT_EDITABLE');
+    }
+    const after = (await call(a, 'GET', `/credential-types/${t.id}`)).json();
+    expect(after).toMatchObject({ code: 'PATCHME', kind: 'ID_CARD' });
     expect((await call(a, 'PATCH', `/credential-types/${t.id}`, {})).statusCode).toBe(400);
+    expect((await call(a, 'PATCH', `/credential-types/${t.id}`, { defaultGroupId: null })).statusCode).toBe(200);
   });
 
   it('cross-tenant access is 404 and lists show only own types', async () => {
