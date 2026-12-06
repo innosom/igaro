@@ -253,7 +253,7 @@ body {
 
 /* Verification page brand bar. Custom properties come from a nonce style tag with sanitised hex values. */
 .brand-bar {
-  background: var(--brand, #1e3a8a);
+  background: var(--brand, #17181c);
   color: var(--brand-fg, #ffffff);
   border-color: var(--brand-accent, #475569);
   font-family: var(--brand-heading-font, inherit);

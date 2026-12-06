@@ -115,6 +115,24 @@ describe('/v/:token renders the badge and the real-text status word for every ou
       expect(html).not.toContain('data-brand-pattern');
     });
   }
+  it('T-092: one heading names the result, the visible banner has the summary only, no navy anywhere', async () => {
+    for (const result of RESULTS) {
+      const html = await renderVerify(result);
+      expect(html.match(/<h1\b/g)).toHaveLength(1);
+      expect(html).toMatch(/<h1[^>]*class="sr-only"[^>]*id="result-label"|<h1[^>]*id="result-label"[^>]*class="sr-only"/);
+      // the status word is never repeated as large visible text
+      expect(html).not.toMatch(/text-3xl/);
+      expect(html).toContain(RESULT_VIEWS[result].summary);
+      expect(html).not.toMatch(/#1e3a8a/i);
+    }
+  });
+  it('T-092: results with no institution use the iGARO Ink header with the reversed logo', async () => {
+    const html = await renderVerify('NOT_FOUND');
+    expect(html).toContain('data-igaro-header');
+    expect(html).toContain('bg-[#17181C]');
+    expect(html).toContain('/brand/logo/igaro-horizontal-reversed.svg');
+    expect(html).not.toContain('brand-bar');
+  });
   it('shows the replacement link for SUPERSEDED and keeps the wording', async () => {
     const html = await renderVerify('SUPERSEDED');
     expect(html).toContain('View the replacement credential');

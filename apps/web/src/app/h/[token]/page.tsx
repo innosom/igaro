@@ -77,9 +77,19 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
   return (
     <main className="brand brand-body mx-auto min-h-screen w-full max-w-xl px-4 pb-10">
       {props.css && <style nonce={props.nonce} dangerouslySetInnerHTML={{ __html: props.css }} />}
-      <header className="brand-bar -mx-4 mb-4 border-b-4 px-4 py-3">
-        <p className="text-sm font-semibold tracking-widest">{props.institution ?? 'iGARO credential'}</p>
-      </header>
+      {props.institution ? (
+        <header className="brand-bar -mx-4 mb-4 border-b-4 px-4 py-3">
+          <p className="text-sm font-semibold tracking-widest">{props.institution}</p>
+        </header>
+      ) : (
+        <header
+          data-igaro-header
+          className="-mx-4 mb-4 flex items-center gap-3 border-b-4 border-[#F5A524] bg-[#17181C] px-4 py-3 text-white"
+        >
+          <img src="/brand/logo/igaro-horizontal-reversed.svg" alt="iGARO" className="h-7 w-auto" />
+          <p className="text-sm font-semibold tracking-widest">Your credential</p>
+        </header>
+      )}
       {props.children}
       <p className="mt-8 text-sm text-slate-700">
         This page is private to you. Anyone with this link can see and download your card, so do not share it. To let

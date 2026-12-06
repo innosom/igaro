@@ -67,7 +67,7 @@ describe('brandThemeCss', () => {
   });
   it('falls back to the secondary colour for the accent and to the iGARO defaults', () => {
     expect(brandThemeCss({ primaryColor: null, secondaryColor: '#123456' })).toContain('--brand-accent:#123456');
-    expect(brandThemeCss(null)).toContain('--brand:#1e3a8a');
+    expect(brandThemeCss(null)).toContain('--brand:#17181c');
     expect(brandThemeCss(null)).toContain("--brand-heading-font:'Noto Sans', 'Amiri'");
   });
   it('can never carry markup, quotes from input or url()', () => {
