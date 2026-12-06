@@ -277,7 +277,7 @@ export function brandThemeCss(
 
 // ---- Colours ----
 
-export const DEFAULT_PRIMARY = '#1e3a8a';
+export const DEFAULT_PRIMARY = '#17181c';
 export const DEFAULT_SECONDARY = '#475569';
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const HEX3 = /^#[0-9a-fA-F]{3}$/;

@@ -77,9 +77,19 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
   return (
     <main className="brand mx-auto min-h-screen w-full max-w-xl px-4 pb-10">
       {props.css && <style nonce={props.nonce} dangerouslySetInnerHTML={{ __html: props.css }} />}
-      <header className="brand-bar -mx-4 mb-4 border-b-4 px-4 py-3">
-        <p className="text-sm font-semibold tracking-widest">{props.institution ?? 'iGARO credential check'}</p>
-      </header>
+      {props.institution ? (
+        <header className="brand-bar -mx-4 mb-4 border-b-4 px-4 py-3">
+          <p className="text-sm font-semibold tracking-widest">{props.institution}</p>
+        </header>
+      ) : (
+        <header
+          data-igaro-header
+          className="-mx-4 mb-4 flex items-center gap-3 border-b-4 border-[#F5A524] bg-[#17181C] px-4 py-3 text-white"
+        >
+          <img src="/brand/logo/igaro-horizontal-reversed.svg" alt="iGARO" className="h-7 w-auto" />
+          <p className="text-sm font-semibold tracking-widest">Credential check</p>
+        </header>
+      )}
       {props.children}
       <p className="mt-8 text-sm text-slate-700">
         Verify only at this iGARO address. A credential number printed on a card is never a way to look it up.
@@ -91,7 +101,7 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
 
 /**
  * The result banner. The kit status badge is the headline mark and the large matching icon sits above it; the status
- * word is also real text in the heading and the colour is never the only signal. Fixed palette: never themed.
+ * word is real text in a visually hidden heading and the colour is never the only signal. Fixed palette: never themed.
  */
 function Banner({
   view,
@@ -112,9 +122,14 @@ function Banner({
       ) : (
         <Clock size={64} strokeWidth={1.8} aria-hidden="true" focusable="false" className="mx-auto" />
       )}
-      <h1 id="result-label" className="mt-3 text-3xl font-extrabold tracking-wide">
+      <h1 id="result-label" className="sr-only">
         {view.label}
       </h1>
+      {!view.mark && (
+        <p aria-hidden="true" className="mt-3 text-3xl font-extrabold tracking-wide">
+          {view.label}
+        </p>
+      )}
       <p className="mt-2 text-lg">{view.summary}</p>
     </section>
   );
