@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, describeError } from '@/lib/api';
 import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, CredentialType } from '@/lib/dash-types';
-import { Btn, Card, PageTitle, Select, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
+import { Btn, Card, EmptyState, PageTitle, Select, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
 import { RowActions } from '@/components/row-actions';
 import { Alert, Field, linkClass } from '@/components/ui';
 
@@ -136,7 +136,7 @@ export function CredentialList() {
           </tbody>
         </table>
       </div>
-      {!busy && rows.length === 0 && !error && <p className="mt-3 text-sm">No credentials match.</p>}
+      {!busy && rows.length === 0 && !error && <EmptyState>No credentials match.</EmptyState>}
       {busy && <p className="mt-3 text-sm">Loading...</p>}
       {cursor && !busy && (
         <div className="mt-3">

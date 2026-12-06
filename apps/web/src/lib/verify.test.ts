@@ -44,11 +44,11 @@ const full = {
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 describe('state mapping', () => {
-  it('has a distinct label, icon and class for every result', () => {
+  it('has a distinct label and status mark for every result', () => {
     const views = RESULTS.map((r) => RESULT_VIEWS[r]);
     expect(new Set(views.map((v) => v.label)).size).toBe(RESULTS.length);
-    expect(new Set(views.map((v) => v.icon)).size).toBe(RESULTS.length);
-    expect(new Set(views.map((v) => v.classes)).size).toBe(RESULTS.length);
+    expect(new Set(views.map((v) => v.mark.file)).size).toBe(RESULTS.length);
+    for (const v of views) expect(v.classes).toMatch(/border-status-/);
   });
   it('parses every result and keeps supersededBy only as a plausible token', () => {
     for (const r of RESULTS) expect(parseVerifyResponse({ ...full, result: r })?.result).toBe(r);

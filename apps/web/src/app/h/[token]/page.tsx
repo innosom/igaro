@@ -8,7 +8,17 @@ import {
   statusText,
   type HolderData,
 } from '../../../lib/holder';
+import { StatusBadge, StatusIconLarge } from '../../../components/status-mark';
 import { VerifiedByIgaro } from '../../../components/ui';
+import { markForCredentialStatus } from '../../../lib/status-marks';
+
+const ICON_COLOUR: Record<string, string> = {
+  verified: 'text-status-verified',
+  suspended: 'text-status-suspended',
+  revoked: 'text-status-revoked',
+  expired: 'text-status-expired',
+  superseded: 'text-status-superseded',
+};
 import { brandThemeCss, formatDate, isSafeSlug, visitorIp } from '../../../lib/verify';
 
 // Private holder page (ADR 0023, 0031, 0032). The token in the URL is the holder's only credential:
@@ -93,6 +103,7 @@ function Row({ k, v }: { k: string; v: string | null }) {
 function Credential({ d, token }: { d: HolderData; token: string }) {
   const c = d.credential;
   const st = statusText(c.status);
+  const mark = markForCredentialStatus(c.status);
   const png = c.hasCardPng ? holderCardHref(token, 'png') : null;
   const pdf = c.hasCardPdf ? holderCardHref(token, 'pdf') : null;
   const file = credentialFileHref(c.verificationToken);
@@ -104,6 +115,12 @@ function Credential({ d, token }: { d: HolderData; token: string }) {
         <h1 id="holder-h" className="brand-heading text-2xl font-extrabold">
           {d.holderName}
         </h1>
+        {mark && (
+          <div className="mt-3 flex items-center gap-3">
+            <StatusIconLarge mark={mark} className={ICON_COLOUR[mark.icon] ?? ''} />
+            <StatusBadge mark={mark} />
+          </div>
+        )}
         <dl className="mt-2">
           <Row k="Institution" v={d.institution.name} />
           <Row k="Credential" v={c.type.name || null} />

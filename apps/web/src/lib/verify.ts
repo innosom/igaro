@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { FONT_IDS } from '@igaro/card-design/browser';
+import { STATUS_MARKS, type StatusMark } from './status-marks';
 
 export const RESULTS = [
   'VERIFIED',
@@ -318,80 +319,93 @@ export function brandCss(inst: { primaryColor: string | null; secondaryColor: st
 // ---- Result presentation ----
 
 export interface ResultView {
+  /** The status word, as real text in the banner heading (the badge image repeats it as alt text). */
   label: string;
-  icon: string;
+  /** The kit status mark: badge file, word, colour and large icon (lib/status-marks.ts). */
+  mark: StatusMark;
   summary: string;
-  /** Tailwind classes; fixed palette independent of institution colours. Text/background pairs meet AA. */
+  /** Tailwind classes; fixed palette independent of institution colours. Ink text on white, status-coloured border. */
   classes: string;
+  /** Colour class for the large icon (currentColor). The status colour is only ever used for the status. */
+  iconClass: string;
   /** Show institution and credential details. */
   showDetails: boolean;
 }
 
+const BANNER = 'bg-white text-igaro-ink';
+
 export const RESULT_VIEWS: Record<VerifyResult, ResultView> = {
   VERIFIED: {
     label: 'VERIFIED',
-    icon: '✓',
+    mark: STATUS_MARKS.verified,
     summary: 'This credential is authentic and in good standing.',
-    classes: 'border-igaro-ink bg-status-verified text-white',
+    classes: `border-status-verified ${BANNER}`,
+    iconClass: 'text-status-verified',
     showDetails: true,
   },
   VALID_WITH_WARNING: {
     label: 'VALID, WITH WARNING',
-    icon: '⚠',
+    mark: STATUS_MARKS['valid-with-warning'],
     summary: 'The signature is valid, but the issuing institution’s account is suspended on iGARO.',
-    classes: 'border-igaro-ink bg-igaro-amber text-igaro-ink',
+    classes: `border-status-suspended ${BANNER}`,
+    iconClass: 'text-status-suspended',
     showDetails: true,
   },
   SUSPENDED: {
     label: 'SUSPENDED',
-    icon: '⏸',
+    mark: STATUS_MARKS.suspended,
     summary: 'Temporarily suspended by the issuing institution. Do not rely on it for now.',
-    classes: 'border-igaro-ink bg-status-suspended text-white',
+    classes: `border-status-suspended ${BANNER}`,
+    iconClass: 'text-status-suspended',
     showDetails: true,
   },
   REVOKED: {
     label: 'REVOKED',
-    icon: '✕',
+    mark: STATUS_MARKS.revoked,
     summary: 'Revoked by the issuing institution. This is final.',
-    classes: 'border-igaro-ink bg-status-revoked text-white',
+    classes: `border-status-revoked ${BANNER}`,
+    iconClass: 'text-status-revoked',
     showDetails: true,
   },
   SUPERSEDED: {
     label: 'SUPERSEDED',
-    icon: '↻',
+    mark: STATUS_MARKS.superseded,
     summary: 'Replaced by a newer credential. This one is no longer current.',
-    classes: 'border-igaro-ink bg-status-superseded text-white',
+    classes: `border-status-superseded ${BANNER}`,
+    iconClass: 'text-status-superseded',
     showDetails: true,
   },
   EXPIRED: {
     label: 'EXPIRED',
-    icon: '⌛',
+    mark: STATUS_MARKS.expired,
     summary: 'The validity period of this credential has ended.',
-    classes: 'border-igaro-ink bg-status-expired text-white',
+    classes: `border-status-expired ${BANNER}`,
+    iconClass: 'text-status-expired',
     showDetails: true,
   },
   NOT_FOUND: {
     label: 'NOT FOUND',
-    icon: '?',
+    mark: STATUS_MARKS['not-found'],
     summary: 'This credential does not exist in the iGARO registry. Check that you scanned the original QR code.',
-    classes: 'border-slate-950 bg-slate-700 text-white',
+    classes: `border-status-expired ${BANNER}`,
+    iconClass: 'text-status-expired',
     showDetails: false,
   },
   VERIFICATION_FAILED: {
     label: 'VERIFICATION FAILED',
-    icon: '!',
+    mark: STATUS_MARKS['verification-failed'],
     summary: 'The data does not match the institution’s signature. Do not trust this credential.',
-    classes: 'border-red-950 bg-black text-white',
+    classes: `border-status-revoked ${BANNER}`,
+    iconClass: 'text-status-revoked',
     showDetails: false,
   },
 };
 
-/** Shown when the check itself could not be completed. Deliberately not a verification result. */
+/** Shown when the check itself could not be completed. Deliberately not a verification result, so no status mark. */
 export const UNAVAILABLE_VIEW = {
   label: 'CANNOT VERIFY RIGHT NOW',
-  icon: '…',
   summary: 'We could not complete the check. This is not a verification result. Please try again in a moment.',
-  classes: 'border-slate-950 bg-slate-200 text-black',
+  classes: 'border-igaro-ink bg-white text-igaro-ink',
 };
 
 const WARNING_TEXT: Record<string, string> = {

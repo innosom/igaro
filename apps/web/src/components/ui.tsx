@@ -14,9 +14,11 @@ export const LOGO_FILES = {
   'symbol-small': { src: '/brand/logo/igaro-symbol-small-size.svg', width: 100, height: 100 },
   'wordmark-full-colour': { src: '/brand/logo/igaro-wordmark-full-colour.svg', width: 297, height: 100 },
   'wordmark-reversed': { src: '/brand/logo/igaro-wordmark-reversed.svg', width: 297, height: 100 },
+  'stacked-full-colour': { src: '/brand/logo/igaro-stacked-full-colour.svg', width: 297, height: 294 },
+  'stacked-reversed': { src: '/brand/logo/igaro-stacked-reversed.svg', width: 297, height: 294 },
 } as const;
 
-export type LogoVariant = keyof typeof LOGO_FILES | 'auto';
+export type LogoVariant = keyof typeof LOGO_FILES | 'auto' | 'stacked';
 
 /**
  * The iGARO logo. Variants: `on-amber` (top bar), `full-colour` (light surfaces), `reversed` (dark surfaces), `auto`
@@ -33,6 +35,14 @@ export function BrandLogo({ className = 'h-8 w-auto', variant = 'auto' }: { clas
       className={`object-contain ${className} ${extra}`.trim()}
     />
   );
+  if (variant === 'stacked') {
+    return (
+      <>
+        {img('stacked-full-colour', 'logo-on-light')}
+        {img('stacked-reversed', 'logo-on-dark')}
+      </>
+    );
+  }
   if (variant !== 'auto') return img(variant);
   return (
     <>
@@ -53,6 +63,14 @@ export function VerifiedByIgaro() {
   );
 }
 
+/**
+ * A quiet strip of the kit's seamless pattern (04-patterns-graphics) at low contrast. It sits beside content, never
+ * behind body text, and is decorative (aria-hidden). Use it on login pages and empty states, never on /v or /h.
+ */
+export function PatternBand({ className = 'h-16' }: { className?: string }) {
+  return <div aria-hidden="true" data-brand-pattern="" className={`brand-pattern w-full rounded-lg ${className}`} />;
+}
+
 export function AuthShell({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-8">
@@ -63,6 +81,7 @@ export function AuthShell({ title, children }: { title: string; children: ReactN
       </div>
       <h1 className="mb-6 text-ink">{title}</h1>
       <div className="rounded-lg border border-line bg-panel p-5 shadow-sm">{children}</div>
+      <PatternBand className="mt-6 h-20" />
     </main>
   );
 }

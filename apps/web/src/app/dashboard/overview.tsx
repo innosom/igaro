@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, Stats } from '@/lib/dash-types';
-import { Card, Loading,StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
+import { Card, EmptyState, Loading, StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
+import { Icon } from '@/components/icons';
 import { RowActions } from '@/components/row-actions';
 import { btnBase, btnKind, linkClass } from '@/components/ui';
 
@@ -31,7 +32,10 @@ export function Overview() {
         <section aria-label={`Credentials: ${data.total} total`} className="mb-6">
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <li className="rounded-lg border border-line bg-panel p-3 shadow-sm">
-              <p className="text-xs font-semibold text-muted">TOTAL</p>
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted">
+                <Icon name="credentials" size={14} />
+                TOTAL
+              </p>
               <p className="mt-1 text-2xl font-bold">
                 <Link className={linkClass} href="/dashboard/credentials">
                   {data.total}
@@ -53,7 +57,7 @@ export function Overview() {
       )}
       <Card title="Recent credentials">
         <Loading error={recent.error} loading={recent.loading} />
-        {recent.data && recent.data.items.length === 0 && <p className="text-sm">No credentials yet.</p>}
+        {recent.data && recent.data.items.length === 0 && <EmptyState>No credentials yet.</EmptyState>}
         {recent.data && recent.data.items.length > 0 && (
           <div className="overflow-x-auto">
             <table className={tableCls}>

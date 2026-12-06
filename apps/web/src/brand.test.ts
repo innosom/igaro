@@ -65,7 +65,7 @@ describe('brand assets are served from the app and match docs/brand/v1.0', () =>
       const file = read(`public${f.src}`);
       expect(file.toString().startsWith('<svg'), name).toBe(true);
       const kitFile = f.src.replace('/brand/logo/', '');
-      const dir = kitFile.includes('horizontal') ? 'horizontal' : kitFile.includes('symbol') ? 'symbol' : 'wordmark';
+      const dir = ['horizontal', 'stacked', 'symbol'].find((d) => kitFile.includes(d)) ?? 'wordmark';
       expect(file.equals(readFileSync(join(kit, '01-logo', dir, 'svg', kitFile))), name).toBe(true);
     }
   });

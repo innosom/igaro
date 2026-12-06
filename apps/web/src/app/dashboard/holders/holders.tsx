@@ -31,7 +31,7 @@ import {
   type HolderFilters,
   type SortKey,
 } from '@/lib/holders';
-import { Btn, Loading, PageTitle, Select, thCls, useLoad } from '@/components/dash';
+import { Btn, EmptyState, Loading, PageTitle, Select, thCls, useLoad } from '@/components/dash';
 import { Alert, Field, btnBase, btnKind, linkClass } from '@/components/ui';
 import { BulkBar, BulkIssueDialog, BulkLinksDialog, BulkMoveDialog } from '@/components/holders/bulk';
 import { GroupTag } from '@/components/holders/group-tag';
@@ -333,7 +333,7 @@ export function HoldersView() {
               ))}
             </tbody>
           </table>
-          {items.length === 0 && <p className="mt-3 text-sm">No holders found.</p>}
+          {items.length === 0 && <EmptyState>No holders found.</EmptyState>}
           {total > PAGE_SIZE && (
             <nav aria-label="Pages" className="mt-3 flex flex-wrap items-center gap-2">
               <Btn disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
