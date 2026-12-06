@@ -241,12 +241,12 @@ describe.skipIf(!url)('cross-tenant 404 across the MVP admin routes (needs Postg
     await expect404(b, 'DELETE', `/credential-types/${t.id}`);
     // ADR 0036: a type with credentials cannot be renamed (the name is unsigned).
     const rename = await call(a, 'PATCH', `/credential-types/${t.id}`, { name: 'Renamed after issuance' });
-    expect(rename.statusCode).toBe(409);
-    expect(rename.json().error.code).toBe('TYPE_HAS_CREDENTIALS');
-    // ADR 0044: existing attribute labels are frozen too; adding a new key is allowed.
+    expect(rename.statusCode).toBe(400);
+    expect(rename.json().error.code).toBe('TYPE_NOT_EDITABLE');
+    // ADR 0044: existing attribute labels are frozen too (T-090: now refused at the API as TYPE_NOT_EDITABLE; the DB trigger below is the backstop).
     const relabel = await call(a, 'PATCH', `/credential-types/${t.id}`, { attributes: [{ key: 'dept', label: 'Changed', type: 'string', required: true }] });
-    expect(relabel.statusCode).toBe(409);
-    expect(relabel.json().error.code).toBe('TYPE_HAS_CREDENTIALS');
+    expect(relabel.statusCode).toBe(400);
+    expect(relabel.json().error.code).toBe('TYPE_NOT_EDITABLE');
     // The DB refuses it as well, bypassing the API.
     await expect(ownerTx(async (c) => {
         await c.query(`UPDATE credential_types SET name = 'Sneaky' WHERE id = $1`, [t.id]);

@@ -176,6 +176,9 @@ function parseDefaultGroup(v: unknown): string | null {
 export function parseTypeBody(body: unknown, mode: 'create' | 'patch'): TypeInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw badRequest('BAD_REQUEST', 'Invalid request');
   const b = body as Record<string, unknown>;
+  if (mode === 'patch' && Object.keys(b).some((k) => k !== 'defaultGroupId')) {
+    throw badRequest('TYPE_NOT_EDITABLE', "Credential types can't be changed after they are created. Create a new type instead.");
+  }
   const known = new Set(['name', 'attributes', 'defaultValidityDays', 'defaultGroupId', ...(mode === 'create' ? ['code', 'kind', 'template'] : [])]);
   if (Object.keys(b).some((k) => !known.has(k))) throw badRequest('UNKNOWN_PROPERTY', 'Unknown property');
   const out: TypeInput = {};
@@ -392,6 +395,8 @@ export function registerCredentialTypes(
 
   app.patch('/credential-types/:id', ia, async (req, reply) => {
     noStore(reply);
+    // Existence (and tenancy) first: a foreign or unknown type is 404 whatever the body says.
+    await repo(req).get((req.params as { id: string }).id);
     const patch = parseTypeBody(req.body, 'patch');
     const view = await repo(req).update((req.params as { id: string }).id, patch);
     logEvent(req, 'credential_type.updated', view.id, { fields: Object.keys(patch) });

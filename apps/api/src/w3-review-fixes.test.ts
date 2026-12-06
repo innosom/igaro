@@ -279,12 +279,12 @@ describe.skipIf(!url)('W3 review fixes (needs Postgres)', () => {
       const created = await call(a, 'POST', '/credential-types', { code: 'AUDITED', kind: 'CERTIFICATE', name: 'Audited', attributes: [] });
       expect(created.statusCode).toBe(201);
       const id = created.json().id as string;
-      expect((await call(a, 'PATCH', `/credential-types/${id}`, { name: 'Audited 2' })).statusCode).toBe(200);
+      expect((await call(a, 'PATCH', `/credential-types/${id}`, { defaultGroupId: null })).statusCode).toBe(200);
       expect((await call(a, 'DELETE', `/credential-types/${id}`)).statusCode).toBe(204);
       const entries = (await audit(INST_A)).filter((e) => e.target_id === id);
       expect(entries.map((e) => e.action)).toEqual(['credential_type.created', 'credential_type.updated', 'credential_type.deleted']);
       expect(entries[0]!.metadata).toMatchObject({ code: 'AUDITED' });
-      expect(entries[1]!.metadata).toEqual({ fields: ['name'] });
+      expect(entries[1]!.metadata).toEqual({ fields: ['defaultGroupId'] });
     });
 
     it('institution profile and logo changes are audited', async () => {
