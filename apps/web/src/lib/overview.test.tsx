@@ -75,6 +75,15 @@ describe('cards', () => {
     for (const s of ['ACTIVE', 'SUSPENDED', 'REVOKED', 'SUPERSEDED', 'EXPIRED']) expect(html).toContain(s);
     expect(html).not.toContain('DRAFT');
   });
+  it('TOTAL is a branded pill shaped like the status pills, with the kit credential icon', () => {
+    const html = renderToStaticMarkup(<StatusTiles counts={{ total: 9, byStatus: {} }} />);
+    const total = html.match(/<span data-testid="total-chip"[^>]*class="([^"]*)"/)?.[1] ?? '';
+    for (const c of ['rounded-full', 'border', 'px-2.5', 'py-0.5', 'text-xs', 'font-bold', 'whitespace-nowrap', 'border-igaro-ink', 'text-igaro-ink']) expect(total).toContain(c);
+    expect(html).toContain('TOTAL');
+    expect(html).toContain('<rect x="3" y="5" width="18" height="14" rx="3"');
+    // two tiles per row at 375 px
+    expect(html).toContain('grid-cols-2');
+  });
   it('attention card shows the all-good message', () => {
     expect(renderToStaticMarkup(<AttentionCard attention={{}} />)).toContain('All good. Nothing needs your attention.');
     expect(renderToStaticMarkup(<AttentionCard attention={{ holdersWithoutPhoto: { count: 2 } }} />)).not.toContain('All good');

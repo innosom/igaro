@@ -12,7 +12,7 @@ import {
   type OverviewData,
 } from '@/lib/overview';
 import { STATUS_MARKS } from '@/lib/status-marks';
-import { Card, EmptyState, StatusChip } from '@/components/dash';
+import { Card, EmptyState, StatusChip, TotalChip } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { StatusBadge } from '@/components/status-mark';
 import { btnBase, btnKind, linkClass } from '@/components/ui';
@@ -47,10 +47,7 @@ export function StatusTiles({ counts }: { counts: OverviewData['counts'] }) {
     <section aria-label={`Credentials: ${counts.total} total`} className="mb-6">
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <li className="rounded-lg border border-line bg-panel p-3 shadow-sm">
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted">
-            <Icon name="credentials" size={14} />
-            TOTAL
-          </p>
+          <TotalChip />
           <p className="mt-1 text-2xl font-bold">
             <Link className={linkClass} href="/dashboard/credentials">
               {counts.total}
