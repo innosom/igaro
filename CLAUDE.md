@@ -47,6 +47,10 @@ MinIO/S3, Resend/SES (Mailpit locally), Docker Compose (Postgres, Mailpit, MinIO
 10. **Blockchain hooks:** `AnchorService` interface with `NoopAnchorService`; `credential_events` outbox; `anchor_status`
     column (`NOT_ANCHORED`); data-driven proof panel. Nothing in the MVP may depend on a chain.
 
+## UI rules (owner, every web task)
+- **Mobile first, always.** Every screen must work at 375 px wide: no sideways page scroll, tables become cards below about 640 px, tap targets at least 44 px, and the phone menu works. Every web PR includes a test at 375 px for the pages it changes.
+- **Brand v1.0** (`docs/brand/README.md`): Garo Amber, Ink, Paper, Sand, Stone; Urbanist headings and Inter text; status colours only for status; never white text on amber.
+
 ## Out of scope for the MVP
 Blockchain anchoring, mobile app, holder accounts/wallets, DIDs/W3C VC, Apple/Google Wallet, MFA, SSO, extra roles,
 custom domains, offline QR, AI/biometrics, advanced analytics, any token/NFT/DAO. Roles: Platform Admin, Institution Admin only.
