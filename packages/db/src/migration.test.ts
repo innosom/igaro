@@ -35,6 +35,7 @@ const TENANT_TABLES = [
   'holder_groups',
   'bulk_jobs',
   'bulk_job_items',
+  'credential_job_failures',
 ];
 
 let n = 0;

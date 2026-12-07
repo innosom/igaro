@@ -48,6 +48,7 @@ export const TENANT_TABLES = [
   'holder_groups',
   'bulk_jobs',
   'bulk_job_items',
+  'credential_job_failures',
 ] as const;
 export type TenantTable = (typeof TENANT_TABLES)[number];
 
@@ -84,6 +85,7 @@ export interface TenantFixture {
   groupId: string;
   bulkJobId: string;
   bulkItemId: string;
+  jobFailureId: string;
   /** id of the seeded row in each tenant table */
   rowIds: Record<TenantTable, string>;
 }
@@ -121,6 +123,7 @@ function fixture(prefix: string, tag: string): TenantFixture {
     groupId: mkId(prefix, 19),
     bulkJobId: mkId(prefix, 20),
     bulkItemId: mkId(prefix, 21),
+    jobFailureId: mkId(prefix, 22),
   };
   return {
     ...f,
@@ -147,6 +150,7 @@ function fixture(prefix: string, tag: string): TenantFixture {
       holder_groups: f.groupId,
       bulk_jobs: f.bulkJobId,
       bulk_job_items: f.bulkItemId,
+      credential_job_failures: f.jobFailureId,
     },
   };
 }
@@ -391,6 +395,11 @@ async function seed(c: pg.Client, tenants: TenantFixture[]): Promise<void> {
         `INSERT INTO bulk_job_items (id, job_id, institution_id, holder_id, position) VALUES ($1,$2,$3,$4,0)`,
         [f.bulkItemId, f.bulkJobId, i, f.holderId],
       );
+      await c.query(`INSERT INTO credential_job_failures (id, institution_id, credential_id, kind) VALUES ($1,$2,$3,'EMAIL')`, [
+        f.jobFailureId,
+        i,
+        f.credentialId,
+      ]);
     }
     await c.query('COMMIT');
   } catch (e) {
@@ -527,6 +536,12 @@ export function insertForTenant(
               SELECT $1, j.id, $2, $3, 0 FROM j`,
         params: [newId, t.institutionId, t.holderId],
       };
+    case 'credential_job_failures':
+      // The seeded row is an open EMAIL failure (one open failure per credential and kind), so this one is a CARD.
+      return {
+        sql: `INSERT INTO credential_job_failures (id, institution_id, credential_id, kind) VALUES ($1,$2,$3,'CARD')`,
+        params: [newId, t.institutionId, t.credentialId],
+      };
   }
 }
 
@@ -554,4 +569,5 @@ export const MUTABLE_ASSIGNMENT: Record<TenantTable, string | undefined> = {
   holder_groups: `name = 'pwned'`,
   bulk_jobs: `status = 'RUNNING'`,
   bulk_job_items: `reason_code = 'PWNED'`,
+  credential_job_failures: `resolved_at = now()`,
 };

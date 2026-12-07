@@ -151,6 +151,20 @@ Illegal transitions return 409. Idempotency-Key is supported on `POST /holders/b
 
 All IA only, `Cache-Control: no-store`.
 
+### Overview (IA) - T-093, ADR 0064
+| Route | Behaviour |
+|---|---|
+| GET /overview | One call for the Overview page (below). Own institution only (session; RLS). Cached per institution in memory for at most 60 s (a dismiss clears it). |
+| POST /overview/getting-started/dismiss | Sets the per-institution "Hide this" flag. Body `{}`; CSRF required. Idempotent (`200 {dismissed:true}`); the first call writes audit entry `overview.getting_started_dismissed`. |
+
+`GET /overview` response:
+- `generatedAt` ISO time.
+- `counts`: same shape as `/dashboard/stats` (`{total, byStatus}`, EXPIRED computed).
+- `attention`: only non-zero items are present. `expiringSoon {count, days:30}` (ACTIVE, expires within 30 days); `holdersWithoutPhoto {count}` (non-archived); `failedEmails {count, days:14, credentialId?}` (open failures from the last 14 days); `failedCards {count, credentialId?}`; `importsToFix {count, batchId?}` (batches that still have ERROR rows); `signingKeyAge {ageDays}` (ACTIVE key, present from 335 days = 11 months). `credentialId` and `batchId` appear only when count is 1, so the page can link straight to it.
+- `scans`: counts from `verification_logs` of this institution only: `last7Days`, `last30Days`, `daily` (30 entries `{day:"YYYY-MM-DD", count}`, UTC days, oldest first, zero-filled, today last), `revokedSuspendedOrExpired` and `verificationFailed` (both over the 30 days). The 7 and 30 day totals are sums of the UTC day buckets. NOT_FOUND scans have no institution and are never counted. Counts only: no IP hash, user agent, token or credential id is selected or returned.
+- `recent`: the last 8 audit entries of this institution, newest first: `{at, action, actorName, target:{type,label}|null, text, details}`. `text` is a plain sentence ("Ada Admin revoked 2026-000003"); `target.label` is the credential number or holder name; `details` uses the same whitelist as the holder history (`reason, credentialNumber, credentialType, previousStatus, status, newCredentialNumber, fromGroupId, toGroupId, fields, via`).
+- `gettingStarted`: booleans `logoUploaded, themeChanged, credentialType, holder, publishedCardDesign, credentialIssued, dismissed`. `themeChanged` is true when any colour or font differs from the new-institution default.
+
 ## Health and readiness (no session, no rate limit, `Cache-Control: no-store`)
 | GET /health | `200 {status:"ok"}`: the process is up (liveness; container healthcheck) |
 | GET /ready | `200 {status:"ready", checks:{database, queue}}` or `503 {status:"unavailable", checks}` (readiness; for an external uptime monitor). `database` is `ok` or `fail` (a `SELECT 1` on the API's pool). `queue` is `ok` or `fail` (a read of the pg-boss queue table with the API's enqueue-only login), or `not_configured` when `ACCOUNT_MAIL_QUEUE` is not `pgboss` (not a failure). Each probe is cut off after 2 s and concurrent requests share one probe. The body holds only these fixed words: no host, URL, version, error text or secret. |

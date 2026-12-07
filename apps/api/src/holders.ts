@@ -256,7 +256,7 @@ const duplicateExternalId = () =>
 const EXPORT_MAX = 20_000;
 const HISTORY_MAX = 100;
 /** The only audit metadata keys the profile history shows. Everything else stays in the audit log. */
-const HISTORY_DETAIL_KEYS = new Set([
+export const HISTORY_DETAIL_KEYS: ReadonlySet<string> = new Set([
   'reason',
   'credentialNumber',
   'credentialType',
