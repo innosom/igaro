@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { ShieldAlert } from 'lucide-react';
-import { buildQuery, formatDateTime, STATUSES } from '@/lib/dashboard';
+import { buildQuery, STATUSES } from '@/lib/dashboard';
+import { RelativeTime } from '@/components/relative-time';
+import { groupedText, groupRecent } from '@/lib/relative-time';
 import {
   attentionLines,
   barHeights,
@@ -182,11 +184,11 @@ export function RecentCard({ recent }: { recent: OverviewData['recent'] }) {
         <EmptyState>No activity yet. Actions in your account are listed here.</EmptyState>
       ) : (
         <ul className="divide-y divide-line">
-          {recent.map((r, i) => (
-            <li key={`${r.at}-${i}`} className="py-2 text-sm first:pt-0 last:pb-0">
-              <p className="break-words">{r.text}</p>
+          {groupRecent(recent).map((g, i) => (
+            <li key={`${g.entry.at}-${i}`} className="py-2 text-sm first:pt-0 last:pb-0">
+              <p className="break-words">{groupedText(g)}</p>
               <p className="text-xs text-muted">
-                <time dateTime={r.at}>{formatDateTime(r.at)}</time>
+                <RelativeTime iso={g.entry.at} />
               </p>
             </li>
           ))}
