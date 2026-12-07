@@ -78,7 +78,8 @@ describe('cards', () => {
   it('TOTAL is a branded pill shaped like the status pills, with the kit credential icon', () => {
     const html = renderToStaticMarkup(<StatusTiles counts={{ total: 9, byStatus: {} }} />);
     const total = html.match(/<span data-testid="total-chip"[^>]*class="([^"]*)"/)?.[1] ?? '';
-    for (const c of ['rounded-full', 'border', 'px-2.5', 'py-0.5', 'text-xs', 'font-bold', 'whitespace-nowrap', 'border-igaro-ink', 'text-igaro-ink']) expect(total).toContain(c);
+    for (const c of ['rounded-full', 'border', 'px-2.5', 'py-0.5', 'text-xs', 'font-bold', 'whitespace-nowrap', 'border-ink', 'bg-panel', 'text-ink']) expect(total).toContain(c);
+    expect(total).not.toMatch(/dark:/);
     expect(html).toContain('TOTAL');
     expect(html).toContain('<rect x="3" y="5" width="18" height="14" rx="3"');
     // two tiles per row at 375 px
