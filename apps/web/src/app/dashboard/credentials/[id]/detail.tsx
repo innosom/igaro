@@ -9,11 +9,11 @@ import {
   buildAttributes,
   dateToIso,
   formatDate,
-  formatDateTime,
   validateReason,
 } from '@/lib/dashboard';
 import type { CredentialDetail, CredentialType } from '@/lib/dash-types';
 import { Btn, Card, Loading, PageTitle, StatusChip, useLoad } from '@/components/dash';
+import { RelativeTime } from '@/components/relative-time';
 import { AttributeFields } from '@/components/attribute-fields';
 import { Alert, Field, linkClass } from '@/components/ui';
 
@@ -227,7 +227,7 @@ export function CredentialDetailView() {
             <ul className="space-y-1 text-sm">
               {c.events.map((ev) => (
                 <li key={ev.id}>
-                  <span className="font-semibold">{ev.type}</span> - {formatDateTime(ev.createdAt)}
+                  <span className="font-semibold">{ev.type}</span> - <RelativeTime iso={ev.createdAt} />
                 </li>
               ))}
             </ul>

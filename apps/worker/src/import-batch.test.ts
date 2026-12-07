@@ -78,8 +78,8 @@ describe('runImportBatch', () => {
   it('strips metadata, hashes the stored bytes, processes every row and deletes the sources', async () => {
     const withExif = JPEG('Exif-GPS-secret', 'TRAILING-ARCHIVE');
     const s = setup(
-      [{ id: 'S-1' }, { id: 'S-2' }, { id: 'S-3', photo: 'holder' }],
-      [{ name: 'S-1.jpg', data: withExif }, { name: 'S-2.JPEG', data: JPEG() }, { name: 'unused.jpg', data: JPEG() }],
+      [{ id: 'ext-SENTINEL-S1-4d2e8b-not-in-logs' }, { id: 'S-2' }, { id: 'S-3', photo: 'holder' }],
+      [{ name: 'ext-SENTINEL-S1-4d2e8b-not-in-logs.jpg', data: withExif }, { name: 'S-2.JPEG', data: JPEG() }, { name: 'unused.jpg', data: JPEG() }],
     );
     await expect(runImportBatch(s.deps, JOB)).resolves.toBe('completed');
     expect(s.api.calls.map((c) => c.row)).toEqual([1, 2, 3]);
@@ -93,7 +93,7 @@ describe('runImportBatch', () => {
     expect(s.storage.objects.size).toBe(0); // CSV and ZIP deleted (personal data)
     const out = s.logs.join('');
     expect(out).not.toContain('Secret Person');
-    expect(out).not.toContain('S-1');
+    expect(out).not.toContain('ext-SENTINEL-S1-4d2e8b-not-in-logs');
   });
 
   it('records a bad photo on that row and keeps going', async () => {
