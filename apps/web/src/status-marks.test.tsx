@@ -213,8 +213,8 @@ describe('dashboard', () => {
     }
   });
   it('overview tiles and lists use the chip and the shared empty state', () => {
-    expect(text('src/app/dashboard/overview.tsx')).toMatch(/<StatusChip status=\{s\}/);
-    expect(text('src/app/dashboard/overview.tsx')).toContain('<EmptyState>');
+    expect(text('src/app/dashboard/overview-cards.tsx')).toMatch(/<StatusChip status=\{s\}/);
+    expect(text('src/app/dashboard/overview-cards.tsx')).toContain('<EmptyState>');
   });
 });
 
