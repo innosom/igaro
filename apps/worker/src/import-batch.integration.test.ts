@@ -43,7 +43,7 @@ describe.skipIf(!url)('import.batch via pg-boss (needs Postgres at DATABASE_URL)
   const api: ImportApi = {
     async start(job) {
       if (job.batchId === B_FAIL) throw new ImportApiError(503); // the API is down for this batch
-      return { status: 'PROCESSING', rows: [{ row: 1, status: 'PENDING', externalId: 'e-1', photo: 'holder' }], sources: {} };
+      return { status: 'PROCESSING', rows: [{ row: 1, status: 'PENDING', externalId: 'ext-SENTINEL-7f3c9a1b-not-in-logs', photo: 'holder' }], sources: {} };
     },
     async processRow(job, row) {
       rowCalls.push(`${job.batchId}:${row}`);
@@ -66,7 +66,7 @@ describe.skipIf(!url)('import.batch via pg-boss (needs Postgres at DATABASE_URL)
     const logger = createLogger('debug', { write: (s: string) => void logLines.push(s) });
     // Sources the job would delete when it finishes.
     await storage.put(`institutions/${INST}/imports/${B_OK}/source.csv`, Buffer.from('fullName\nSecret Person\n'), 'text/csv');
-    await storage.put(`institutions/${INST}/imports/${B_OK}/photos.zip`, makeZip([{ name: 'e-1.jpg', data: JPEG() }]), 'application/zip');
+    await storage.put(`institutions/${INST}/imports/${B_OK}/photos.zip`, makeZip([{ name: 'ext-SENTINEL-7f3c9a1b-not-in-logs.jpg', data: JPEG() }]), 'application/zip');
     worker = await startWorker({
       databaseUrl: url as string,
       schema,
@@ -97,7 +97,7 @@ describe.skipIf(!url)('import.batch via pg-boss (needs Postgres at DATABASE_URL)
     await waitFor(async () => (await jobRows(schema, B_OK)).some((r) => r.state === 'completed'));
     const out = logLines.join('');
     expect(out).not.toContain('Secret Person');
-    expect(out).not.toContain('e-1');
+    expect(out).not.toContain('ext-SENTINEL-7f3c9a1b-not-in-logs');
   }, 40000);
 
   it('marks the batch FAILED when the last attempt fails', async () => {
