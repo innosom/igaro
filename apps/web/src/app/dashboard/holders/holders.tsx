@@ -55,6 +55,12 @@ export function HoldersView() {
   const [filters, setFilters] = useState<HolderFilters>(DEFAULT_FILTERS);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
+  // The Overview links here with ?photo=missing (T-094).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('photo') === 'missing') {
+      setFilters((f) => ({ ...f, photo: 'missing' }));
+    }
+  }, []);
   const groupsState = useGroups();
   const { groups } = groupsState;
 
