@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useState } from 'react';
 import { api } from '@/lib/api';
-import { formatDate, formatDateTime } from '@/lib/dashboard';
+import { formatDate } from '@/lib/dashboard';
+import { RelativeTime } from '@/components/relative-time';
 import type { HolderProfile } from '@/lib/dash-types';
 import {
   ARCHIVED_ISSUE_REASON,
@@ -219,7 +220,7 @@ export function HolderProfileView() {
                     <li key={`${e.at}-${i}`} className="border-b border-line pb-2">
                       <p className="font-semibold text-ink">{historyLabel(e.action)}</p>
                       <p className="text-muted">
-                        {formatDateTime(e.at)}
+                        <RelativeTime iso={e.at} />
                         {e.actorName ? ` by ${e.actorName}` : ''}
                       </p>
                       {reason && <p className="text-ink">Reason: {reason}</p>}

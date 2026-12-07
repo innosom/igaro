@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, describeError } from '@/lib/api';
-import { buildQuery, formatDateTime } from '@/lib/dashboard';
+import { buildQuery } from '@/lib/dashboard';
+import { RelativeTime } from '@/components/relative-time';
 import type { AuditEntry, ChainResult } from '@/lib/dash-types';
 import { Btn, Card, PageTitle, tableCls, tdCls, thCls } from '@/components/dash';
 import { Alert } from '@/components/ui';
@@ -99,7 +100,7 @@ export function AuditView() {
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className={tdCls}>{String(r.seq)}</td>
-                <td className={tdCls}>{formatDateTime(r.createdAt)}</td>
+                <td className={tdCls}><RelativeTime iso={r.createdAt} /></td>
                 <td className={tdCls}>{r.action}</td>
                 <td className={`${tdCls} break-all`}>{r.targetType ? `${r.targetType} ${r.targetId ?? ''}` : ''}</td>
                 <td className={tdCls}>{typeof r.metadata?.reason === 'string' ? r.metadata.reason : ''}</td>
