@@ -32,6 +32,7 @@ import { DEFAULT_PHOTO_MAX_BYTES, registerHolders } from './holders.js';
 import type { ObjectStorage } from './storage.js';
 import { PublicLookupService, registerHolderView, registerPublicKeys } from './public-lookups.js';
 import { VerifyService, registerVerify } from './verify.js';
+import { OverviewService, registerOverview } from './overview.js';
 import { hashIp, loggerOptions } from './logging.js';
 import { registerReady } from './ready.js';
 
@@ -90,6 +91,8 @@ export interface BuildAppOptions {
   storage?: ObjectStorage;
   /** Per-institution limit for key rotation and compromise (default 10 per hour). */
   keyChangeRateLimit?: KeyChangeRateLimit;
+  /** How long GET /overview is cached per institution (default 60 s, the maximum; 0 disables, tests). */
+  overviewCacheMs?: number;
   /** Log destination; tests capture logs here. */
   logStream?: DestinationStream;
 }
@@ -232,6 +235,10 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
         }
         registerCardEndpoints(api, { db: opts.db, storage: opts.storage, log: app.log, opsAlerts: opts.opsAlerts });
         registerCredentialQueries(api, new CredentialQueryService(opts.db, opts.config.auditHeadPublicKeys ?? {}));
+        registerOverview(api, {
+          svc: new OverviewService(opts.db, { cacheMs: opts.overviewCacheMs, hashIp: (ip) => hashIp(ip, ipHashKey) }),
+          log: app.log,
+        });
         registerVerify(
           api,
           new VerifyService({

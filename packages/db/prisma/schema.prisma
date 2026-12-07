@@ -122,7 +122,9 @@ model Institution {
   headingFont     String            @default("noto-sans") @map("heading_font")
   bodyFont        String            @default("noto-sans") @map("body_font")
   logoDarkKey     String?           @map("logo_dark_key")
-  cardTitle       String?           @map("card_title")
+  // T-093 (ADR 0064): "Hide this" on the Getting started checklist.
+  gettingStartedDismissedAt DateTime? @map("getting_started_dismissed_at") @db.Timestamptz(6)
+  cardTitle      String?           @map("card_title")
   publicFields    Json              @default("[]") @map("public_fields")
   status          InstitutionStatus @default(ACTIVE)
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -147,6 +149,7 @@ model Institution {
   bulkJobs            BulkJob[]
   cardDesigns         CardDesign[]
   cardDesignPreviews  CardDesignPreview[]
+  jobFailures         CredentialJobFailure[]
 
   @@map("institutions")
 }
@@ -338,6 +341,7 @@ model Credential {
   events        CredentialEvent[]
   verifications VerificationLog[]
   importRows    ImportRow[]
+  jobFailures   CredentialJobFailure[]
 
   @@unique([institutionId, credentialNumber])
   @@unique([institutionId, supersededById])
@@ -688,4 +692,21 @@ model BulkJobItem {
   @@unique([jobId, holderId])
   @@index([jobId, position])
   @@map("bulk_job_items")
+}
+
+// T-093 (ADR 0064). Failed holder emails and card renders, for the overview's "needs your attention". The partial unique
+// index (one open failure per credential and kind) exists only in the migration SQL.
+model CredentialJobFailure {
+  id            String    @id @default(uuid()) @db.Uuid
+  institutionId String    @map("institution_id") @db.Uuid
+  credentialId  String    @map("credential_id") @db.Uuid
+  kind          String
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(6)
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  credential  Credential  @relation(fields: [institutionId, credentialId], references: [institutionId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([institutionId, createdAt])
+  @@map("credential_job_failures")
 }

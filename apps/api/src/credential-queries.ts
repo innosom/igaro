@@ -19,7 +19,7 @@ const TYPE_CODE_RE = /^[A-Z][A-Z0-9_]{1,39}$/;
 const CURSOR_RE = /^[A-Za-z0-9_-]{1,120}$/;
 
 /** Effective status. EXPIRED is computed (invariant 4) and only ever replaces ACTIVE (invariant 7 order). */
-const EFFECTIVE_STATUS = `(CASE WHEN c.status = 'ACTIVE' AND c.expires_at IS NOT NULL AND c.expires_at <= now()
+export const EFFECTIVE_STATUS = `(CASE WHEN c.status = 'ACTIVE' AND c.expires_at IS NOT NULL AND c.expires_at <= now()
                                  THEN 'EXPIRED' ELSE c.status::text END)`;
 
 const likeEscape = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
