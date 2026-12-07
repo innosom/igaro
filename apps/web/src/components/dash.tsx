@@ -70,7 +70,7 @@ export function TotalChip() {
   return (
     <span
       data-testid="total-chip"
-      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-igaro-ink bg-white px-2.5 py-0.5 text-xs font-bold text-igaro-ink dark:border-igaro-paper dark:bg-transparent dark:text-igaro-paper"
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ink bg-panel px-2.5 py-0.5 text-xs font-bold text-ink"
     >
       <Icon name="credentials" size={14} />
       TOTAL
