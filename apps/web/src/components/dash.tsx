@@ -58,9 +58,22 @@ export function EmptyState({ children }: { children: ReactNode }) {
 export function StatusChip({ status }: { status: string }) {
   const icon = statusIcon(status);
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold ${statusClass(status)}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-bold ${statusClass(status)}`}>
       {icon && <Icon name={icon} size={14} />}
       {status}
+    </span>
+  );
+}
+
+/** TOTAL pill: same shape, size and icon size as StatusChip, but brand Ink (not a status colour). */
+export function TotalChip() {
+  return (
+    <span
+      data-testid="total-chip"
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-igaro-ink bg-white px-2.5 py-0.5 text-xs font-bold text-igaro-ink dark:border-igaro-paper dark:bg-transparent dark:text-igaro-paper"
+    >
+      <Icon name="credentials" size={14} />
+      TOTAL
     </span>
   );
 }
