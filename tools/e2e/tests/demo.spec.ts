@@ -5,7 +5,7 @@
 // Steps: create institution -> invite -> accept + login -> branding -> credential type -> holder + photo -> issue ->
 // open the QR URL (VERIFIED) -> holder email + private page -> suspend (SUSPENDED) -> reinstate (VERIFIED) -> revoke
 // (REVOKED, reinstate impossible) -> reissue (old SUPERSEDED with link) -> CSV+ZIP import with one email per holder ->
-// audit chain -> optional database tamper checks (needs E2E_DATABASE_URL, a superuser).
+// audit chain -> database tamper checks (E2E_DATABASE_URL, a superuser URL, is required since T-101 and must name an "e2e" database).
 import { randomBytes } from 'node:crypto';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import pg from 'pg';
@@ -89,6 +89,15 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     await platformPage.getByRole('button', { name: 'Create and invite' }).click();
     await expect(platformPage.getByRole('status')).toContainText('An invite was sent');
     await expect(platformPage.getByRole('row', { name: new RegExp(s.slug) })).toBeVisible();
+    // T-101 (ADR 0068): prove the stack under test uses the E2E database that global-setup checked, not another one.
+    const probe = new pg.Client({ connectionString: need('E2E_DATABASE_URL') });
+    await probe.connect();
+    try {
+      const { rowCount } = await probe.query('SELECT 1 FROM institutions WHERE slug = $1', [s.slug]);
+      expect(rowCount, 'the new institution is in the E2E database: start the API and worker with the E2E DATABASE_URL').toBe(1);
+    } finally {
+      await probe.end();
+    }
   });
 
   test('2. the institution admin accepts the invite from the email and logs in', async () => {
