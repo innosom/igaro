@@ -1,102 +1,100 @@
-'use client';
-
-import { useState } from 'react';
-import { formatDate } from '@/lib/dashboard';
-import { tapButtonFull } from '@/lib/phone';
+import Link from 'next/link';
 import type { PlatformInstitution } from '@/lib/platform';
-import { StatusChip } from '@/components/dash';
-import { Icon } from '@/components/icons';
-import { Field, btnBase, btnKind } from '@/components/ui';
+import { inviteLabel } from '@/lib/platform';
+import { StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
+import { linkClass } from '@/components/ui';
 
-/** Key ids are long: show the start and end, the copy button gives the whole id. */
+/** Key ids are long: show the start and end. */
 export function truncateKid(kid: string, keep = 8): string {
   return kid.length <= keep * 2 + 1 ? kid : `${kid.slice(0, keep)}…${kid.slice(-keep)}`;
 }
 
-function CopyKid({ kid }: { kid: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      type="button"
-      aria-label={done ? 'Key id copied' : `Copy key id ${kid}`}
-      onClick={() => {
-        void navigator.clipboard?.writeText(kid).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 2000);
-        }, () => undefined);
-      }}
-      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-line-strong bg-panel text-ink hover:bg-subtle"
-    >
-      <Icon name="copy" size={18} />
-    </button>
-  );
+export const institutionHref = (id: string): string => `/dashboard/platform/institutions/${encodeURIComponent(id)}`;
+
+const toneCls = { ok: 'text-ok', warn: 'text-warn', muted: 'text-muted' } as const;
+
+/** Admin invite text. The words carry the meaning; the amber (Suspended) colour is only a second signal. */
+export function InviteText({ state }: { state: PlatformInstitution['firstAdminInvite'] }) {
+  const l = inviteLabel(state);
+  return <span className={`font-medium ${toneCls[l.tone]}`}>{l.text}</span>;
 }
 
-/** Below 640 px institutions are cards, not a table (T-089). The table shows from 640 px up. */
-export function InstitutionCards(props: {
-  items: PlatformInstitution[];
-  busy: boolean;
-  suspending: string | null;
-  reason: string;
-  reasonError?: string;
-  onReason: (v: string) => void;
-  onStartSuspend: (id: string) => void;
-  onCancelSuspend: () => void;
-  onSetStatus: (i: PlatformInstitution, status: 'ACTIVE' | 'SUSPENDED') => void;
-}) {
-  const full = `${btnBase} ${tapButtonFull}`;
+/** Below 640 px institutions are tappable cards (44 px minimum), not a table. The table shows from 640 px up. */
+export function InstitutionCards({ items }: { items: PlatformInstitution[] }) {
   return (
     <ul aria-label="Institutions" className="space-y-3 sm:hidden">
-      {props.items.map((i) => (
-        <li key={i.id} className="rounded-lg border border-line bg-panel p-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <p className="min-w-0 break-words font-semibold text-ink">{i.name}</p>
-            <StatusChip status={i.status} />
-          </div>
-          <p className="break-all text-sm text-muted">{i.slug}</p>
-          <div className="mt-2 flex items-center gap-2 text-sm">
-            <span className="text-xs text-muted">Key</span>
-            {i.activeKid ? (
-              <>
-                <code className="min-w-0 flex-1 truncate text-ink" title={i.activeKid}>
-                  {truncateKid(i.activeKid)}
-                </code>
-                <CopyKid kid={i.activeKid} />
-              </>
-            ) : (
-              <span className="text-ink">None</span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-muted">Created {formatDate(i.createdAt)}</p>
-          <div className="mt-3">
-            {i.status === 'SUSPENDED' ? (
-              <button type="button" disabled={props.busy} onClick={() => props.onSetStatus(i, 'ACTIVE')} className={`${full} ${btnKind.secondary}`}>
-                Reactivate
-              </button>
-            ) : props.suspending === i.id ? (
-              <div>
-                <Field
-                  id={`creason-${i.id}`}
-                  label={`Reason for suspending ${i.name}`}
-                  value={props.reason}
-                  onChange={props.onReason}
-                  error={props.reasonError}
-                />
-                <button type="button" disabled={props.busy} onClick={() => props.onSetStatus(i, 'SUSPENDED')} className={`${full} ${btnKind.danger}`}>
-                  Confirm suspend
-                </button>
-                <button type="button" onClick={props.onCancelSuspend} className={`${full} ${btnKind.secondary} mt-2`}>
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button type="button" onClick={() => props.onStartSuspend(i.id)} className={`${full} ${btnKind.secondary}`}>
-                Suspend
-              </button>
-            )}
-          </div>
+      {items.map((i) => (
+        <li key={i.id}>
+          <Link
+            href={institutionHref(i.id)}
+            aria-label={`Open ${i.name}`}
+            className="block min-h-11 rounded-lg border border-line bg-panel p-3 hover:bg-subtle"
+          >
+            <span className="flex flex-wrap items-start justify-between gap-2">
+              <span className="min-w-0 break-words font-semibold text-ink">{i.name}</span>
+              <StatusChip status={i.status} />
+            </span>
+            <span className="block break-all text-sm text-muted">{i.slug}</span>
+            <span className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+              <span>
+                <span className="text-xs text-muted">Admin invite </span>
+                <InviteText state={i.firstAdminInvite} />
+              </span>
+              <span>
+                <span className="text-xs text-muted">Credentials </span>
+                <span className="font-semibold text-ink">{i.credentialCount ?? 0}</span>
+              </span>
+            </span>
+            <span className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-ink underline underline-offset-2">
+              Open
+              <span aria-hidden="true">›</span>
+            </span>
+          </Link>
         </li>
       ))}
     </ul>
+  );
+}
+
+export function InstitutionTable({ items }: { items: PlatformInstitution[] }) {
+  return (
+    <div className="overflow-x-auto max-sm:hidden">
+      <table className={tableCls}>
+        <caption className="sr-only">Institutions</caption>
+        <thead>
+          <tr>
+            <th className={thCls}>Name</th>
+            <th className={thCls}>Status</th>
+            <th className={thCls}>Admin invite</th>
+            <th className={thCls}>Credentials</th>
+            <th className={thCls}>
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <tr key={i.id}>
+              <td className={tdCls}>
+                <span className="block font-semibold text-ink">{i.name}</span>
+                <span className="block break-all text-xs text-muted">{i.slug}</span>
+              </td>
+              <td className={tdCls}>
+                <StatusChip status={i.status} />
+              </td>
+              <td className={tdCls}>
+                <InviteText state={i.firstAdminInvite} />
+              </td>
+              <td className={tdCls}>{i.credentialCount ?? 0}</td>
+              <td className={tdCls}>
+                <Link href={institutionHref(i.id)} aria-label={`Open ${i.name}`} className={`${linkClass} inline-flex min-h-11 items-center`}>
+                  Open
+                </Link>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

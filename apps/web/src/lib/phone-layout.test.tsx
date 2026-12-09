@@ -2,11 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { CredentialType } from './dash-types';
-import type { PlatformInstitution } from './platform';
 import { tapButtonFull, tapSelect } from './phone';
 import { CredentialCards, type CredentialRow } from '@/app/dashboard/holders/[id]/credential-cards';
 import { TypeCards } from '@/app/dashboard/types/type-cards';
-import { InstitutionCards, truncateKid } from '@/app/dashboard/platform/institution-cards';
 import { TapCheckbox } from '@/components/holders/tap-checkbox';
 import { TopSearch } from '@/components/top-search';
 
@@ -91,49 +89,6 @@ describe('credential types as cards (below 640 px)', () => {
 
   it('offers Delete only for a type with no credentials', () => {
     expect(html.match(/>Delete</g)).toHaveLength(1);
-  });
-});
-
-const inst = (over: Partial<PlatformInstitution> = {}): PlatformInstitution => ({
-  id: 'i1',
-  name: 'Example University',
-  slug: 'example-uni',
-  status: 'ACTIVE',
-  createdAt: '2026-03-04T00:00:00Z',
-  updatedAt: '2026-03-04T00:00:00Z',
-  activeKid: 'igaro-example-uni-2026-0123456789abcdef',
-  ...over,
-});
-const baseProps = {
-  busy: false,
-  suspending: null,
-  reason: '',
-  onReason: () => undefined,
-  onStartSuspend: () => undefined,
-  onCancelSuspend: () => undefined,
-  onSetStatus: () => undefined,
-};
-
-describe('platform institutions as cards (below 640 px)', () => {
-  it('shows name, slug, status, a truncated key id with a copy button, and a full-width action', () => {
-    const html = renderToStaticMarkup(<InstitutionCards {...baseProps} items={[inst(), inst({ id: 'i2', name: 'Other', status: 'SUSPENDED', activeKid: null })]} />);
-    expect(html).toContain('sm:hidden');
-    for (const t of ['Example University', 'example-uni', 'ACTIVE', 'SUSPENDED']) expect(html).toContain(t);
-    const kid = 'igaro-example-uni-2026-0123456789abcdef';
-    expect(html).toContain(`>${truncateKid(kid)}<`);
-    expect(html).not.toContain(`>${kid}<`);
-    expect(html).toContain(`aria-label="Copy key id ${kid}"`);
-    expect(html).toMatch(/aria-label="Copy key id[^>]*class="[^"]*h-11 w-11/);
-    expect(html).toContain('>Suspend<');
-    expect(html).toContain('>Reactivate<');
-    expect(html).toContain(tapButtonFull);
-  });
-
-  it('keeps short key ids whole and asks for a reason before suspending', () => {
-    expect(truncateKid('short-kid')).toBe('short-kid');
-    const html = renderToStaticMarkup(<InstitutionCards {...baseProps} suspending="i1" items={[inst()]} />);
-    expect(html).toContain('Reason for suspending Example University');
-    expect(html).toContain('Confirm suspend');
   });
 });
 

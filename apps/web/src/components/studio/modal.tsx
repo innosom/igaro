@@ -62,7 +62,7 @@ export function ConfirmDialog(props: {
         aria-modal="true"
         aria-labelledby={`${id}-t`}
         aria-describedby={`${id}-d`}
-        className="w-full max-w-md rounded-lg border border-line-strong bg-panel p-5 shadow-xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-lg border border-line-strong bg-panel p-5 shadow-xl"
       >
         <h2 id={`${id}-t`} className="mb-2 text-lg font-bold text-ink">
           {props.title}
