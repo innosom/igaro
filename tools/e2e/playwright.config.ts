@@ -5,9 +5,12 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
   testMatch: /.*\.spec\.ts/,
+  // Refuses to run unless E2E_DATABASE_URL names an "e2e" database (T-101, ADR 0068).
+  globalSetup: './tests/global-setup.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  maxFailures: 1, // the specs are ordered stories: stop at the first failure instead of piling up side effects
   timeout: 5 * 60_000,
   expect: { timeout: 15_000 },
   reporter: [['list']],

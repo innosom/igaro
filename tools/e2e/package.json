@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "e2e": "playwright test",
+    "e2e:db": "node scripts/setup-db.mjs",
     "e2e:install": "playwright install chromium"
   },
   "devDependencies": {

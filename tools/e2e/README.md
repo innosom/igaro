@@ -23,14 +23,60 @@ Not here (covered by vitest suites): cross-tenant (404 + RLS), audit tamper with
 network off, p95 latency, log hygiene (`apps/api/src/no-secrets-in-logs.test.ts`), the 500-holder import
 (`apps/api/src/import-internal.test.ts`).
 
+Platform admin screens (`tests/platform.spec.ts`, T-101; own institutions, independent of the demo story):
+
+1. stats tiles visible (four tiles, alerts strip)
+2. search by name and by slug (case-insensitive), empty state, detail page opens (Admins, Signing key, History)
+3. the platform list and detail pages at 375 px (no sideways scroll, 2x2 tiles, cards instead of a table, tap targets of 44 px, suspend dialog fits)
+4. resend invite: a new Mailpit email arrives, the old link fails, the new link works
+5. suspend: the confirm button stays disabled without a reason, without the slug, and with a mismatching slug; then `/v/:token` of that institution shows "VALID, WITH WARNING" and its admin cannot sign in
+6. reactivate: `/v/:token` shows VERIFIED again
+
+## Own database (never the demo database)
+
+The E2E run creates institutions, and institutions cannot be deleted (no deletion is added anywhere, by design). Running
+against the demo database would leave `E2E University ...` rows behind forever, so E2E has **its own database**, `igaro_e2e`
+(ADR 0068).
+
+```
+E2E_ADMIN_DATABASE_URL='postgresql://<superuser>:<password>@127.0.0.1:5432/postgres' \
+E2E_PLATFORM_PASSWORD='<password for the seeded platform admin>' \
+pnpm --filter @igaro/e2e e2e:db
+```
+
+`scripts/setup-db.mjs` creates the database if it is missing (`E2E_DB_NAME`, default `igaro_e2e`, must contain `e2e`), runs
+`prisma migrate deploy` against it and seeds it (`pnpm db:seed` logic): the platform admin (`E2E_PLATFORM_EMAIL` and
+`E2E_PLATFORM_PASSWORD` are passed as the seed admin email and password; if `E2E_PLATFORM_PASSWORD` is unset the seed's
+test-only default password is used) and also the demo institution (`eau`) in `igaro_e2e`. `E2E_DB_NAME` is at most 63
+characters. It is safe to repeat. It prints the `E2E_DATABASE_URL` to use, with the password masked. It never touches another database and never drops anything. Postgres roles (`igaro_app`,
+`igaro_worker`) are cluster-wide and already exist if the compose stack was initialised.
+
+**Start the API and the worker with the e2e database.** The test cannot change the database of a running process; you point
+them at it:
+
+```
+DATABASE_URL=postgresql://<owner>:<pw>@127.0.0.1:5432/igaro_e2e
+APP_DATABASE_URL=postgresql://igaro_app:<pw>@127.0.0.1:5432/igaro_e2e
+WORKER_DATABASE_URL=...      # if you use it, also igaro_e2e
+```
+
+(the web app only proxies to the API and needs no database setting). Guards, so a mistake fails loudly instead of polluting the demo data:
+
+- `tests/global-setup.ts` (Playwright `globalSetup`) refuses to run unless `E2E_DATABASE_URL` is set, names a database containing
+  `e2e`, and actually connects to it. Before any institution is created it also logs in as the platform admin through
+  `E2E_BASE_URL` (`/api/v1/auth/login`, then `/auth/me`) and requires that user id to exist in the e2e database, which proves
+  the running API uses it. It is read-only and prints no URLs or tokens.
+- `demo.spec.ts` step 1 also checks that the institution it just created through the UI exists in that database. If the API is
+  running against another database the run stops there.
+
 ## Prerequisites
 
-The stack must already be running and reachable, with a platform admin seeded:
+The stack must already be running and reachable, with a platform admin seeded **in the e2e database** (see above):
 
-- Postgres migrated and seeded (`pnpm db:seed`), MinIO, **Mailpit** (`docker compose up -d`)
-- API (`apps/api`) with `MASTER_KEY`, `INTERNAL_API_TOKEN`, `ACCOUNT_MAIL_QUEUE=pgboss`, `DELIVERY_PAYLOAD_KEY`, S3 settings
+- Postgres, MinIO, **Mailpit** (`docker compose up -d`); the e2e database migrated and seeded with `e2e:db`
+- API (`apps/api`) with `MASTER_KEY`, `INTERNAL_API_TOKEN`, `ACCOUNT_MAIL_QUEUE=pgboss`, `DELIVERY_PAYLOAD_KEY`, S3 settings, and the e2e `DATABASE_URL` / `APP_DATABASE_URL`
 - **Worker** (`apps/worker`) with the same queue, SMTP to Mailpit, `INTERNAL_API_URL`, `INTERNAL_API_TOKEN`, `DELIVERY_PAYLOAD_KEY`, S3 settings
-  (emails, card rendering and the import all depend on it)
+  and the same e2e database (emails, card rendering and the import all depend on it)
 - Web (`apps/web`) built and started, proxying `/api/v1` to the API; `WEB_BASE_URL` for mail links should be the same origin
 - `.env.example` documents each variable. Use test-only values; never point this at production.
 
@@ -40,6 +86,7 @@ The stack must already be running and reachable, with a platform admin seeded:
 pnpm install
 pnpm --filter @igaro/e2e e2e:install        # downloads Chromium once (add `--with-deps` on a bare Linux host)
 
+E2E_DATABASE_URL='postgresql://<superuser>:<pw>@127.0.0.1:5432/igaro_e2e' \
 E2E_PLATFORM_EMAIL=platform-admin@igaro.test \
 E2E_PLATFORM_PASSWORD='<the seeded platform admin password>' \
 pnpm e2e
@@ -50,12 +97,15 @@ pnpm e2e
 | `E2E_PLATFORM_EMAIL` / `E2E_PLATFORM_PASSWORD` | required | seeded platform admin |
 | `E2E_BASE_URL` | `http://127.0.0.1:3000` | web origin |
 | `E2E_MAILPIT_URL` | `http://127.0.0.1:8025` | Mailpit REST API |
-| `E2E_DATABASE_URL` | unset | **superuser** connection; enables steps 12 and 13. Local throwaway compose database only, never staging. Traces may contain typed passwords; do not upload test-results/. |
+| `E2E_DATABASE_URL` | required | **superuser** connection to the e2e database (name must contain `e2e`); used by the guard, the database check and steps 12 and 13. Local throwaway compose database only, never staging. Traces may contain typed passwords; do not upload test-results/. |
+| `E2E_ADMIN_DATABASE_URL` | required for `e2e:db` only | superuser URL used to create the e2e database |
+| `E2E_DB_NAME` | `igaro_e2e` | `e2e:db` only; must contain `e2e` |
 | `E2E_IMPORT_ROWS` | `25` | holders in the import step (500 for the full criterion) |
 
 Every run creates a fresh institution (`e2e-<random>`) and unique emails, so it can be repeated. It leaves that
-institution behind; suspend it from the platform screen if you need to tidy up. Steps 12 and 13 modify and then restore
-a row of that institution only.
+institution behind (in the e2e database, which nobody else uses; institutions cannot be deleted). Steps 12 and 13 modify and
+then restore a row of that institution only. To start from nothing, drop the e2e database yourself
+(`DROP DATABASE igaro_e2e`) and run `e2e:db` again; the scripts never do that for you.
 
 ## Security notes
 
@@ -69,6 +119,14 @@ a row of that institution only.
 Type-checks and lists (`pnpm --filter @igaro/e2e typecheck`, `pnpm exec playwright test --list`). See the T-048 report for whether it
 has been executed against a live stack; the selectors were written from the web source and may need small adjustments
 on the first live run.
+
+### T-101 (2026-12-09)
+
+**The new specs were not executed against a live stack.** `tests/platform.spec.ts`, the e2e database guard
+(`tests/global-setup.ts`), `scripts/setup-db.mjs` and the database check added to demo step 1 were only checked with
+`pnpm --filter @igaro/e2e typecheck`, `lint` and `pnpm exec playwright test --list` (20 tests listed). Selectors and labels were taken from
+`apps/web/src/app/dashboard/platform/*` and may need small adjustments on the first live run. `E2E_DATABASE_URL` is now
+mandatory for every run (it was optional before), so older local commands need it added.
 
 ### T-062 (2026-11-28)
 
