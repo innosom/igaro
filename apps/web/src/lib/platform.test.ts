@@ -28,10 +28,10 @@ describe('statTiles', () => {
 });
 
 describe('invite helpers', () => {
-  it('labels each state; expired is the amber tone', () => {
-    expect(inviteLabel('ACCEPTED')).toEqual({ text: 'Accepted', tone: 'ok' });
-    expect(inviteLabel('PENDING').text).toBe('Pending');
-    expect(inviteLabel('EXPIRED')).toEqual({ text: 'Invite expired', tone: 'warn' });
+  it('labels each state', () => {
+    expect(inviteLabel('ACCEPTED')).toEqual({ text: 'Accepted', tone: 'normal' });
+    expect(inviteLabel('PENDING')).toEqual({ text: 'Pending', tone: 'muted' });
+    expect(inviteLabel('EXPIRED')).toEqual({ text: 'Invite expired', tone: 'expired' });
     expect(inviteLabel(null).text).toBe('No admin');
   });
   it('allows resend only for pending or expired', () => {

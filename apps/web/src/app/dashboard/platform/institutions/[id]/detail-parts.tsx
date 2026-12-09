@@ -1,10 +1,8 @@
-import { canResend, historyEvents, inviteLabel, type InstitutionDetail } from '@/lib/platform';
-import { formatDateTime } from '@/lib/dashboard';
+import { canResend, historyEvents, type InstitutionDetail } from '@/lib/platform';
+import { RelativeTime } from '@/components/relative-time';
 import { Card, StatusChip } from '@/components/dash';
 import { btnBase, btnKind } from '@/components/ui';
-import { truncateKid } from '../../institution-cards';
-
-const toneCls = { ok: 'text-ok', warn: 'text-warn', muted: 'text-muted' } as const;
+import { InviteText, truncateKid } from '../../institution-cards';
 
 export function AdminsCard({ admins, busyId, onResend }: { admins: InstitutionDetail['admins']; busyId: string | null; onResend: (id: string) => void }) {
   return (
@@ -14,14 +12,24 @@ export function AdminsCard({ admins, busyId, onResend }: { admins: InstitutionDe
       ) : (
         <ul className="divide-y divide-line">
           {admins.map((a) => {
-            const l = inviteLabel(a.inviteState);
             return (
               <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
                 <div className="min-w-0">
                   <p className="break-all font-medium text-ink">{a.email}</p>
                   <p className="text-sm">
-                    <span className={`font-medium ${toneCls[l.tone]}`}>{l.text}</span>
-                    {a.invitedAt && <span className="text-muted"> · invited {formatDateTime(a.invitedAt)}</span>}
+                    <InviteText state={a.inviteState} />
+                    {a.invitedAt && (
+                      <span className="text-muted">
+                        {' '}
+                        · invited <RelativeTime iso={a.invitedAt} />
+                      </span>
+                    )}
+                    {a.acceptedAt && (
+                      <span className="text-muted">
+                        {' '}
+                        · accepted <RelativeTime iso={a.acceptedAt} />
+                      </span>
+                    )}
                   </p>
                 </div>
                 {canResend(a.inviteState) && (
@@ -59,7 +67,7 @@ export function KeyCard({ keys, activeKid }: { keys: InstitutionDetail['keys']; 
               </code>
               <span>
                 <span className="font-medium text-ink">{k.kid === activeKid ? 'Active' : k.status.charAt(0) + k.status.slice(1).toLowerCase()}</span>
-                <span className="text-muted"> · created {formatDateTime(k.createdAt)}</span>
+                <span className="text-muted"> · created <RelativeTime iso={k.createdAt} /></span>
               </span>
             </li>
           ))}
@@ -76,7 +84,7 @@ export function HistoryCard({ detail }: { detail: InstitutionDetail }) {
         {historyEvents(detail).map((e) => (
           <li key={e.key} data-event={e.key}>
             <p>
-              <strong className="text-ink">{e.label}</strong> <span className="text-muted">{formatDateTime(e.at)}</span>
+              <strong className="text-ink">{e.label}</strong> <span className="text-muted"><RelativeTime iso={e.at} /></span>
             </p>
             {e.note && <p className="break-words">Reason: {e.note}</p>}
           </li>
