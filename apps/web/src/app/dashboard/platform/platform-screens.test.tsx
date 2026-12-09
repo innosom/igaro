@@ -62,12 +62,15 @@ describe('institutions list', () => {
     expect(cards + table).not.toContain('Suspend<');
     expect(cards + table).not.toContain('Confirm suspend');
   });
-  it('shows each invite state; expired is in the amber (warn) text colour', () => {
+  it('shows each invite state without status colours; expired is plain text with an icon', () => {
     for (const html of [cards, table]) {
       expect(html).toContain('Accepted');
       expect(html).toContain('>Pending<');
       expect(html).toContain('No admin');
-      expect(html).toMatch(/text-warn">Invite expired</);
+      expect(html).toMatch(/data-invite="expired"[^>]*>.*?<\/svg>Invite expired</);
+      const invites = html.match(/<span data-invite="[^>]*>/g) ?? [];
+      expect(invites.length).toBeGreaterThanOrEqual(4);
+      for (const tag of invites) expect(tag).not.toMatch(/text-(ok|warn|bad)\b/);
     }
   });
   it('table: hidden on phones, columns as specified, credentials count and Open link', () => {

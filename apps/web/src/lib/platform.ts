@@ -68,15 +68,15 @@ export function statTiles(s: PlatformStats): StatTile[] {
   ];
 }
 
-/** Admin invite column text. EXPIRED reads in the Suspended amber (`warn`) text colour; the words carry the meaning too. */
-export function inviteLabel(state: InviteState | null | undefined): { text: string; tone: 'ok' | 'warn' | 'muted' } {
+/** Admin invite text. Never a status colour: Accepted is normal text, Pending muted Stone, Expired plain text with a small icon. */
+export function inviteLabel(state: InviteState | null | undefined): { text: string; tone: 'normal' | 'muted' | 'expired' } {
   switch (state) {
     case 'ACCEPTED':
-      return { text: 'Accepted', tone: 'ok' };
+      return { text: 'Accepted', tone: 'normal' };
     case 'PENDING':
       return { text: 'Pending', tone: 'muted' };
     case 'EXPIRED':
-      return { text: 'Invite expired', tone: 'warn' };
+      return { text: 'Invite expired', tone: 'expired' };
     default:
       return { text: 'No admin', tone: 'muted' };
   }

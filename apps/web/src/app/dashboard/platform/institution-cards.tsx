@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { PlatformInstitution } from '@/lib/platform';
 import { inviteLabel } from '@/lib/platform';
 import { StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
+import { Icon } from '@/components/icons';
 import { linkClass } from '@/components/ui';
 
 /** Key ids are long: show the start and end. */
@@ -11,12 +12,26 @@ export function truncateKid(kid: string, keep = 8): string {
 
 export const institutionHref = (id: string): string => `/dashboard/platform/institutions/${encodeURIComponent(id)}`;
 
-const toneCls = { ok: 'text-ok', warn: 'text-warn', muted: 'text-muted' } as const;
-
-/** Admin invite text. The words carry the meaning; the amber (Suspended) colour is only a second signal. */
+/**
+ * Admin invite text. No status colours (they are for credential status only): Accepted is normal text (Ink, Paper in dark),
+ * Pending is muted Stone, Invite expired is plain Ink text with a small kit icon (not a pill). All use theme tokens, so they
+ * stay readable in light, dark and system themes.
+ */
 export function InviteText({ state }: { state: PlatformInstitution['firstAdminInvite'] }) {
   const l = inviteLabel(state);
-  return <span className={`font-medium ${toneCls[l.tone]}`}>{l.text}</span>;
+  if (l.tone === 'expired') {
+    return (
+      <span data-invite="expired" className="inline-flex items-center gap-1 font-medium text-ink">
+        <Icon name="expired" size={14} />
+        {l.text}
+      </span>
+    );
+  }
+  return (
+    <span data-invite={l.tone} className={l.tone === 'muted' ? 'font-medium text-muted' : 'font-medium text-ink'}>
+      {l.text}
+    </span>
+  );
 }
 
 /** Below 640 px institutions are tappable cards (44 px minimum), not a table. The table shows from 640 px up. */
