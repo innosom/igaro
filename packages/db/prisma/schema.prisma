@@ -394,6 +394,7 @@ model VerificationLog {
 
   @@index([credentialId, createdAt])
   @@index([institutionId, createdAt])
+  @@index([createdAt])
   @@map("verification_logs")
 }
 

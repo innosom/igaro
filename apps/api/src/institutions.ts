@@ -10,10 +10,11 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify
 import type { PoolClient } from 'pg';
 import { generateSigningKey } from '@igaro/core';
 import { newOneTimeToken, normalizeEmail, type AccountService } from './account.js';
-import type { AuthSession } from './auth.js';
+import { sha256Hex, type AuthSession } from './auth.js';
 import { isUuid, type Db, type PlatformSession } from './db.js';
 import { appendAudit } from './audit.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, RateLimitedError } from './errors.js';
+import { PgRateLimiter } from './rate-limit.js';
 
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/; // 3-40 chars, no leading/trailing hyphen
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -25,6 +26,66 @@ export const DEFAULT_PAGE = 50;
 export const MAX_PAGE = 200;
 
 export type InstitutionStatus = 'ACTIVE' | 'SUSPENDED';
+export type InviteState = 'ACCEPTED' | 'PENDING' | 'EXPIRED';
+const STATUSES: readonly string[] = ['ACTIVE', 'SUSPENDED'];
+const MAX_Q = 100;
+
+/** Platform list row (T-099, ADR 0067): the base view plus counts and first-admin invite state. */
+export interface InstitutionListItem extends InstitutionView {
+  /** Credentials that are not DRAFT. */
+  credentialCount: number;
+  /** State of the first admin's invite; null when the institution has no admin and no invite at all. */
+  firstAdminInvite: InviteState | null;
+  /** Reason of the newest suspension (kept after reactivation), null if never suspended. */
+  lastSuspensionReason: string | null;
+}
+
+export interface AdminView {
+  /** User id once accepted; otherwise the id of the newest invite. */
+  id: string;
+  email: string;
+  inviteState: InviteState;
+  invitedAt: string | null;
+  inviteExpiresAt: string | null;
+  acceptedAt: string | null;
+}
+
+export interface InstitutionDetail extends InstitutionView {
+  lastSuspensionReason: string | null;
+  suspendedAt: string | null;
+  reactivatedAt: string | null;
+  admins: AdminView[];
+  keys: { kid: string; status: string; createdAt: string }[];
+  counts: { credentials: number; holders: number; credentialTypes: number; admins: number };
+}
+
+interface AdminRow {
+  admin_id: string;
+  admin_email: string;
+  invite_state: InviteState;
+  invited_at: Date | null;
+  invite_expires_at: Date | null;
+  accepted_at: Date | null;
+  is_first: boolean;
+}
+
+const toAdmin = (r: AdminRow): AdminView => ({
+  id: r.admin_id,
+  email: r.admin_email,
+  inviteState: r.invite_state,
+  invitedAt: r.invited_at?.toISOString() ?? null,
+  inviteExpiresAt: r.invite_expires_at?.toISOString() ?? null,
+  acceptedAt: r.accepted_at?.toISOString() ?? null,
+});
+
+export interface ResendRateLimit {
+  /** Resends per target admin per window. */
+  perTarget: number;
+  /** Resends per acting platform admin per window. */
+  perActor: number;
+  windowSeconds: number;
+}
+export const DEFAULT_RESEND_RATE_LIMIT: ResendRateLimit = { perTarget: 5, perActor: 30, windowSeconds: 3600 };
 
 export interface InstitutionView {
   id: string;
@@ -78,19 +139,33 @@ export interface InstitutionServiceOptions {
   log?: FastifyBaseLogger;
   /** Keyed IP hash for audit entries (ADR 0003). Without it entries store no IP. */
   hashIp?: (ip: string | undefined) => string | undefined;
+  resendRateLimit?: ResendRateLimit;
+}
+
+interface ListRow extends InstitutionRow {
+  credential_count: string;
+  first_admin_invite: InviteState | null;
+  last_suspension_reason: string | null;
 }
 
 export class InstitutionService {
+  private readonly resendTarget: PgRateLimiter;
+  private readonly resendActor: PgRateLimiter;
+
   constructor(
     private readonly db: Db,
     private readonly account: AccountService,
     private readonly opts: InstitutionServiceOptions,
-  ) {}
+  ) {
+    const rl = opts.resendRateLimit ?? DEFAULT_RESEND_RATE_LIMIT;
+    this.resendTarget = new PgRateLimiter({ db, family: 'invite-resend-target', max: rl.perTarget, windowSeconds: rl.windowSeconds, onError: 'closed' });
+    this.resendActor = new PgRateLimiter({ db, family: 'invite-resend-actor', max: rl.perActor, windowSeconds: rl.windowSeconds, onError: 'closed' });
+  }
 
   async list(
     scope: PlatformSession,
-    page: { cursor?: string; limit?: number },
-  ): Promise<{ items: InstitutionView[]; nextCursor: string | null }> {
+    page: { cursor?: string; limit?: number; q?: string; status?: InstitutionStatus },
+  ): Promise<{ items: InstitutionListItem[]; nextCursor: string | null }> {
     const limit = page.limit ?? DEFAULT_PAGE;
     let after: [string, string] | undefined;
     if (page.cursor !== undefined) {
@@ -113,13 +188,14 @@ export class InstitutionService {
     const rows = await this.db.withTenant(scope, async (c) => {
       // Keyset on (created_at, id). The cursor carries created_at as Postgres text so microseconds
       // survive (a JS Date would truncate them and skip or repeat rows).
-      const r = await c.query<InstitutionRow>(
-        `${SELECT_VIEW}
-          WHERE ($1::timestamptz IS NULL OR (i.created_at, i.id) > ($1::timestamptz, $2::uuid))
-          ORDER BY i.created_at, i.id
-          LIMIT $3`,
-        [after?.[0] ?? null, after?.[1] ?? null, limit + 1],
-      );
+      // Cross-tenant aggregates come from a narrow SECURITY DEFINER function (ADR 0067).
+      const r = await c.query<ListRow>(`SELECT * FROM platform_institutions($1, $2, $3, $4, $5)`, [
+        page.q ?? null,
+        page.status ?? null,
+        after?.[0] ?? null,
+        after?.[1] ?? null,
+        limit + 1,
+      ]);
       return r.rows;
     });
     const more = rows.length > limit;
@@ -129,7 +205,132 @@ export class InstitutionService {
       more && last
         ? Buffer.from(JSON.stringify([last.created_cursor, last.id])).toString('base64url')
         : null;
-    return { items: items.map(toView), nextCursor };
+    return {
+      items: items.map((r) => ({
+        ...toView(r),
+        credentialCount: Number(r.credential_count),
+        firstAdminInvite: r.first_admin_invite,
+        lastSuspensionReason: r.last_suspension_reason,
+      })),
+      nextCursor,
+    };
+  }
+
+  /** Read-only detail of one institution. Unknown or malformed id: 404. */
+  async detail(scope: PlatformSession, id: string): Promise<InstitutionDetail> {
+    if (!isUuid(id)) throw new NotFoundError();
+    return this.db.withTenant(scope, async (c) => {
+      const row = (await c.query<InstitutionRow>(`${SELECT_VIEW} WHERE i.id = $1`, [id])).rows[0];
+      if (!row) throw new NotFoundError();
+      const admins = (
+        await c.query<AdminRow>(`SELECT * FROM platform_institution_admins($1)`, [id])
+      ).rows;
+      const keys = (
+        await c.query<{ kid: string; status: string; created_at: Date }>(
+          `SELECT kid, status::text, created_at FROM institution_keys
+            WHERE institution_id = $1 ORDER BY created_at, kid`,
+          [id],
+        )
+      ).rows;
+      const counts = (
+        await c.query<{ credentials: string; holders: string; types: string }>(
+          `SELECT (SELECT count(*) FROM credentials WHERE institution_id = $1 AND status <> 'DRAFT') AS credentials,
+                  (SELECT count(*) FROM credential_holders WHERE institution_id = $1) AS holders,
+                  (SELECT count(*) FROM credential_types WHERE institution_id = $1) AS types`,
+          [id],
+        )
+      ).rows[0]!;
+      const hist = async (action: string) =>
+        (
+          await c.query<{ created_at: Date; reason: string | null }>(
+            `SELECT created_at, metadata ->> 'reason' AS reason FROM audit_logs
+              WHERE institution_id = $1 AND action = $2 ORDER BY seq DESC LIMIT 1`,
+            [id, action],
+          )
+        ).rows[0];
+      const suspended = await hist('institution.suspended');
+      const reinstated = await hist('institution.reinstated');
+      return {
+        ...toView(row),
+        lastSuspensionReason: suspended?.reason ?? null,
+        suspendedAt: suspended?.created_at.toISOString() ?? null,
+        reactivatedAt: reinstated?.created_at.toISOString() ?? null,
+        admins: admins.map(toAdmin),
+        keys: keys.map((k) => ({ kid: k.kid, status: k.status, createdAt: k.created_at.toISOString() })),
+        counts: {
+          credentials: Number(counts.credentials),
+          holders: Number(counts.holders),
+          credentialTypes: Number(counts.types),
+          admins: admins.length,
+        },
+      };
+    });
+  }
+
+  /**
+   * Send a fresh invite to an admin whose invite is PENDING or EXPIRED. Earlier still-valid links for the address are
+   * cancelled (expired now) and a new hashed token is stored in the same transaction; the mail is queued after commit.
+   * 409 if already accepted. `adminId` is the id reported by detail(): the newest invite's id for an admin who has not
+   * accepted yet.
+   */
+  async resendInvite(
+    scope: PlatformSession,
+    institutionId: string,
+    adminId: string,
+    ip?: string,
+  ): Promise<{ admin: AdminView; inviteQueued: boolean }> {
+    if (!isUuid(institutionId) || !isUuid(adminId)) throw new NotFoundError();
+    const actorWait = await this.resendActor.consume(sha256Hex(scope.userId));
+    if (actorWait > 0) throw new RateLimitedError(actorWait);
+    // The target limiter is keyed on institution + address, not on the admin id: the id of a pending admin changes
+    // with every resend (it is the newest invite's id), so an id key could be dodged. Read-only lookup first.
+    const email = await this.db.withTenant(scope, async (c) => {
+      const rows = (await c.query<AdminRow>(`SELECT * FROM platform_institution_admins($1)`, [institutionId])).rows;
+      return rows.find((a) => a.admin_id === adminId)?.admin_email;
+    });
+    if (!email) throw new NotFoundError();
+    const targetWait = await this.resendTarget.consume(sha256Hex(`${institutionId}:${email}`));
+    if (targetWait > 0) throw new RateLimitedError(targetWait);
+    const token = newOneTimeToken();
+    const out = await this.db.withTenant(scope, async (c) => {
+      const inst = await c.query(`SELECT 1 FROM institutions WHERE id = $1 FOR UPDATE`, [institutionId]);
+      if (!inst.rowCount) throw new NotFoundError();
+      const admins = (
+        await c.query<AdminRow>(`SELECT * FROM platform_institution_admins($1)`, [institutionId])
+      ).rows;
+      const target = admins.find((a) => a.admin_id === adminId);
+      if (!target) throw new NotFoundError();
+      if (target.invite_state === 'ACCEPTED') {
+        throw new AppError(409, 'INVITE_ALREADY_ACCEPTED', 'This administrator has already accepted the invite');
+      }
+      await c.query(
+        `UPDATE invites SET expires_at = now()
+          WHERE institution_id = $1 AND email = $2 AND used_at IS NULL AND expires_at > now()`,
+        [institutionId, target.admin_email],
+      );
+      const expiresAt = await this.account.insertInvite(c, institutionId, target.admin_email, token);
+      const fresh = (
+        await c.query<AdminRow>(`SELECT * FROM platform_institution_admins($1)`, [institutionId])
+      ).rows.find((a) => a.admin_email === target.admin_email)!;
+      await appendAudit(c, {
+        institutionId,
+        actorId: scope.userId,
+        action: 'institution.admin_invite_resent',
+        targetType: 'invite',
+        targetId: fresh.admin_id,
+        metadata: { previousState: target.invite_state },
+        ip: this.opts.hashIp?.(ip),
+      });
+      return { admin: toAdmin(fresh), email: target.admin_email, expiresAt };
+    });
+    let inviteQueued = true;
+    try {
+      await this.account.sendInvite({ email: out.email, token, expiresAt: out.expiresAt, institutionId });
+    } catch (err) {
+      inviteQueued = false;
+      this.opts.log?.error({ err, institutionId }, 'invite resend enqueue failed');
+    }
+    return { admin: out.admin, inviteQueued };
   }
 
   /**
@@ -303,7 +504,38 @@ export function registerInstitutions(
     if (q.cursor !== undefined && (typeof q.cursor !== 'string' || q.cursor.length > 200)) {
       throw badRequest('Invalid cursor');
     }
-    return svc.list(platformScope(req), { cursor: q.cursor as string | undefined, limit });
+    let search: string | undefined;
+    if (q.q !== undefined) {
+      if (typeof q.q !== 'string' || q.q.length > MAX_Q) throw badRequest();
+      // eslint-disable-next-line no-control-regex
+      if (/[\u0000-\u001f\u007f]/.test(q.q)) throw badRequest();
+      search = q.q.trim() || undefined;
+    }
+    let status: InstitutionStatus | undefined;
+    if (q.status !== undefined) {
+      if (typeof q.status !== 'string' || !STATUSES.includes(q.status)) throw badRequest();
+      status = q.status as InstitutionStatus;
+    }
+    return svc.list(platformScope(req), { cursor: q.cursor as string | undefined, limit, q: search, status });
+  });
+
+  app.get('/institutions/:id', pa, async (req, reply) => {
+    void reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    return svc.detail(platformScope(req), id);
+  });
+
+  app.post('/institutions/:id/admins/:userId/resend-invite', pa, async (req, reply) => {
+    void reply.header('Cache-Control', 'no-store');
+    const { id, userId } = req.params as { id: string; userId: string };
+    const scope = platformScope(req);
+    const out = await svc.resendInvite(scope, id, userId, req.ip);
+    // Ids only: no address, no token.
+    log.info(
+      { event: 'institution.admin_invite_resent', actorId: scope.userId, institutionId: id },
+      'admin invite resent',
+    );
+    return out;
   });
 
   app.post('/institutions', pa, async (req, reply) => {

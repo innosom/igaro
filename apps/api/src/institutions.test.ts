@@ -386,7 +386,10 @@ describe.skipIf(!url)('institutions: platform admin management (needs Postgres)'
         for (const it of body.items) {
           seen.push(it.id);
           expect(Object.keys(it).sort()).toEqual(
-            ['activeKid', 'createdAt', 'id', 'name', 'slug', 'status', 'updatedAt'].sort(),
+            [
+              'activeKid', 'createdAt', 'credentialCount', 'firstAdminInvite', 'id',
+              'lastSuspensionReason', 'name', 'slug', 'status', 'updatedAt',
+            ].sort(),
           );
         }
         cursor = body.nextCursor;
