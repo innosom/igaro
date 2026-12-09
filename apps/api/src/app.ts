@@ -21,7 +21,8 @@ import { registerCardEndpoints } from './card-endpoints.js';
 import { AuthService } from './auth.js';
 import { registerAuth } from './auth-routes.js';
 import { SessionAdminService, registerSessionAdmin } from './sessions-admin.js';
-import { InstitutionService, registerInstitutions } from './institutions.js';
+import { InstitutionService, registerInstitutions, type ResendRateLimit } from './institutions.js';
+import { PlatformService, registerPlatform } from './platform.js';
 import { SigningKeyService, registerSigningKeys, type KeyChangeRateLimit } from './signing-keys.js';
 import { DEFAULT_LOGO_MAX_BYTES, registerInstitutionProfile } from './institution-profile.js';
 import { registerCredentialTypes } from './credential-types.js';
@@ -89,6 +90,8 @@ export interface BuildAppOptions {
   importRateLimit?: ImportRateLimit;
   /** Private object storage for logos. Without it POST /institution/logo answers 503. */
   storage?: ObjectStorage;
+  /** Limits for POST /institutions/:id/admins/:userId/resend-invite (default 5 per admin and 30 per actor per hour). */
+  inviteResendRateLimit?: ResendRateLimit;
   /** Per-institution limit for key rotation and compromise (default 10 per hour). */
   keyChangeRateLimit?: KeyChangeRateLimit;
   /** How long GET /overview is cached per institution (default 60 s, the maximum; 0 disables, tests). */
@@ -183,9 +186,11 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
             masterKey: opts.config.masterKey,
             log: app.log,
             hashIp: (ip) => hashIp(ip, ipHashKey),
+            ...(opts.inviteResendRateLimit ? { resendRateLimit: opts.inviteResendRateLimit } : {}),
           }),
           app.log,
         );
+        registerPlatform(api, new PlatformService(opts.db));
         registerSigningKeys(
           api,
           new SigningKeyService(opts.db, opts.config.masterKey, {
