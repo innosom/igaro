@@ -116,7 +116,7 @@ export function Field(props: {
         disabled={props.disabled}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy || undefined}
-        className={`block w-full rounded-md border bg-panel px-3 py-2 text-base text-ink ${
+        className={`block w-full rounded-md border bg-panel px-3 py-2 text-base text-ink max-sm:min-h-11 ${
           error ? 'border-bad-line' : 'border-line-strong'
         }`}
       />

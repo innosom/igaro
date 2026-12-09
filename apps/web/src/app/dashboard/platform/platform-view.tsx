@@ -2,16 +2,28 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, describeError } from '@/lib/api';
-import { buildQuery, formatDate, validateReason } from '@/lib/dashboard';
-import { validateInstitutionDraft, type PlatformInstitution } from '@/lib/platform';
-import { Btn, Card, EmptyState, PageTitle, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
+import { buildQuery } from '@/lib/dashboard';
+import {
+  validateInstitutionDraft,
+  type PlatformAlert,
+  type PlatformInstitution,
+  type PlatformStats,
+} from '@/lib/platform';
+import { Btn, Card, EmptyState, PageTitle, Select, useLoad } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
-import { InstitutionCards } from './institution-cards';
+import { InstitutionCards, InstitutionTable } from './institution-cards';
+import { AlertsList, AlertsStrip, PlatformStatTiles } from './platform-parts';
 
 interface Page {
   items: PlatformInstitution[];
   nextCursor: string | null;
 }
+
+const STATUS_OPTIONS = [
+  { value: '', label: 'All statuses' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'SUSPENDED', label: 'Suspended' },
+];
 
 export function PlatformView() {
   const [items, setItems] = useState<PlatformInstitution[]>([]);
@@ -20,19 +32,37 @@ export function PlatformView() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadPage = useCallback(async (cursor: string | null) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const p = await api.get<Page>(`/institutions${buildQuery({ limit: 50, cursor })}`);
-      setItems((prev) => (cursor ? [...prev, ...p.items] : p.items));
-      setNextCursor(p.nextCursor);
-    } catch (e) {
-      setError(describeError(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // search (debounced) and status filter
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const statsLoad = useCallback(() => api.get<PlatformStats>('/platform/stats'), []);
+  const stats = useLoad(statsLoad);
+  const alertsLoad = useCallback(() => api.get<{ items: PlatformAlert[] }>('/platform/alerts?limit=50'), []);
+  const alerts = useLoad(alertsLoad);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+
+  const loadPage = useCallback(
+    async (cursor: string | null) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const p = await api.get<Page>(`/institutions${buildQuery({ limit: 50, cursor, q, status })}`);
+        setItems((prev) => (cursor ? [...prev, ...p.items] : p.items));
+        setNextCursor(p.nextCursor);
+      } catch (e) {
+        setError(describeError(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [q, status],
+  );
 
   useEffect(() => {
     void loadPage(null);
@@ -67,6 +97,7 @@ export function PlatformView() {
       setSlug('');
       setAdminEmail('');
       void loadPage(null);
+      stats.reload();
     } catch (err) {
       setFormError(describeError(err));
     } finally {
@@ -74,38 +105,15 @@ export function PlatformView() {
     }
   }
 
-  // suspend / reactivate
-  const [suspending, setSuspending] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  const [reasonError, setReasonError] = useState<string | undefined>();
-
-  async function setStatus(inst: PlatformInstitution, status: 'ACTIVE' | 'SUSPENDED') {
-    let body: { status: string; reason?: string } = { status };
-    if (status === 'SUSPENDED') {
-      const re = validateReason(reason);
-      setReasonError(re);
-      if (re) return;
-      body = { status, reason: reason.trim() };
-    }
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const updated = await api.patch<PlatformInstitution>(`/institutions/${encodeURIComponent(inst.id)}/status`, body);
-      setItems((prev) => prev.map((i) => (i.id === inst.id ? { ...i, ...updated } : i)));
-      setNotice(`${inst.name} is now ${status === 'ACTIVE' ? 'active' : 'suspended'}.`);
-      setSuspending(null);
-      setReason('');
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const filtered = q !== '' || status !== '';
 
   return (
     <>
       <PageTitle>Institutions</PageTitle>
+      {stats.data ? <PlatformStatTiles stats={stats.data} /> : stats.error ? <Alert kind="error">{stats.error}</Alert> : null}
+      {alerts.data && <AlertsStrip alerts={alerts.data.items} open={alertsOpen} onToggle={() => setAlertsOpen((o) => !o)} />}
+      {alerts.data && alertsOpen && alerts.data.items.length > 0 && <AlertsList alerts={alerts.data.items} />}
+
       <div className="mb-4">
         <Btn
           kind="primary"
@@ -155,91 +163,22 @@ export function PlatformView() {
         </Card>
       )}
 
-      <InstitutionCards
-        items={items}
-        busy={busy}
-        suspending={suspending}
-        reason={reason}
-        reasonError={reasonError}
-        onReason={setReason}
-        onStartSuspend={(id) => {
-          setSuspending(id);
-          setReason('');
-          setReasonError(undefined);
-        }}
-        onCancelSuspend={() => setSuspending(null)}
-        onSetStatus={(inst, status) => void setStatus(inst, status)}
-      />
-      <div className="overflow-x-auto">
-        <table className={`${tableCls} max-sm:hidden`}>
-          <caption className="sr-only">Institutions</caption>
-          <thead>
-            <tr>
-              <th className={thCls}>Name</th>
-              <th className={thCls}>Slug</th>
-              <th className={thCls}>Status</th>
-              <th className={thCls}>Active key</th>
-              <th className={thCls}>Created</th>
-              <th className={thCls}>
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((i) => (
-              <tr key={i.id}>
-                <td className={tdCls}>{i.name}</td>
-                <td className={tdCls}>{i.slug}</td>
-                <td className={tdCls}>
-                  <StatusChip status={i.status} />
-                </td>
-                <td className={`${tdCls} break-all`}>{i.activeKid ?? 'None'}</td>
-                <td className={tdCls}>{formatDate(i.createdAt)}</td>
-                <td className={tdCls}>
-                  {i.status === 'SUSPENDED' ? (
-                    <Btn disabled={busy} onClick={() => void setStatus(i, 'ACTIVE')}>
-                      Reactivate
-                    </Btn>
-                  ) : suspending === i.id ? (
-                    <div className="min-w-56">
-                      <Field
-                        id={`reason-${i.id}`}
-                        label={`Reason for suspending ${i.name}`}
-                        value={reason}
-                        onChange={setReason}
-                        error={reasonError}
-                      />
-                      <div className="flex gap-2">
-                        <Btn kind="danger" disabled={busy} onClick={() => void setStatus(i, 'SUSPENDED')}>
-                          Confirm suspend
-                        </Btn>
-                        <Btn onClick={() => setSuspending(null)}>Cancel</Btn>
-                      </div>
-                    </div>
-                  ) : (
-                    <Btn
-                      onClick={() => {
-                        setSuspending(i.id);
-                        setReason('');
-                        setReasonError(undefined);
-                      }}
-                    >
-                      Suspend
-                    </Btn>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {loading && <p className="mt-3 text-sm">Loading...</p>}
-        {!loading && items.length === 0 && !error && <EmptyState>No institutions yet.</EmptyState>}
-        {nextCursor && !loading && (
-          <div className="mt-3">
-            <Btn onClick={() => void loadPage(nextCursor)}>Load more</Btn>
-          </div>
-        )}
+      <div className="mb-4 grid gap-x-3 sm:grid-cols-[2fr_1fr]">
+        <Field id="inst-search" label="Search institutions" type="search" autoComplete="off" value={search} onChange={setSearch} hint="Name or slug." />
+        <Select id="inst-status" label="Status" value={status} onChange={setStatus} options={STATUS_OPTIONS} />
       </div>
+
+      <InstitutionCards items={items} />
+      <InstitutionTable items={items} />
+      {loading && <p className="mt-3 text-sm">Loading...</p>}
+      {!loading && items.length === 0 && !error && (
+        <EmptyState>{filtered ? 'No institutions match your search.' : 'No institutions yet.'}</EmptyState>
+      )}
+      {nextCursor && !loading && (
+        <div className="mt-3">
+          <Btn onClick={() => void loadPage(nextCursor)}>Load more</Btn>
+        </div>
+      )}
     </>
   );
 }

@@ -1,5 +1,76 @@
 import { describe, expect, it } from 'vitest';
-import { areaAllowed, validateInstitutionDraft, validateSlug } from './platform';
+import {
+  alertResultLabel,
+  areaAllowed,
+  canResend,
+  canSuspend,
+  historyEvents,
+  inviteLabel,
+  slugMatches,
+  statTiles,
+  validateInstitutionDraft,
+  validateSlug,
+} from './platform';
+import { detail, stats } from './platform-fixtures';
+
+describe('statTiles', () => {
+  it('builds four tiles with the right figures', () => {
+    const t = statTiles(stats);
+    expect(t.map((x) => x.value)).toEqual([5, 100, 42, 0]);
+    expect(t[0]!.detail).toBe('4 active, 1 suspended');
+    expect(t[1]!.detail).toBe('80 active, 8 revoked');
+    expect(t[2]!.detail).toBe('150 in 30 days');
+  });
+  it('outlines the forgery tile only above zero', () => {
+    expect(statTiles(stats)[3]!.alert).toBe(false);
+    expect(statTiles({ ...stats, failedVerifications: { last30Days: 1 } }).map((x) => x.alert)).toEqual([false, false, false, true]);
+  });
+});
+
+describe('invite helpers', () => {
+  it('labels each state; expired is the amber tone', () => {
+    expect(inviteLabel('ACCEPTED')).toEqual({ text: 'Accepted', tone: 'ok' });
+    expect(inviteLabel('PENDING').text).toBe('Pending');
+    expect(inviteLabel('EXPIRED')).toEqual({ text: 'Invite expired', tone: 'warn' });
+    expect(inviteLabel(null).text).toBe('No admin');
+  });
+  it('allows resend only for pending or expired', () => {
+    expect([canResend('ACCEPTED'), canResend('PENDING'), canResend('EXPIRED')]).toEqual([false, true, true]);
+  });
+});
+
+describe('suspend confirmation', () => {
+  it('matches the slug exactly', () => {
+    expect(slugMatches('uni-x', 'uni-x')).toBe(true);
+    expect(slugMatches('uni-x', ' uni-x ')).toBe(true);
+    for (const t of ['', 'uni', 'UNI-X', 'uni-xx']) expect(slugMatches('uni-x', t), t).toBe(false);
+  });
+  it('needs both a reason and the slug', () => {
+    expect(canSuspend('uni-x', 'uni-x', 'Unpaid')).toBe(true);
+    expect(canSuspend('uni-x', 'uni-y', 'Unpaid')).toBe(false);
+    expect(canSuspend('uni-x', 'uni-x', '   ')).toBe(false);
+    expect(canSuspend('uni-x', 'uni-x', 'x'.repeat(501))).toBe(false);
+  });
+});
+
+describe('alertResultLabel', () => {
+  it('reads plainly', () => {
+    expect(alertResultLabel('VERIFICATION_FAILED')).toBe('Verification failed');
+    expect(alertResultLabel('KEY_COMPROMISED')).toBe('Key compromised');
+  });
+});
+
+describe('historyEvents', () => {
+  it('lists events newest first with the reason on suspended', () => {
+    const e = historyEvents({ ...detail, reactivatedAt: '2026-11-12T00:00:00Z' });
+    expect(e.map((x) => x.key)).toEqual(['reactivated', 'suspended', 'invited', 'created']);
+    expect(e[1]!.note).toBe('Unpaid');
+    expect(e[2]!.at).toBe('2026-11-02T00:00:00Z');
+  });
+  it('omits events that never happened', () => {
+    expect(historyEvents({ ...detail, suspendedAt: null, reactivatedAt: null, admins: [] }).map((x) => x.key)).toEqual(['created']);
+  });
+});
 
 describe('validateSlug', () => {
   it('accepts valid slugs', () => {

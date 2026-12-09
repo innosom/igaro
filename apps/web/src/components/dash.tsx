@@ -115,7 +115,7 @@ export function Select(props: {
         id={props.id}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink"
+        className="block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink max-sm:min-h-11"
       >
         {props.options.map((o) => (
           <option key={o.value} value={o.value}>

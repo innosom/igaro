@@ -8,6 +8,112 @@ export interface PlatformInstitution {
   createdAt: string;
   updatedAt: string;
   activeKid: string | null;
+  /** Credentials that are not DRAFT (list only). */
+  credentialCount?: number;
+  firstAdminInvite?: InviteState | null;
+  lastSuspensionReason?: string | null;
+}
+
+export type InviteState = 'ACCEPTED' | 'PENDING' | 'EXPIRED';
+
+export interface PlatformStats {
+  institutions: { total: number; active: number; suspended: number };
+  credentials: { total: number; draft: number; active: number; expired: number; suspended: number; revoked: number; superseded: number };
+  verifications: { last7Days: number; last30Days: number };
+  failedVerifications: { last30Days: number };
+}
+
+export interface PlatformAlert {
+  time: string;
+  institutionName: string;
+  institutionSlug: string;
+  credentialNumber: string | null;
+  result: string;
+}
+
+export interface InstitutionAdmin {
+  id: string;
+  email: string;
+  inviteState: InviteState;
+  invitedAt: string | null;
+  inviteExpiresAt: string | null;
+  acceptedAt: string | null;
+}
+
+export interface InstitutionDetail extends PlatformInstitution {
+  lastSuspensionReason: string | null;
+  suspendedAt: string | null;
+  reactivatedAt: string | null;
+  admins: InstitutionAdmin[];
+  keys: { kid: string; status: string; createdAt: string }[];
+  counts: { credentials: number; holders: number; credentialTypes: number; admins: number };
+}
+
+export interface StatTile {
+  key: 'institutions' | 'credentials' | 'scans' | 'forgery';
+  label: string;
+  value: number;
+  detail: string;
+  /** Red outline: only the forgery tile, only when above zero. */
+  alert: boolean;
+}
+
+export function statTiles(s: PlatformStats): StatTile[] {
+  const failed = s.failedVerifications.last30Days;
+  return [
+    { key: 'institutions', label: 'Institutions', value: s.institutions.total, detail: `${s.institutions.active} active, ${s.institutions.suspended} suspended`, alert: false },
+    { key: 'credentials', label: 'Credentials', value: s.credentials.total, detail: `${s.credentials.active} active, ${s.credentials.revoked} revoked`, alert: false },
+    { key: 'scans', label: 'Scans in 7 days', value: s.verifications.last7Days, detail: `${s.verifications.last30Days} in 30 days`, alert: false },
+    { key: 'forgery', label: 'Forgery alerts in 30 days', value: failed, detail: failed > 0 ? 'Altered or forged credentials detected' : 'None detected', alert: failed > 0 },
+  ];
+}
+
+/** Admin invite column text. EXPIRED reads in the Suspended amber (`warn`) text colour; the words carry the meaning too. */
+export function inviteLabel(state: InviteState | null | undefined): { text: string; tone: 'ok' | 'warn' | 'muted' } {
+  switch (state) {
+    case 'ACCEPTED':
+      return { text: 'Accepted', tone: 'ok' };
+    case 'PENDING':
+      return { text: 'Pending', tone: 'muted' };
+    case 'EXPIRED':
+      return { text: 'Invite expired', tone: 'warn' };
+    default:
+      return { text: 'No admin', tone: 'muted' };
+  }
+}
+
+export const canResend = (state: InviteState): boolean => state === 'PENDING' || state === 'EXPIRED';
+
+export function alertResultLabel(result: string): string {
+  if (result === 'VERIFICATION_FAILED') return 'Verification failed';
+  if (result === 'KEY_COMPROMISED') return 'Key compromised';
+  return result;
+}
+
+/** Typing the slug confirms a suspension: exact match after trimming. */
+export const slugMatches = (slug: string, typed: string): boolean => typed.trim() === slug;
+
+/** The suspend button is enabled only with a valid reason and the exact slug. */
+export function canSuspend(slug: string, typed: string, reason: string): boolean {
+  const r = reason.trim();
+  return slugMatches(slug, typed) && r.length > 0 && r.length <= 500;
+}
+
+export interface HistoryEvent {
+  key: 'created' | 'invited' | 'suspended' | 'reactivated';
+  label: string;
+  at: string;
+  note?: string;
+}
+
+/** History card rows, newest first. Suspended carries the reason; "invited" is the earliest invite. */
+export function historyEvents(d: InstitutionDetail): HistoryEvent[] {
+  const ev: HistoryEvent[] = [{ key: 'created', label: 'Institution created', at: d.createdAt }];
+  const invites = d.admins.map((a) => a.invitedAt).filter((x): x is string => !!x).sort();
+  if (invites[0]) ev.push({ key: 'invited', label: 'Admin invited', at: invites[0] });
+  if (d.suspendedAt) ev.push({ key: 'suspended', label: 'Suspended', at: d.suspendedAt, ...(d.lastSuspensionReason ? { note: d.lastSuspensionReason } : {}) });
+  if (d.reactivatedAt) ev.push({ key: 'reactivated', label: 'Reactivated', at: d.reactivatedAt });
+  return ev.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 /** Slug: 3-40 chars of [a-z0-9-], no leading or trailing hyphen (same rule as the API). */
