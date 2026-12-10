@@ -193,3 +193,10 @@ live is lost, the institutions' own erasure records are the source. The privacy 
 
 ## Amendment (T-104, recommended option taken under the owner's standing permission)
 `igaro_app` has no `UPDATE (payload)` grant on `credentials` (existing tests require the signed columns to stay unwritable). The payload write for erasure goes through the `SECURITY DEFINER` function `igaro_erase_credential_payload(credential_id, tombstone)`, executable only by `igaro_app`, tenant taken from `app.institution_id`, setting only `payload` and `erased_at = now()`. The D3 trigger still validates the exact tombstone. T-108 must call this function, map `P0002` to 404, and compute `tombstoneSha256` with `packages/core`. Follow-ups: function owner should be a NOSUPERUSER NOBYPASSRLS role; a BEFORE DELETE guard for erased holders.
+
+## Amendment (T-107, recommended option taken under the owner's standing permission)
+1. `buildCredentialTombstone` throws if `dataHash` is not the hash of the payload (a tampered row must not be erased, the evidence would be lost).
+2. `erasedAt` is truncated to whole seconds (as the D3 trigger does) via `erasedAtToTombstoneForm`; invalid dates and years outside 0000-9999 are refused.
+3. `verifyCredential` also requires the tombstone `erasedAt` to equal `record.erasedAt` (after truncation); otherwise `ERASURE_MISMATCH` with ops alert.
+4. `record.erasedAt` is optional; missing means "not erased", so a tombstone without it fails closed. T-108 must pass `erased_at` from the row in `apps/api/src/verify.ts`.
+5. `erased: true` is set by core only on REVOKED/SUPERSEDED results. The CLI reports `ERASED` (exit 5) and notes that unsigned fields are not covered by the signature.

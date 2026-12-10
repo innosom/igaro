@@ -8,6 +8,9 @@
 //   2 EXPIRED             authentic but past its signed expiry
 //   3 input error         bad arguments, unreadable file, malformed keys document, network error
 //   4 NOT_FOUND           a remote credential.json answered 404
+//   5 ERASED              erasure record (ADR 0069): the institution's signature over dataHash is genuine and its key is
+//                         ACTIVE or RETIRED, but the signed details were erased at the institution's request and cannot be
+//                         checked (a COMPROMISED key or a bad signature is still 1)
 // Output never contains the salt, the signature, the verification/holder token or the credential URL.
 import { parseArgs } from 'node:util';
 import {
@@ -28,12 +31,13 @@ import {
   type SourceDeps,
 } from './sources.js';
 
-export const EXIT = { VALID: 0, VERIFICATION_FAILED: 1, EXPIRED: 2, INPUT_ERROR: 3, NOT_FOUND: 4 } as const;
+export const EXIT = { VALID: 0, VERIFICATION_FAILED: 1, EXPIRED: 2, INPUT_ERROR: 3, NOT_FOUND: 4, ERASED: 5 } as const;
 
 const EXIT_FOR: Record<OfflineResult, number> = {
   VALID: EXIT.VALID,
   VERIFICATION_FAILED: EXIT.VERIFICATION_FAILED,
   EXPIRED: EXIT.EXPIRED,
+  ERASED: EXIT.ERASED,
 };
 
 export const USAGE = `Usage: igaro-verify <credential.json | URL> [options]
@@ -52,8 +56,10 @@ Options:
 If the credential is given as a URL and no keys option is passed, keys are fetched from the
 publicKeysUrl in the file, on the same origin. Pin --keys for verification independent of that server.
 
-Exit codes: 0 VALID, 1 VERIFICATION FAILED, 2 EXPIRED, 3 input error, 4 NOT FOUND.
+Exit codes: 0 VALID, 1 VERIFICATION FAILED, 2 EXPIRED, 3 input error, 4 NOT FOUND, 5 ERASED.
 Revocation and suspension are not part of the signed data and are not checked offline.
+ERASED: the holder's details were erased at the institution's request; only the signature over
+the data hash can be checked.
 `;
 
 export interface CliIo extends SourceDeps {
@@ -66,22 +72,25 @@ const LABEL: Record<OfflineResult, string> = {
   VALID: 'VALID',
   EXPIRED: 'EXPIRED',
   VERIFICATION_FAILED: 'VERIFICATION FAILED',
+  ERASED: 'ERASED',
 };
 
 const MARK = { PASS: '[ok]  ', FAIL: '[FAIL]', NOT_CHECKED: '[--]  ' } as const;
 
 export function formatHuman(outcome: OfflineOutcome, sources: { credential: string; keys: string; sameOriginKeys: boolean }): string {
   const lines: string[] = [];
-  lines.push(`Result: ${LABEL[outcome.result]}${outcome.reason === 'OK' ? '' : ` (${outcome.reason})`}`);
+  const showReason = outcome.reason !== 'OK' && outcome.result !== 'ERASED';
+  lines.push(`Result: ${LABEL[outcome.result]}${showReason ? ` (${outcome.reason})` : ''}`);
   lines.push('');
   const c = outcome.credential;
   if (c) {
-    lines.push(`  Holder:            ${c.holderName}`);
+    lines.push(`  Holder:            ${c.holderName ?? "erased at the institution's request"}`);
     lines.push(`  Credential number: ${c.credentialNumber}`);
     lines.push(`  Type:              ${c.credentialType}`);
     lines.push(`  Institution id:    ${c.institutionId}`);
     lines.push(`  Issued:            ${c.issuedAt}`);
     lines.push(`  Expires:           ${c.expiresAt ?? 'never'}`);
+    if (c.erasedAt !== undefined) lines.push(`  Erased:            ${c.erasedAt}`);
     lines.push(`  Signed with key:   ${c.kid}${outcome.key ? ` (${outcome.key.status})` : ''}`);
     lines.push(`  Data hash:         ${c.dataHash}`);
     lines.push('');
@@ -96,6 +105,11 @@ export function formatHuman(outcome: OfflineOutcome, sources: { credential: stri
   }
   if (outcome.result === 'VALID' || outcome.result === 'EXPIRED') {
     lines.push('Note: revocation and suspension cannot be checked offline; the verification page shows the current status.');
+  }
+  if (outcome.erased) {
+    lines.push("Note: the holder's details were erased at the institution's request, so the signed details cannot be checked.");
+    lines.push('      The signature only shows that the institution signed this data hash. The details above come from the');
+    lines.push('      erasure record and are not covered by the signature.');
   }
   return lines.join('\n') + '\n';
 }

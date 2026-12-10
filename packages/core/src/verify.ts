@@ -1,6 +1,7 @@
 import type { CredentialStatus } from './lifecycle.js';
 import { isExpired } from './lifecycle.js';
-import { verifyCredentialIntegrity, assertCredentialPayload } from './credential.js';
+import { verifyCredentialIntegrity, assertCredentialPayload, verifyDataHashSignature } from './credential.js';
+import { assertCredentialTombstone, erasedAtToTombstoneForm, isCredentialTombstone } from './tombstone.js';
 
 /**
  * Verification algorithm (CLAUDE.md invariant 7, white paper section 8). Pure: callers load the record and pass it in.
@@ -24,6 +25,9 @@ export type VerificationReason =
   | 'SIGNATURE_INVALID'
   | 'KEY_MISSING'
   | 'BINDING_MISMATCH'
+  /** The row's erasure state disagrees with its payload: a tombstone without (or with a different) erased_at, a signed
+   *  payload on a row marked erased, or a tombstone on a status other than REVOKED/SUPERSEDED (ADR 0069 D4). */
+  | 'ERASURE_MISMATCH'
   | 'UNKNOWN_STATE'
   | 'KEY_COMPROMISED'
   | 'STATUS'
@@ -45,6 +49,11 @@ export interface VerificationInput {
     dataHash: string;
     signature: string;
     supersededByCredentialId?: string | null;
+    /**
+     * The row's erased_at (ADR 0069). Must be set exactly when the payload is an igaro.credential.erased.v1 tombstone;
+     * omitted or null means "not erased", so a tombstone passed without it fails closed.
+     */
+    erasedAt?: Date | string | null;
   } | null | undefined;
   /** The institution's key row for the payload's issuerKeyId; null if absent. `kid` must equal payload.issuerKeyId. */
   key: { kid: string; institutionId: string; publicKey: string; status: SigningKeyStatus } | null | undefined;
@@ -58,6 +67,8 @@ export interface VerificationOutcome {
   /** True only for integrity failures: the caller must raise an operations alert. */
   alertOps: boolean;
   supersededByCredentialId?: string | null;
+  /** Set (true) only on the REVOKED/SUPERSEDED result of an erased credential: its signed details no longer exist. */
+  erased?: true;
 }
 
 const fail = (reason: VerificationReason, alertOps: boolean): VerificationOutcome =>
@@ -70,6 +81,10 @@ export function verifyCredential(input: VerificationInput): VerificationOutcome 
   if (record.status === 'DRAFT') return { result: 'NOT_FOUND', reason: 'DRAFT', alertOps: false };
 
   // 2. Unaltered and authentic? Always before status, so tampering never shows as a clean "revoked".
+  // Erased credentials carry an unsigned tombstone instead of the signed payload (ADR 0069 D4).
+  if (isCredentialTombstone(record.payload)) return verifyErased(input, record);
+  // A row marked erased must hold a tombstone; a signed payload there means the row was edited.
+  if (record.erasedAt !== undefined && record.erasedAt !== null) return fail('ERASURE_MISMATCH', true);
   try {
     assertCredentialPayload(record.payload);
   } catch {
@@ -107,4 +122,43 @@ export function verifyCredential(input: VerificationInput): VerificationOutcome 
 
   // 7. Otherwise verified.
   return { result: 'VERIFIED', reason: 'OK', alertOps: false };
+}
+
+/**
+ * Tombstone branch (ADR 0069 D4). The signed preimage was erased, so integrity here means: the tombstone is well formed,
+ * the row is marked erased at the tombstone's time, the tombstone is bound to this row, tenant and key, its dataHash is the
+ * row's, the Ed25519 signature over that hash verifies, and the row is REVOKED or SUPERSEDED. That proves the institution
+ * signed the hash; it cannot prove what was signed. A tombstone only ever yields REVOKED, SUPERSEDED or VERIFICATION_FAILED.
+ */
+function verifyErased(input: VerificationInput, record: NonNullable<VerificationInput['record']>): VerificationOutcome {
+  const { key } = input;
+  const t = record.payload;
+  try {
+    assertCredentialTombstone(t);
+  } catch {
+    return fail('HASH_MISMATCH', true);
+  }
+  if (record.erasedAt === undefined || record.erasedAt === null) return fail('ERASURE_MISMATCH', true);
+  if (erasedAtToTombstoneForm(record.erasedAt) !== t.erasedAt) return fail('ERASURE_MISMATCH', true);
+  if (!key || key.kid !== t.issuerKeyId || key.institutionId !== t.institutionId) return fail('KEY_MISSING', true);
+  if (t.credentialId !== record.id || t.institutionId !== record.institutionId) return fail('BINDING_MISMATCH', true);
+  if (t.dataHash !== record.dataHash) return fail('HASH_MISMATCH', true);
+  if (!verifyDataHashSignature(t.dataHash, record.signature, key.publicKey)) return fail('SIGNATURE_INVALID', true);
+  if (record.status !== 'REVOKED' && record.status !== 'SUPERSEDED') return fail('ERASURE_MISMATCH', true);
+
+  // 3. Key still trusted? (RETIRED keys keep verifying older credentials.)
+  if (key.status === 'COMPROMISED') return fail('KEY_COMPROMISED', false);
+  if (key.status !== 'ACTIVE' && key.status !== 'RETIRED') return fail('UNKNOWN_STATE', true);
+
+  // 4. Status. Terminal, so expiry and institution standing are never reached.
+  if (record.status === 'SUPERSEDED') {
+    return {
+      result: 'SUPERSEDED',
+      reason: 'STATUS',
+      alertOps: false,
+      supersededByCredentialId: record.supersededByCredentialId ?? null,
+      erased: true,
+    };
+  }
+  return { result: 'REVOKED', reason: 'STATUS', alertOps: false, erased: true };
 }
