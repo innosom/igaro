@@ -188,6 +188,34 @@ Replacing the live data (disaster recovery, a new server):
 A restore returns the data to the moment of the backup: anything issued, revoked or suspended since then is gone and must be
 redone; credentials issued after the backup but already handed out will report "not found" until reissued.
 
+#### Holder erasures and restores (ADR 0069 D9)
+
+A backup still contains personal data that an institution erased after the backup was taken, and a restore would bring it back.
+Erasure is irreversible in the live system, so a restore must never silently undo one:
+
+1. **Before overwriting live** (step 2 above; skip only if live is lost), record every erasure in the live database. Run as the
+   owner (`tools` service), it lists holder ids and times only, no personal data:
+   ```
+   SELECT institution_id, target_id AS holder_id, created_at
+     FROM audit_logs WHERE action = 'holder.erased' ORDER BY created_at;
+   ```
+   Save the output next to the backup name (for example `erasures-BEFORE-RESTORE-<time>.txt`). Only entries newer than the
+   backup's creation time matter, but keep the whole list.
+2. **After the restore, before the services start**, re-apply every erasure newer than the backup: for each saved holder id run
+   the ops erasure script, which calls the same erasure code as `POST /holders/:id/erase` with reason code `HOLDER_REQUEST` or
+   the recorded one (the script is part of the API task T-108; until it exists, do not reopen the system to institutions that
+   erased holders since the backup, and use the API as an institution admin for each holder instead). Holders that were already
+   erased at the time of the backup are skipped (`HOLDER_ERASED`). Credentials that were ACTIVE are revoked by the script as
+   they were originally.
+3. **If live is lost** (no step 1 possible), the sources are the institutions' own erasure records and any copy of the audit
+   log or daily head hashes you hold; ask each institution admin for the list of holders erased since the backup date and
+   re-apply them the same way.
+4. Check: `SELECT count(*) FROM credential_holders WHERE erased_at IS NOT NULL` equals the number of `holder.erased` audit
+   entries in the restored database plus the re-applied ones, and no restored holder from the saved list still has a name.
+
+The privacy text must state that erased data can remain in backups for up to the retention period (about 8 weeks, ADR 0046).
+The database refuses to un-erase a row (triggers from T-104), so the restore script must re-erase rather than edit.
+
 ### Back up the master key (outside the database and outside these backups)
 
 Store these, from `deploy/.env.production`, in a password manager or an offline vault, and nowhere on this server's backup

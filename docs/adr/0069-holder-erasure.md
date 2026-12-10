@@ -190,3 +190,6 @@ live is lost, the institutions' own erasure records are the source. The privacy 
 | Erase dialog, "Erased holder" labels, verify-page line and proof row | igaro-web | T-106 (4) |
 | E2E erasure flow, tamper and trigger tests, log scan | igaro-qa | T-110 |
 | Review of each PR against this ADR and the invariants | igaro-security-reviewer | every task |
+
+## Amendment (T-104, recommended option taken under the owner's standing permission)
+`igaro_app` has no `UPDATE (payload)` grant on `credentials` (existing tests require the signed columns to stay unwritable). The payload write for erasure goes through the `SECURITY DEFINER` function `igaro_erase_credential_payload(credential_id, tombstone)`, executable only by `igaro_app`, tenant taken from `app.institution_id`, setting only `payload` and `erased_at = now()`. The D3 trigger still validates the exact tombstone. T-108 must call this function, map `P0002` to 404, and compute `tombstoneSha256` with `packages/core`. Follow-ups: function owner should be a NOSUPERUSER NOBYPASSRLS role; a BEFORE DELETE guard for erased holders.
