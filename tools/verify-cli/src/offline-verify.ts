@@ -7,19 +7,28 @@
 // Integrity is always checked before anything else. Lifecycle status (SUSPENDED/REVOKED/SUPERSEDED) and institution standing live
 // outside the signed payload, so an offline verifier cannot see them: VALID means "authentic, unaltered, signed by a trusted key
 // and not expired", and the output says so.
+//
+// Erased credentials (ADR 0069 D4): the file's payload is an unsigned igaro.credential.erased.v1 tombstone. The signed details
+// are gone, so the hash cannot be recomputed; the Ed25519 signature over the stored dataHash is still checked against the
+// published key (COMPROMISED still fails). Result ERASED: "the institution signed this hash, its details were erased".
 import {
   assertCredentialPayload,
+  assertCredentialTombstone,
+  isCredentialTombstone,
   isExpired,
   verifyCredentialIntegrity,
+  verifyDataHashSignature,
   type CredentialPayloadV1,
+  type CredentialTombstoneV1,
   type SigningKeyStatus,
 } from '@igaro/core';
 
-export type OfflineResult = 'VALID' | 'EXPIRED' | 'VERIFICATION_FAILED';
+export type OfflineResult = 'VALID' | 'EXPIRED' | 'ERASED' | 'VERIFICATION_FAILED';
 
 export type OfflineReason =
   | 'OK'
   | 'EXPIRED'
+  | 'ERASED'
   | 'MALFORMED_FILE'
   | 'PAYLOAD_INVALID'
   | 'KID_MISMATCH'
@@ -47,17 +56,22 @@ export interface CheckLine {
   detail: string;
 }
 
-/** Non-secret facts about the credential for display. Never contains the salt, tokens, attributes or externalId. */
+/**
+ * Non-secret facts about the credential for display. Never contains the salt, tokens, attributes or externalId.
+ * For an erasure record (tombstone) `holderName` is null, `erasedAt` is set, and none of these facts are covered by the
+ * signature: they are what the erasure record states.
+ */
 export interface CredentialSummary {
   schemaVersion: string;
   credentialNumber: string;
   credentialType: string;
   institutionId: string;
-  holderName: string;
+  holderName: string | null;
   issuedAt: string;
   expiresAt: string | null;
   kid: string;
   dataHash: string;
+  erasedAt?: string;
 }
 
 export interface OfflineOutcome {
@@ -68,6 +82,8 @@ export interface OfflineOutcome {
   checks: CheckLine[];
   credential?: CredentialSummary;
   key?: { kid: string; status: string };
+  /** Present (true) when the payload is a well-formed erasure record (igaro.credential.erased.v1), whatever the result. */
+  erased?: true;
 }
 
 export class KeysDocumentError extends Error {
@@ -142,7 +158,15 @@ export function verifyCredentialFile(credentialFile: unknown, keys: readonly Pub
     checks.push({ check: 'FILE', outcome: 'FAIL', detail: 'not an iGARO credential file {payload, dataHash, signature, kid}' });
     return fail('MALFORMED_FILE');
   }
+  // `erased` is an unsigned convenience flag (ADR 0069): optional, but when present it must agree with the payload type.
+  const tombstone = isCredentialTombstone(f.payload);
+  if ('erased' in f && f.erased !== tombstone) {
+    checks.push({ check: 'FILE', outcome: 'FAIL', detail: 'the file\'s "erased" flag does not match its payload' });
+    return fail('MALFORMED_FILE');
+  }
   checks.push({ check: 'FILE', outcome: 'PASS', detail: 'credential file structure' });
+
+  if (tombstone) return verifyErasedFile(f.payload, f.dataHash, f.signature, f.kid, keys, checks);
 
   // 2. Integrity and authenticity.
   const payload: unknown = f.payload;
@@ -216,4 +240,109 @@ export function verifyCredentialFile(credentialFile: unknown, keys: readonly Pub
   });
 
   return { result: 'VALID', reason: 'OK', statusChecked: false, checks, credential, key: keyInfo };
+}
+
+function summarizeErased(t: CredentialTombstoneV1, dataHash: string): CredentialSummary {
+  return {
+    schemaVersion: t.schemaVersion,
+    credentialNumber: t.credentialNumber,
+    credentialType: t.credentialType,
+    institutionId: t.institutionId,
+    holderName: null,
+    issuedAt: t.issuedAt,
+    expiresAt: t.expiresAt,
+    kid: t.issuerKeyId,
+    dataHash,
+    erasedAt: t.erasedAt,
+  };
+}
+
+/**
+ * Erasure record branch (ADR 0069 D4). Same order as a signed payload: shape -> key id -> key found -> dataHash -> signature
+ * -> key status. The only thing that can be proven is that the institution's key signed `dataHash`; the record's other members
+ * are unsigned. The best possible result is ERASED, never VALID or EXPIRED.
+ */
+function verifyErasedFile(
+  payload: unknown,
+  dataHash: string,
+  signature: string,
+  kid: string,
+  keys: readonly PublishedKey[],
+  checks: CheckLine[],
+): OfflineOutcome {
+  const fail = (reason: OfflineReason, extra: Partial<OfflineOutcome> = {}): OfflineOutcome => ({
+    result: 'VERIFICATION_FAILED',
+    reason,
+    statusChecked: false,
+    checks,
+    ...extra,
+  });
+  try {
+    assertCredentialTombstone(payload);
+  } catch {
+    checks.push({ check: 'PAYLOAD_SCHEMA', outcome: 'FAIL', detail: 'payload does not match igaro.credential.erased.v1' });
+    return fail('PAYLOAD_INVALID');
+  }
+  checks.push({
+    check: 'PAYLOAD_SCHEMA',
+    outcome: 'PASS',
+    detail: `payload is an ${payload.schemaVersion} erasure record (unsigned; the signed details were erased)`,
+  });
+  const credential = summarizeErased(payload, dataHash);
+  const erased = true as const;
+
+  if (kid !== payload.issuerKeyId) {
+    checks.push({ check: 'KEY_ID', outcome: 'FAIL', detail: 'file kid differs from the erasure record\'s issuerKeyId' });
+    return fail('KID_MISMATCH', { credential, erased });
+  }
+  checks.push({ check: 'KEY_ID', outcome: 'PASS', detail: `issuerKeyId ${payload.issuerKeyId}` });
+
+  const matches = keys.filter((k) => k.kid === payload.issuerKeyId);
+  if (matches.length === 0) {
+    checks.push({ check: 'KEY_FOUND', outcome: 'FAIL', detail: `key ${payload.issuerKeyId} is not in the published keys` });
+    return fail('KEY_MISSING', { credential, erased });
+  }
+  if (matches.length > 1) {
+    checks.push({ check: 'KEY_FOUND', outcome: 'FAIL', detail: `key ${payload.issuerKeyId} is published more than once` });
+    return fail('KEY_AMBIGUOUS', { credential, erased });
+  }
+  const key = matches[0] as PublishedKey;
+  const keyInfo = { kid: key.kid, status: key.status };
+  checks.push({ check: 'KEY_FOUND', outcome: 'PASS', detail: `key ${key.kid} found in published keys (${key.status})` });
+
+  if (payload.dataHash !== dataHash) {
+    checks.push({ check: 'DATA_HASH', outcome: 'FAIL', detail: 'the erasure record\'s dataHash does not match the file\'s dataHash' });
+    return fail('HASH_MISMATCH', { credential, key: keyInfo, erased });
+  }
+  checks.push({
+    check: 'DATA_HASH',
+    outcome: 'NOT_CHECKED',
+    detail: 'the signed details were erased, so SHA-256 of the canonical payload cannot be recomputed (the erasure record\'s dataHash matches the file\'s)',
+  });
+
+  if (!verifyDataHashSignature(dataHash, signature, key.publicKey)) {
+    checks.push({ check: 'SIGNATURE', outcome: 'FAIL', detail: 'Ed25519 signature over dataHash does not verify with the published key' });
+    return fail('SIGNATURE_INVALID', { credential, key: keyInfo, erased });
+  }
+  checks.push({ check: 'SIGNATURE', outcome: 'PASS', detail: 'Ed25519 signature over dataHash verifies with the published key' });
+
+  const status = key.status as SigningKeyStatus;
+  if (status === 'COMPROMISED') {
+    checks.push({ check: 'KEY_STATUS', outcome: 'FAIL', detail: 'signing key is marked COMPROMISED by the institution' });
+    return fail('KEY_COMPROMISED', { credential, key: keyInfo, erased });
+  }
+  if (status !== 'ACTIVE' && status !== 'RETIRED') {
+    checks.push({ check: 'KEY_STATUS', outcome: 'FAIL', detail: 'signing key has an unrecognised status' });
+    return fail('UNKNOWN_KEY_STATUS', { credential, key: keyInfo, erased });
+  }
+  checks.push({ check: 'KEY_STATUS', outcome: 'PASS', detail: `signing key is ${status}` });
+
+  checks.push({
+    check: 'STATUS',
+    outcome: 'NOT_CHECKED',
+    detail: 'an erased credential is revoked or superseded at the issuer; the verification page shows which',
+  });
+  checks.push({ check: 'EXPIRY', outcome: 'NOT_CHECKED', detail: 'not applicable: the credential\'s details were erased' });
+
+  return { result: 'ERASED', reason: 'ERASED', statusChecked: false, checks, credential, key: keyInfo, erased };
 }
