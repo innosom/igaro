@@ -10,6 +10,8 @@ export interface WorkerObjectStorage {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
   /** Remove an object (a missing object is not an error). Used to drop import sources after a batch finishes. */
   delete(key: string): Promise<void>;
+  /** Every key that starts with `prefix` (all pages). Used by the erasure cleanup (T-109, ADR 0069 D8). */
+  list(prefix: string): Promise<string[]>;
 }
 
 export class StorageError extends Error {
@@ -34,6 +36,9 @@ export class MemoryWorkerStorage implements WorkerObjectStorage {
   delete(key: string): Promise<void> {
     this.objects.delete(key);
     return Promise.resolve();
+  }
+  list(prefix: string): Promise<string[]> {
+    return Promise.resolve([...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort());
   }
 }
 
@@ -61,19 +66,34 @@ export class S3WorkerStorage implements WorkerObjectStorage {
     this.base = new URL(cfg.endpoint);
   }
 
-  private async send(method: 'GET' | 'PUT' | 'DELETE', key: string, body?: Buffer, contentType?: string): Promise<Response> {
-    const path0 = this.cfg.forcePathStyle ? `/${enc(this.cfg.bucket)}/${encPath(key)}` : `/${encPath(key)}`;
+  private async send(
+    method: 'GET' | 'PUT' | 'DELETE',
+    key: string,
+    body?: Buffer,
+    contentType?: string,
+    query?: Record<string, string>,
+  ): Promise<Response> {
+    // key '' addresses the bucket itself (ListObjectsV2).
+    const objectPath = this.cfg.forcePathStyle ? `/${enc(this.cfg.bucket)}/${encPath(key)}` : `/${encPath(key)}`;
+    const bucketPath = this.cfg.forcePathStyle ? `/${enc(this.cfg.bucket)}` : '/';
+    const path0 = key === '' ? bucketPath : objectPath;
+    const canonicalQuery = Object.entries(query ?? {})
+      .map(([k, v]) => [enc(k), enc(v)] as const)
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('&');
     const u = new URL(this.base.origin);
     if (!this.cfg.forcePathStyle) u.hostname = `${this.cfg.bucket}.${this.base.hostname}`;
     const path = this.base.pathname.replace(/\/$/, '') + path0;
     u.pathname = path;
+    u.search = canonicalQuery;
     const amz = this.now().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const date = amz.slice(0, 8);
     const payloadHash = hex(body ?? '');
     const headers: Record<string, string> = { host: u.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amz };
     if (contentType) headers['content-type'] = contentType;
     const names = Object.keys(headers).sort();
-    const canonical = [method, path, '', names.map((n) => `${n}:${headers[n]}\n`).join(''), names.join(';'), payloadHash].join('\n');
+    const canonical = [method, path, canonicalQuery, names.map((n) => `${n}:${headers[n]}\n`).join(''), names.join(';'), payloadHash].join('\n');
     const scope = `${date}/${this.cfg.region}/s3/aws4_request`;
     const sts = ['AWS4-HMAC-SHA256', amz, scope, hex(canonical)].join('\n');
     const k = hmac(hmac(hmac(hmac(`AWS4${this.cfg.secretKey}`, date), this.cfg.region), 's3'), 'aws4_request');
@@ -123,4 +143,30 @@ export class S3WorkerStorage implements WorkerObjectStorage {
     await res.arrayBuffer().catch(() => undefined);
     if (!res.ok && res.status !== 404) throw new StorageError();
   }
+
+  /** ListObjectsV2, all pages. Keys here are ids, hashes and fixed names; only the five XML entities need decoding. */
+  async list(prefix: string): Promise<string[]> {
+    const keys: string[] = [];
+    let token: string | undefined;
+    for (let page = 0; page < 10_000; page += 1) {
+      const res = await this.send('GET', '', undefined, undefined, {
+        'list-type': '2',
+        prefix,
+        ...(token ? { 'continuation-token': token } : {}),
+      });
+      if (!res.ok) {
+        await res.arrayBuffer().catch(() => undefined);
+        throw new StorageError();
+      }
+      const xml = await res.text();
+      for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.push(xmlDecode(m[1] ?? ''));
+      const next = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml);
+      if (!/<IsTruncated>true<\/IsTruncated>/.test(xml) || !next) return keys;
+      token = xmlDecode(next[1] ?? '');
+    }
+    throw new StorageError('listing too long');
+  }
 }
+
+const xmlDecode = (s: string): string =>
+  s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');

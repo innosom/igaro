@@ -145,7 +145,7 @@ export function defaultFonts(logger: Logger, dir?: string): FontLoader {
   return createFontLoader({ ...(dir ? { dir } : {}), onMissing: (file) => logger.warn({ file }, 'bundled font file missing, host fonts used') });
 }
 
-export type CardRenderOutcome = 'rendered' | 'skipped_not_active';
+export type CardRenderOutcome = 'rendered' | 'skipped_not_active' | 'skipped_erased';
 
 export class CardRenderNotFoundError extends Error {
   constructor() {
@@ -157,6 +157,9 @@ export class CardRenderNotFoundError extends Error {
 interface Row {
   credential_number: string;
   status: string;
+  /** Holder erasure (ADR 0069): either one set means no card is drawn and none may be stored. */
+  credential_erased_at?: Date | null;
+  holder_erased_at?: Date | null;
   payload: unknown;
   verification_token: string;
   type_id?: string | null;
@@ -199,7 +202,23 @@ export async function inTenantScope<T>(deps: { pool: Pool; assumeRole?: string |
   }
 }
 
-const SHA256_HEX = /^[0-9a-f]{64}$/;
+const isErased = (r: { credential_erased_at?: Date | null; holder_erased_at?: Date | null }): boolean =>
+  (r.credential_erased_at ?? null) !== null || (r.holder_erased_at ?? null) !== null;
+
+/** True when the credential or its holder is erased now (fresh read, own transaction). A missing row counts as erased. */
+async function erasedSince(deps: CardRenderDeps, job: CardRenderJob): Promise<boolean> {
+  return inTenantScope(deps, job.institutionId, async (c) => {
+    const r = await c.query<{ credential_erased_at: Date | null; holder_erased_at: Date | null }>(
+      `SELECT c.erased_at AS credential_erased_at, h.erased_at AS holder_erased_at
+         FROM credentials c JOIN credential_holders h ON h.institution_id = c.institution_id AND h.id = c.holder_id
+        WHERE c.id = $1 AND c.institution_id = $2`,
+      [job.credentialId, job.institutionId],
+    );
+    return !r.rows[0] || isErased(r.rows[0]);
+  });
+}
+
+const SHA256_HEX =/^[0-9a-f]{64}$/;
 const isStr = (v: unknown): v is string => typeof v === 'string';
 
 interface SignedView {
@@ -272,7 +291,8 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
   // use the design published at render time, not at issue time - ADR 0052 (c)).
   const loaded = await inTenantScope(deps, job.institutionId, async (c) => {
     const r = await c.query<Row>(
-      `SELECT c.credential_number, c.status, c.payload, c.verification_token, c.type_id,
+      `SELECT c.credential_number, c.status, c.erased_at AS credential_erased_at, h.erased_at AS holder_erased_at,
+              c.payload, c.verification_token, c.type_id,
               t.name AS type_name, t.kind, t.attribute_schema, h.photo_key,
               i.name AS inst_name, i.logo_key, i.logo_dark_key, i.primary_color, i.secondary_color, i.accent_color,
               i.text_color, i.background_color, i.heading_font, i.body_font, i.card_title
@@ -284,11 +304,16 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
       [job.credentialId, job.institutionId],
     );
     const found = r.rows[0];
-    if (!found || found.status !== 'ACTIVE') return { row: found, design: undefined };
+    if (!found || found.status !== 'ACTIVE' || isErased(found)) return { row: found, design: undefined };
     return { row: found, design: await resolveDesign(c, job.institutionId, found.kind, found.type_id ?? null, logger) };
   });
   const row = loaded.row;
   if (!row) throw new CardRenderNotFoundError();
+  // ADR 0069 D8: an erased credential or holder gets no card (its payload is a tombstone and the photo is gone).
+  if (isErased(row)) {
+    logger.info({ institutionId: job.institutionId, credentialId: job.credentialId }, 'card render skipped: erased');
+    return 'skipped_erased';
+  }
   if (row.status !== 'ACTIVE' || !loaded.design) {
     logger.info({ institutionId: job.institutionId, credentialId: job.credentialId, status: row.status }, 'card render skipped');
     return 'skipped_not_active';
@@ -342,6 +367,14 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
   const keys = cardStorageKeys(job.institutionId, job.credentialId);
   await deps.storage.put(keys.png, rendered.png, 'image/png');
   await deps.storage.put(keys.pdf, rendered.pdf, 'application/pdf');
+  // Re-check after the upload (ADR 0069 D8): an erasure that committed while Chrome was drawing has already run (or
+  // queued) its cleanup, which may have listed the prefix before these two writes. Delete what was just written.
+  if (await erasedSince(deps, job)) {
+    await deps.storage.delete(keys.png);
+    await deps.storage.delete(keys.pdf);
+    logger.info({ institutionId: job.institutionId, credentialId: job.credentialId }, 'card render discarded: erased meanwhile');
+    return 'skipped_erased';
+  }
   const src: DesignSource = design.source;
   logger.info(
     {

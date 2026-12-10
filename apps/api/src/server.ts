@@ -14,6 +14,7 @@ import {
   type CardRenderQueue,
   type CardRerenderQueue,
   type DesignAssetQueue,
+  type ErasureCleanupQueue,
   type HolderBulkQueue,
   type HolderDeliveryQueue,
   type ImportBatchQueue,
@@ -40,6 +41,8 @@ let opsAlerts: OpsAlertQueue | undefined;
 let designAssetQueue: DesignAssetQueue | undefined;
 let cardRerender: CardRerenderQueue | undefined;
 let cardPreviewQueue: CardPreviewQueue | undefined;
+// Storage cleanup after a holder erasure (T-109, ADR 0069 D8). Undefined = not queued: the API reports it and the worker's daily sweep covers it.
+let erasureCleanup: ErasureCleanupQueue | undefined;
 let queueCheck: (() => Promise<void>) | undefined;
 let stopQueue: (() => Promise<void>) | undefined;
 if (config.accountMail.driver === 'pgboss') {
@@ -71,6 +74,7 @@ if (config.accountMail.driver === 'pgboss') {
   designAssetQueue = q.designAsset;
   cardRerender = q.cardRerender;
   cardPreviewQueue = q.cardPreview;
+  erasureCleanup = q.erasureCleanup;
   // Without DELIVERY_PAYLOAD_KEY (allowed outside production) no holder email is queued.
   if (q.holderDelivery) holderDelivery = q.holderDelivery;
   stopQueue = q.stop;
@@ -80,7 +84,7 @@ if (config.accountMail.driver === 'pgboss') {
 }
 
 const storage = config.s3 ? new S3ObjectStorage(config.s3) : undefined;
-const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, holderBulk, storage, opsAlerts, ...(designAssetQueue ? { designAssetQueue } : {}), ...(cardRerender ? { cardRerender } : {}), ...(cardPreviewQueue ? { cardPreviewQueue } : {}), ...(queueCheck ? { queueCheck } : {}) });
+const app = await buildApp({ config, db, accountMail, cardRender, holderDelivery, importBatch, holderBulk, storage, opsAlerts, ...(designAssetQueue ? { designAssetQueue } : {}), ...(cardRerender ? { cardRerender } : {}), ...(cardPreviewQueue ? { cardPreviewQueue } : {}), ...(erasureCleanup ? { erasureCleanup } : {}), ...(queueCheck ? { queueCheck } : {}) });
 app.addHook('onClose', async () => {
   await stopQueue?.();
   await db.close();

@@ -7,6 +7,8 @@ export * from './import-batch-job.js';
 export * from './holder-bulk-job.js';
 export { PgBossHolderBulkQueue } from './holder-bulk-producer.js';
 export * from './ops-alert-job.js';
+export * from './erasure-cleanup-job.js';
+export { PgBossErasureCleanupQueue } from './erasure-cleanup-producer.js';
 export * from './design-asset-job.js';
 export { PgBossDesignAssetQueue, type DesignAssetQueue } from './design-asset-producer.js';
 export * from './card-design-job.js';

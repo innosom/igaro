@@ -19,6 +19,7 @@ export function renderOpsAlert(job: OpsAlertJob, at: Date): { subject: string; t
     `kind: ${job.kind}`,
     ...(job.institutionId ? [`institution id: ${job.institutionId}`] : []),
     ...(job.credentialId ? [`credential id: ${job.credentialId}`] : []),
+    ...(job.holderId ? [`holder id: ${job.holderId}`] : []),
     ...(job.queue ? [`queue: ${job.queue}`] : []),
     ...(job.jobId ? [`job id: ${job.jobId}`] : []),
     `time: ${at.toISOString()}`,

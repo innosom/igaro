@@ -24,7 +24,7 @@ export interface HolderDeliveryDeps {
   assumeRole?: string;
 }
 
-export type HolderDeliveryOutcome = 'sent' | 'skipped_not_active';
+export type HolderDeliveryOutcome = 'sent' | 'skipped_not_active' | 'skipped_erased';
 
 export class HolderDeliveryNotFoundError extends Error {
   constructor() {
@@ -35,6 +35,8 @@ export class HolderDeliveryNotFoundError extends Error {
 
 interface Row {
   status: string;
+  credential_erased_at?: Date | null;
+  holder_erased_at?: Date | null;
   payload: unknown;
   type_name: string;
   inst_name: string;
@@ -108,8 +110,10 @@ export async function runHolderDelivery(deps: HolderDeliveryDeps, data: unknown)
   const job = openHolderDelivery(data, deps.key);
   const row = await inTenantScope(deps, job.institutionId, async (c) => {
     const r = await c.query<Row>(
-      `SELECT c.status, c.payload, t.name AS type_name, i.name AS inst_name
+      `SELECT c.status, c.erased_at AS credential_erased_at, h.erased_at AS holder_erased_at,
+              c.payload, t.name AS type_name, i.name AS inst_name
          FROM credentials c
+         JOIN credential_holders h ON h.institution_id = c.institution_id AND h.id = c.holder_id
          JOIN credential_types t ON t.institution_id = c.institution_id AND t.id = c.type_id
          JOIN institutions i ON i.id = c.institution_id
         WHERE c.id = $1 AND c.institution_id = $2`,
@@ -119,6 +123,11 @@ export async function runHolderDelivery(deps: HolderDeliveryDeps, data: unknown)
   });
   // Enqueue happens after commit, but a missing row is retried rather than dropped (odd ordering).
   if (!row) throw new HolderDeliveryNotFoundError();
+  // ADR 0069 D8: an erased credential or holder gets no mail (completes without sending; no link, no address used).
+  if ((row.credential_erased_at ?? null) !== null || (row.holder_erased_at ?? null) !== null) {
+    deps.logger.info({ institutionId: job.institutionId, credentialId: job.credentialId }, 'holder delivery skipped: erased');
+    return 'skipped_erased';
+  }
   // A revoked, suspended or superseded credential must not get a fresh "here is your card" mail.
   if (row.status !== 'ACTIVE') {
     deps.logger.info({ institutionId: job.institutionId, credentialId: job.credentialId, status: row.status }, 'holder delivery skipped');

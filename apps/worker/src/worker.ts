@@ -65,6 +65,15 @@ import {
   type HolderBulkKind,
 } from './holder-bulk-job.js';
 import { failHolderBulk, HttpHolderBulkApi, runHolderBulk, type HolderBulkDeps } from './holder-bulk.js';
+import {
+  ERASURE_CLEANUP_QUEUE,
+  ERASURE_CLEANUP_QUEUE_OPTIONS,
+  ERASURE_SWEEP_CRON,
+  ERASURE_SWEEP_QUEUE,
+  ERASURE_SWEEP_QUEUE_OPTIONS,
+  InvalidErasureCleanupJobError,
+} from './erasure-cleanup-job.js';
+import { runErasureCleanup, sweepErasedHolders, type ErasureCleanupDeps } from './erasure-cleanup.js';
 import { failImportBatch, HttpImportApi, runImportBatch, type ImportBatchDeps } from './import-batch.js';
 
 export interface WorkerHandle {
@@ -93,6 +102,8 @@ export interface StartWorkerOptions {
   designAsset?: Omit<DesignAssetDeps, 'logger'>;
   /** email.deliver (T-041, ADR 0030). Uses `mail` for transport, sender and web URL. Omitted = the job is not registered. */
   holderDelivery?: Pick<HolderDeliveryDeps, 'pool' | 'key' | 'assumeRole'>;
+  /** erasure.cleanup and its daily sweep erasure.sweep (T-109, ADR 0069 D8). Omitted = not registered. */
+  erasureCleanup?: Omit<ErasureCleanupDeps, 'logger'>;
   /** import.batch (T-044, ADR 0034). Omitted = the job is not registered. */
   importBatch?: Omit<ImportBatchDeps, 'logger'>;
   /** holders.bulk_issue and holders.bulk_new_links (T-083, ADR 0057). Omitted = the jobs are not registered. */
@@ -106,7 +117,7 @@ export interface StartWorkerOptions {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A UUID field of a job's data, or undefined. Nothing else of the data is ever read for an alert. */
-function idField(data: unknown, field: 'institutionId' | 'credentialId'): string | undefined {
+function idField(data: unknown, field: 'institutionId' | 'credentialId' | 'holderId'): string | undefined {
   const v = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)[field] : undefined;
   return typeof v === 'string' && UUID.test(v) ? v : undefined;
 }
@@ -139,9 +150,10 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       jobId: job.id,
       institutionId: idField(job.data, 'institutionId'),
       credentialId: idField(job.data, 'credentialId'),
+      holderId: idField(job.data, 'holderId'),
     };
     logger.error(
-      { event: 'JOB_FAILED', alert: 'ops', queue, jobId: job.id, institutionId: alert.institutionId, credentialId: alert.credentialId },
+      { event: 'JOB_FAILED', alert: 'ops', queue, jobId: job.id, institutionId: alert.institutionId, credentialId: alert.credentialId, holderId: alert.holderId },
       'job failed repeatedly',
     );
     if (!opts.opsAlert) return;
@@ -403,6 +415,50 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     logger.info({ queue: HOLDER_DELIVERY_QUEUE }, 'holder delivery job registered');
   }
 
+  if (opts.erasureCleanup) {
+    const deps: ErasureCleanupDeps = { ...opts.erasureCleanup, logger };
+    await boss.createQueue(ERASURE_CLEANUP_QUEUE, ERASURE_CLEANUP_QUEUE_OPTIONS);
+    await boss.work(ERASURE_CLEANUP_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          // Ids and outcome only. Retries back off; the last failure alerts ops (ids only, never object keys).
+          const outcome = await runErasureCleanup(deps, job.data);
+          logger.info({ jobId: job.id, queue: ERASURE_CLEANUP_QUEUE, outcome }, 'erasure cleanup job done');
+        } catch (err) {
+          if (err instanceof InvalidErasureCleanupJobError) {
+            logger.error({ jobId: job.id, queue: ERASURE_CLEANUP_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          // The error class only: storage and database errors can carry keys or hosts.
+          logger.warn(
+            { jobId: job.id, queue: ERASURE_CLEANUP_QUEUE, retryCount: job.retryCount, errorClass: err instanceof Error ? err.name : 'UnknownError' },
+            'erasure cleanup job failed, will retry',
+          );
+          await alertFailedJob(ERASURE_CLEANUP_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: ERASURE_CLEANUP_QUEUE }, 'erasure cleanup job registered');
+
+    // Daily sweep: covers a lost enqueue or a crash between the erasure commit and the enqueue.
+    await boss.createQueue(ERASURE_SWEEP_QUEUE, ERASURE_SWEEP_QUEUE_OPTIONS);
+    await boss.schedule(ERASURE_SWEEP_QUEUE, ERASURE_SWEEP_CRON, {}, { tz: 'UTC' });
+    await boss.work(ERASURE_SWEEP_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          const summary = await sweepErasedHolders(deps);
+          logger.info({ jobId: job.id, queue: ERASURE_SWEEP_QUEUE, ...summary }, 'erasure sweep job done');
+          if (summary.failures > 0) throw new Error(`erasure sweep had ${summary.failures} failure(s)`);
+        } catch (err) {
+          await alertFailedJob(ERASURE_SWEEP_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: ERASURE_SWEEP_QUEUE }, 'erasure sweep job registered');
+  }
+
   if (opts.importBatch) {
     const deps: ImportBatchDeps = { ...opts.importBatch, logger };
     await boss.createQueue(IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS);
@@ -474,6 +530,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       await opts.designAsset?.pool.end();
       await opts.holderDelivery?.pool.end();
       await opts.opsAlert?.pool.end();
+      await opts.erasureCleanup?.pool.end();
       logger.info('worker stopped');
     },
   };
@@ -522,6 +579,7 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
     ...(ib
       ? { importBatch: { api: new HttpImportApi({ baseUrl: ib.apiUrl, token: ib.token }), storage: new S3WorkerStorage(ib.s3) } }
       : {}),
+    ...(cr ? { erasureCleanup: { pool: new pg.Pool({ connectionString: config.databaseUrl, max: 2 }), storage: new S3WorkerStorage(cr.s3) } } : {}),
     ...(hb ? { holderBulk: { api: new HttpHolderBulkApi({ baseUrl: hb.apiUrl, token: hb.token }) } } : {}),
     ...(cr
       ? {
