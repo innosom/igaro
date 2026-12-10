@@ -20,9 +20,13 @@ export type AuthSession = Session & { readonly sessionId: string; readonly role:
 export interface AuthMe {
   user: { id: string; email: string; name: string; role: Role };
   institution: { id: string; name: string; slug: string; status: string } | null;
+  /** T-105 (ADR 0070): Terms version in force and whether this user accepted it. Institution admins only. */
+  terms?: { version: string; accepted: boolean };
 }
 
 export interface AuthOptions {
+  /** TERMS_VERSION (T-105, ADR 0070). Undefined = acceptance not enforced (tests only; loadConfig always sets it). */
+  termsVersion?: string | undefined;
   cookie: Config['cookie'];
   session: Config['session'];
   /** Used to hash the client IP before it is stored on the session row (ADR 0003). */
@@ -186,6 +190,15 @@ async function resolveInTx(
     if (!institution) return null;
   }
 
+  let terms: AuthMe['terms'];
+  if (opts.termsVersion && user.role === 'INSTITUTION_ADMIN') {
+    const t = await c.query(`SELECT 1 FROM terms_acceptances WHERE user_id = $1 AND version = $2`, [
+      user.id,
+      opts.termsVersion,
+    ]);
+    terms = { version: opts.termsVersion, accepted: (t.rowCount ?? 0) > 0 };
+  }
+
   if (row.needs_extend) {
     await c.query(
       `UPDATE sessions
@@ -203,6 +216,7 @@ async function resolveInTx(
     me: {
       user: { id: user.id, email: user.email, name: user.name, role: user.role },
       institution,
+      ...(terms ? { terms } : {}),
     },
   };
 }
@@ -267,9 +281,18 @@ export class AuthService {
         );
         institution = i.rows[0] ?? null;
       }
+      let terms: AuthMe['terms'];
+      if (this.opts.termsVersion && user.role === 'INSTITUTION_ADMIN') {
+        const t = await c.query(
+          `SELECT 1 FROM terms_acceptances WHERE user_id = $1 AND version = $2`,
+          [user.id, this.opts.termsVersion],
+        );
+        terms = { version: this.opts.termsVersion, accepted: (t.rowCount ?? 0) > 0 };
+      }
       return {
         user: { id: user.id, email: user.email, name: user.name, role: user.role },
         institution,
+        ...(terms ? { terms } : {}),
       } satisfies AuthMe;
     });
     return { token, me };

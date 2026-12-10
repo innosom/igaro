@@ -193,6 +193,7 @@ model User {
   institution    Institution?    @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sessions       Session[]
   passwordResets PasswordReset[]
+  termsAcceptances TermsAcceptance[]
 
   // Email is the global login identifier; store lowercased.
   @@unique([email])
@@ -718,4 +719,19 @@ model CredentialJobFailure {
 
   @@index([institutionId, createdAt])
   @@map("credential_job_failures")
+}
+
+// T-105 (ADR 0070). Append-only: one row per (user, Terms version) accepted.
+model TermsAcceptance {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @map("institution_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  version       String
+  acceptedAt    DateTime @default(now()) @map("accepted_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([userId, version])
+  @@index([institutionId, acceptedAt])
+  @@map("terms_acceptances")
 }

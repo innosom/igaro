@@ -55,7 +55,7 @@ export interface BuildAppOptions {
     Partial<
       Pick<
         Config,
-        'ipHashKey' | 'trustProxy' | 'cookie' | 'session' | 'tokenTtl' | 'rateLimit' | 'masterKey' | 'internalApiToken' | 'internalAllowedCidrs' | 'logoMaxBytes' | 'photoMaxBytes' | 'auditHeadPublicKeys'
+        'ipHashKey' | 'trustProxy' | 'cookie' | 'session' | 'termsVersion' | 'tokenTtl' | 'rateLimit' | 'masterKey' | 'internalApiToken' | 'internalAllowedCidrs' | 'logoMaxBytes' | 'photoMaxBytes' | 'auditHeadPublicKeys'
       >
     >;
   db?: Db;
@@ -175,6 +175,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
         const authSvc = new AuthService(opts.db, {
           cookie: opts.config.cookie ?? DEFAULT_COOKIE,
           session: opts.config.session ?? DEFAULT_SESSION,
+          termsVersion: opts.config.termsVersion,
           hashIp: (ip) => hashIp(ip, ipHashKey),
         });
         registerAuth(api, authSvc, account, opts.config.rateLimit ?? DEFAULT_RATE_LIMIT);

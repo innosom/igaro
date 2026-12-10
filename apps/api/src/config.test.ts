@@ -149,6 +149,12 @@ describe('loadConfig', () => {
     expect(loadConfig(good).auditHeadPublicKeys).toEqual({});
   });
 
+  it('always sets a Terms version (ADR 0070) and validates it', () => {
+    expect(loadConfig(good).termsVersion).toBe('2026-12-draft');
+    expect(loadConfig({ ...good, TERMS_VERSION: '2027-01' }).termsVersion).toBe('2027-01');
+    expect(() => loadConfig({ ...good, TERMS_VERSION: 'bad version' })).toThrow(/TERMS_VERSION/);
+  });
+
   it('parses session lifetimes (ADR 0004) and validates them', () => {
     expect(loadConfig(good).session).toEqual({ idleSeconds: 3600, maxSeconds: 43200 });
     expect(
