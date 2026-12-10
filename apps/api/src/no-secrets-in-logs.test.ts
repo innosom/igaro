@@ -239,6 +239,7 @@ describe.skipIf(!url)('no secret reaches any log across issue, verify, login, im
         },
         put: (key, body, ct) => storage.put(key, body, ct),
         delete: (key) => storage.delete(key),
+        list: (prefix) => Promise.resolve([...storage.objects.keys()].filter((k) => k.startsWith(prefix))),
       },
       logger: Object.fromEntries(['info', 'warn', 'error', 'debug', 'trace', 'fatal'].map((l) => [l, wlog])) as unknown as ImportBatchDeps['logger'],
     };

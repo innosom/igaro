@@ -10,6 +10,8 @@ export interface OpsAlertJob {
   kind: OpsAlertKind;
   institutionId?: string | undefined;
   credentialId?: string | undefined;
+  /** JOB_FAILED of erasure.cleanup: the erased holder's internal id (an id, never personal data). */
+  holderId?: string | undefined;
   /** JOB_FAILED: the pg-boss queue name of the failing job. */
   queue?: string | undefined;
   /** JOB_FAILED: the pg-boss job id (a random UUID). */
@@ -53,7 +55,7 @@ export function parseOpsAlertJobData(data: unknown): OpsAlertJob {
   const d = data as Record<string, unknown>;
   if (typeof d.kind !== 'string' || !KINDS.includes(d.kind)) throw new InvalidOpsAlertJobError();
   const out: OpsAlertJob = { kind: d.kind as OpsAlertKind };
-  for (const f of ['institutionId', 'credentialId', 'jobId'] as const) {
+  for (const f of ['institutionId', 'credentialId', 'holderId', 'jobId'] as const) {
     const v = d[f];
     if (v === undefined || v === null) continue;
     if (typeof v !== 'string' || !UUID.test(v)) throw new InvalidOpsAlertJobError();
@@ -73,6 +75,7 @@ export function parseOpsAlertJobData(data: unknown): OpsAlertJob {
 export function opsAlertSingletonKey(job: OpsAlertJob): string {
   // Integrity kinds share one key per credential; a JOB_FAILED must not suppress (or be suppressed by) them.
   if (job.credentialId) return `ops.alert:credential:${job.credentialId}${job.kind === 'JOB_FAILED' ? ':job' : ''}`;
+  if (job.holderId) return `ops.alert:holder:${job.holderId}`;
   if (job.queue) return `ops.alert:queue:${job.queue}`;
   return `ops.alert:${job.kind}:${job.institutionId ?? '-'}`;
 }

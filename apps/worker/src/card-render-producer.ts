@@ -10,6 +10,8 @@ import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-j
 import { PgBossImportBatchQueue } from './import-batch-producer.js';
 import { HOLDER_BULK_ISSUE_QUEUE, HOLDER_BULK_NEW_LINKS_QUEUE, HOLDER_BULK_QUEUE_OPTIONS } from './holder-bulk-job.js';
 import { PgBossHolderBulkQueue } from './holder-bulk-producer.js';
+import { ERASURE_CLEANUP_QUEUE, ERASURE_CLEANUP_QUEUE_OPTIONS } from './erasure-cleanup-job.js';
+import { PgBossErasureCleanupQueue } from './erasure-cleanup-producer.js';
 import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { PgBossOpsAlertQueue } from './ops-alert-producer.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
@@ -54,6 +56,8 @@ export interface ConnectedProducerQueues {
   cardRerender: PgBossCardRerenderQueue;
   /** Design preview render (T-077, ADR 0052). Ids only. */
   cardPreview: PgBossCardPreviewQueue;
+  /** Storage cleanup after a holder erasure (T-109, ADR 0069 D8). Ids only. */
+  erasureCleanup: PgBossErasureCleanupQueue;
   /** Readiness probe: resolves when the queue schema answers, rejects otherwise. Reads only the queue table (enqueue grants suffice). */
   ping(): Promise<void>;
   stop(): Promise<void>;
@@ -92,6 +96,7 @@ export async function connectProducerQueues(opts: {
     await boss.createQueue(DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS);
     await boss.createQueue(CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS);
     await boss.createQueue(CARD_PREVIEW_QUEUE, CARD_PREVIEW_QUEUE_OPTIONS);
+    await boss.createQueue(ERASURE_CLEANUP_QUEUE, ERASURE_CLEANUP_QUEUE_OPTIONS);
     if (opts.deliveryKey) await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
   }
   return {
@@ -104,6 +109,7 @@ export async function connectProducerQueues(opts: {
     designAsset: new PgBossDesignAssetQueue(boss),
     cardRerender: new PgBossCardRerenderQueue(boss),
     cardPreview: new PgBossCardPreviewQueue(boss),
+    erasureCleanup: new PgBossErasureCleanupQueue(boss),
     ping: async () => {
       // A SELECT on the queue table: needs the schema installed and reachable, and nothing beyond enqueue grants.
       if (!(await boss.getQueue(CARD_RENDER_QUEUE))) throw new Error('queue not provisioned');

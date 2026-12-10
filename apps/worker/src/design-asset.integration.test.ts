@@ -244,6 +244,7 @@ describe.skipIf(!hasDatabase)('design.asset.process against Postgres', () => {
       get: () => Promise.reject(new StorageError()),
       put: (k, b, c) => storage.put(k, b, c),
       delete: (k) => storage.delete(k),
+      list: (p) => storage.list(p),
     };
     await expect(runDesignAssetProcess(deps(fake, flaky), { institutionId: a.institutionId, assetId: a.id })).rejects.toBeInstanceOf(StorageError);
     expect((await row(a.id)).status).toBe('PROCESSING');

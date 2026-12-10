@@ -127,6 +127,7 @@ describe.skipIf(!url)('internal import endpoints and worker consumer (needs Post
     },
     put: (key: string, body: Buffer, ct: string) => storage.put(key, body, ct),
     delete: (key: string) => storage.delete(key),
+    list: (prefix: string) => Promise.resolve([...storage.objects.keys()].filter((k) => k.startsWith(prefix))),
   };
   const workerLogs: string[] = [];
   const deps = (which: FastifyInstance = app): ImportBatchDeps => ({

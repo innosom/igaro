@@ -38,6 +38,17 @@ export { runHolderDelivery, renderHolderMail, holderLink, type HolderDeliveryDep
 export { runCardRender, ChromeCardRenderer, type CardRenderer, type CardRenderDeps } from './card-render.js';
 export { qrSvg } from './card-template.js';
 export { composeCardHtml, type ComposeInput } from './card-compose.js';
+export * from './erasure-cleanup-job.js';
+export { PgBossErasureCleanupQueue } from './erasure-cleanup-producer.js';
+export {
+  runErasureCleanup,
+  cleanupErasedHolder,
+  sweepErasedHolders,
+  ErasureCleanupIncompleteError,
+  type ErasureCleanupDeps,
+  type ErasureCleanupOutcome,
+  type ErasureSweepSummary,
+} from './erasure-cleanup.js';
 export * from './card-design-job.js';
 export { PgBossCardRerenderQueue, PgBossCardPreviewQueue } from './card-design-producer.js';
 export { runCardRerender, type CardRerenderDeps, type CardRerenderResult } from './card-rerender.js';
