@@ -7,7 +7,8 @@ Conventions: JSON; session via httpOnly Secure cookie; mutating requests require
 |---|---|---|
 | POST /auth/login | anyone | email+password; rate limited; sets cookie |
 | POST /auth/logout | any | |
-| GET /auth/me | any | user, role, institution |
+| GET /auth/me | any | user, role, institution; institution admins also get `terms: { version, accepted }` (ADR 0070) |
+| POST /auth/terms/accept | institution admin (CSRF) | records acceptance of the current `TERMS_VERSION`, idempotent, audit `terms.accepted`. Until accepted, every other authenticated call returns 403 `TERMS_NOT_ACCEPTED` (except me, logout, accept) |
 | POST /auth/invites/accept | invitee | token + new password |
 | POST /auth/password-reset | anyone | two modes: `{email}` request (always 202), `{token,password}` confirm; confirm deletes ALL of the user's sessions |
 | POST /auth/sessions/revoke-all | IA | "Sign out everywhere": body `{password}` (re-entry; 400 `PASSWORD_REQUIRED`, 403 `PASSWORD_INVALID`, 429 per-user limit 10/h). Deletes all of the caller's own sessions including the current one, clears the cookie, audited as `sessions.revoked_all` (metadata `{count, targetUserId}`). 200 `{revoked}` |

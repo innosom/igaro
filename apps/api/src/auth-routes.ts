@@ -10,6 +10,7 @@ import {
   type AuthOptions,
   type Role,
 } from './auth.js';
+import { appendAudit } from './audit.js';
 import { MAX_PASSWORD, normalizeEmail, type AccountService } from './account.js';
 import type { RateLimitConfig } from './config.js';
 import { AppError, RateLimitedError } from './errors.js';
@@ -70,10 +71,20 @@ export function registerAuth(
   app.decorateRequest('authMe', null);
   app.decorateRequest('sessionToken', null);
 
-  const authenticate = async (req: FastifyRequest): Promise<void> => {
+  // Session + CSRF only. /auth/me and /auth/terms/accept use this so an admin who has not accepted the current
+  // Terms can still see what to accept and accept it (T-105, ADR 0070). Logout loads the session itself.
+  const authenticateAny = async (req: FastifyRequest): Promise<void> => {
     await loadSession(req, svc);
     if (!req.session) throw unauthenticated();
     enforceCsrf(req);
+  };
+  // Every other authenticated route: an institution admin who has not accepted the current version gets 403.
+  const authenticate = async (req: FastifyRequest): Promise<void> => {
+    await authenticateAny(req);
+    const terms = req.authMe?.terms;
+    if (terms && !terms.accepted) {
+      throw new AppError(403, 'TERMS_NOT_ACCEPTED', 'The current Terms of Service must be accepted');
+    }
   };
   app.decorate('authenticate', authenticate);
   app.decorate('requireRole', (...roles: Role[]) => async (req: FastifyRequest) => {
@@ -165,9 +176,39 @@ export function registerAuth(
     return reply.status(204).send();
   });
 
-  app.get('/auth/me', { preHandler: app.authenticate }, async (req, reply) => {
+  app.get('/auth/me', { preHandler: authenticateAny }, async (req, reply) => {
     setNoStore(reply);
     return { ...req.authMe, csrfToken: csrfTokenFor(req.sessionToken ?? '') };
+  });
+
+  // T-105 (ADR 0070): record acceptance of the current Terms version. Institution admins only (platform admins are
+  // not asked). Idempotent; the audit entry is written only the first time. The version is the server's, never the client's.
+  app.post('/auth/terms/accept', { preHandler: authenticateAny }, async (req, reply) => {
+    setNoStore(reply);
+    const session = req.session!;
+    const version = svc.opts.termsVersion;
+    if (session.kind !== 'tenant' || !version) {
+      throw new AppError(403, 'FORBIDDEN', 'Insufficient role');
+    }
+    await svc.db.withTenant(session, async (c) => {
+      const r = await c.query(
+        `INSERT INTO terms_acceptances (institution_id, user_id, version)
+         VALUES (app_institution_id(), $1, $2) ON CONFLICT (user_id, version) DO NOTHING`,
+        [session.userId, version],
+      );
+      if ((r.rowCount ?? 0) > 0) {
+        await appendAudit(c, {
+          institutionId: session.institutionId,
+          actorId: session.userId,
+          action: 'terms.accepted',
+          targetType: 'user',
+          targetId: session.userId,
+          metadata: { version },
+          ip: svc.opts.hashIp(req.ip) ?? null,
+        });
+      }
+    });
+    return reply.status(200).send({ version, accepted: true });
   });
 }
 

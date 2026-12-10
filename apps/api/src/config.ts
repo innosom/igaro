@@ -32,6 +32,8 @@ export interface Config {
   session: { idleSeconds: number; maxSeconds: number };
   /** Lifetimes of single-use invite and password-reset tokens, in seconds (ADR 0005). */
   tokenTtl: { inviteSeconds: number; resetSeconds: number };
+  /** TERMS_VERSION (T-105, ADR 0070): the Terms of Service version institution admins must have accepted. */
+  termsVersion: string;
   rateLimit: RateLimitConfig;
   /** Private object storage (ADR 0008), or undefined when not configured (uploads answer 503). */
   s3: S3Config | undefined;
@@ -382,6 +384,11 @@ export function loadConfig(env: Env = process.env): Config {
     resetSeconds: parseSeconds(env.RESET_TTL_MINUTES, 'RESET_TTL_MINUTES', 60, 60, 5, 1440),
   };
 
+  const termsVersion = env.TERMS_VERSION ?? '2026-12-draft';
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(termsVersion)) {
+    throw new ConfigError('TERMS_VERSION must be 1-64 characters: letters, digits, dot, dash, underscore');
+  }
+
   const driver = env.ACCOUNT_MAIL_QUEUE ?? 'noop';
   if (driver !== 'noop' && driver !== 'pgboss') {
     throw new ConfigError('ACCOUNT_MAIL_QUEUE must be noop or pgboss');
@@ -468,6 +475,7 @@ export function loadConfig(env: Env = process.env): Config {
     auditHeadPublicKeys,
     session,
     tokenTtl,
+    termsVersion,
     rateLimit,
     nodeEnv,
     host: env.API_HOST ?? '127.0.0.1',
