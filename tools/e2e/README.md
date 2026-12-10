@@ -32,6 +32,22 @@ Platform admin screens (`tests/platform.spec.ts`, T-101; own institutions, indep
 5. suspend: the confirm button stays disabled without a reason, without the slug, and with a mismatching slug; then `/v/:token` of that institution shows "VALID, WITH WARNING" and its admin cannot sign in
 6. reactivate: `/v/:token` shows VERIFIED again
 
+Holder erasure (`tests/erasure.spec.ts`, T-110, ADR 0069; own institution, independent of the demo story):
+
+1. set up: institution, admin, type, holder with photo, one issued credential
+2. `/v/:token` VERIFIED with name and photo
+3. erase dialog at 375 px: no sideways scroll, 44 px targets, confirm disabled until reason, password and name are right
+4. wrong password refused, then erase through the UI (reason, password, typed name)
+5. `/v/:token` REVOKED with "Holder data erased at the institution's request.", no name, no photo
+6. holder link `/h/:token` is the uniform 404
+7. `igaro-verify` on the downloaded `credential.json` with `--keys`: `ERASED`, exit 5; a flipped `dataHash` character exits 1.
+   Needs the built verifier: `pnpm --filter @igaro/verify-cli build` (the step skips with a message if `tools/verify-cli/dist/bin.js` is missing)
+8. erasing again is 409 `HOLDER_ERASED`; credential page shows "Erased holder"
+
+The spec skips itself when `E2E_PLATFORM_EMAIL` / `E2E_PLATFORM_PASSWORD` are unset; the shared `globalSetup` (ADR 0068) still
+refuses to start without `E2E_DATABASE_URL`. The DB-level erasure checks (tamper E12/E13/E14, CLI E20, logs E25) run in
+`pnpm --filter @igaro/api test` (`src/erasure-qa.test.ts`) and need no stack.
+
 ## Own database (never the demo database)
 
 The E2E run creates institutions, and institutions cannot be deleted (no deletion is added anywhere, by design). Running
