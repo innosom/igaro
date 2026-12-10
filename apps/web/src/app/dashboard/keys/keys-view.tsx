@@ -6,6 +6,7 @@ import { formatDate, validateReason } from '@/lib/dashboard';
 import type { SigningKey } from '@/lib/dash-types';
 import { Btn, Card, Loading, PageTitle, StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
+import { REASON_HINT } from '@/lib/erasure';
 
 const load = () => api.get<{ items: SigningKey[] }>('/institution/keys');
 
@@ -90,7 +91,7 @@ export function KeysView() {
               <p className="mb-3 text-sm">A new key becomes active; the current key is retired but still verifies older credentials.</p>
             )}
             {mode.kind === 'compromise' && (
-              <Field id="creason" label="Reason (required, recorded in the audit log)" value={reason} onChange={setReason} error={errors.reason} />
+              <Field id="creason" label="Reason (required, recorded in the audit log)" value={reason} onChange={setReason} error={errors.reason} hint={REASON_HINT} />
             )}
             <Field
               id="kpw"

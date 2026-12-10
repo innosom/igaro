@@ -35,7 +35,9 @@ export function IssueForm() {
   const type = types.data?.items.find((t) => t.code === typeCode);
   const holderOptions = (() => {
     const list = holders.data?.items ?? [];
-    return pre.data && !list.some((h) => h.id === pre.data!.id) ? [pre.data, ...list] : list;
+    const all = pre.data && !list.some((h) => h.id === pre.data!.id) ? [pre.data, ...list] : list;
+    // An erased holder can never receive a credential (409 HOLDER_ERASED), so it is not offered.
+    return all.filter((h) => !h.erasedAt);
   })();
   const chosenHolder = holderOptions.find((h) => h.id === holderId);
   const archived = Boolean(chosenHolder?.archivedAt);

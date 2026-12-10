@@ -7,12 +7,12 @@ import { Icon } from './icons';
  * and a CSS tooltip for keyboard focus. Suspend, reinstate, reissue and revoke open the detail page, where the
  * required reason (and the "this is final" confirmation for revoke) is collected; nothing changes from a row click.
  */
-export function RowActions({ id, number, status }: { id: string; number: string; status: string }) {
+export function RowActions({ id, number, status, erased = false }: { id: string; number: string; status: string; erased?: boolean }) {
   const detail = `/dashboard/credentials/${encodeURIComponent(id)}`;
   const hrefFor = (a: RowAction): string => (a.id === 'download' ? `/api/v1/credentials/${encodeURIComponent(id)}/card.png` : detail);
   return (
     <div className="inline-flex items-center justify-end gap-0.5">
-      {rowActionsFor(status).map((a) => {
+      {rowActionsFor(status, erased).map((a) => {
         const text = `${a.label}: credential ${number}`;
         const cls = `group relative inline-flex rounded-md p-1.5 hover:bg-subtle ${a.danger ? 'text-bad' : 'text-ink'}`;
         const tip = (

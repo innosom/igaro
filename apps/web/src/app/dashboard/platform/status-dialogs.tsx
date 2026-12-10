@@ -3,6 +3,7 @@
 import { canSuspend } from '@/lib/platform';
 import { ConfirmDialog } from '@/components/studio/modal';
 import { Field } from '@/components/ui';
+import { REASON_HINT } from '@/lib/erasure';
 
 /** Suspend: says what happens, needs a reason (saved in the audit log) and the typed slug. The button stays disabled until both are valid. */
 export function SuspendDialog(props: {
@@ -33,7 +34,7 @@ export function SuspendDialog(props: {
         Its admins will not be able to sign in, and every scan of its credentials will show &ldquo;valid, with warning&rdquo;. You can reactivate it
         at any time.
       </p>
-      <Field id="suspend-reason" label="Reason (saved in the audit log)" value={props.reason} onChange={props.onReason} error={props.reasonError} />
+      <Field id="suspend-reason" label="Reason (saved in the audit log)" value={props.reason} onChange={props.onReason} error={props.reasonError} hint={REASON_HINT} />
       <Field
         id="suspend-slug"
         label={`Type ${props.slug} to confirm`}

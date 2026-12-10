@@ -16,6 +16,7 @@ import { Btn, Card, Loading, PageTitle, StatusChip, useLoad } from '@/components
 import { RelativeTime } from '@/components/relative-time';
 import { AttributeFields } from '@/components/attribute-fields';
 import { Alert, Field, linkClass } from '@/components/ui';
+import { REASON_HINT, holderLabel } from '@/lib/erasure';
 
 type Action = 'suspend' | 'reinstate' | 'revoke' | 'reissue' | null;
 
@@ -46,7 +47,7 @@ export function CredentialDetailView() {
     setErrors({});
     setFormError(null);
     setNotice(null);
-    if (a === 'reissue' && c && type) setValues(attributesToForm(type.attributes, c.attributes));
+    if (a === 'reissue' && c && type) setValues(attributesToForm(type.attributes, c.attributes ?? undefined));
   }
 
   async function submit(e: FormEvent) {
@@ -92,10 +93,12 @@ export function CredentialDetailView() {
   }
 
   const stored = c?.storedStatus;
-  const canSuspend = stored === 'ACTIVE';
-  const canReinstate = stored === 'SUSPENDED';
-  const canRevoke = stored === 'ACTIVE';
-  const canReissue = stored === 'ACTIVE' || stored === 'REVOKED';
+  // An erased credential is frozen (ADR 0069): the API answers 409 to every action, so none is offered.
+  const erased = Boolean(c && (c.erasedAt || c.holder.erased));
+  const canSuspend = !erased && stored === 'ACTIVE';
+  const canReinstate = !erased && stored === 'SUSPENDED';
+  const canRevoke = !erased && stored === 'ACTIVE';
+  const canReissue = !erased && (stored === 'ACTIVE' || stored === 'REVOKED');
 
   return (
     <>
@@ -115,7 +118,7 @@ export function CredentialDetailView() {
             </p>
             <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
               <dt className="font-semibold">Holder</dt>
-              <dd>{c.holder.fullName}</dd>
+              <dd>{holderLabel(c.holder)}</dd>
               <dt className="font-semibold">Type</dt>
               <dd>{c.type.name}</dd>
               <dt className="font-semibold">Issued</dt>
@@ -128,7 +131,7 @@ export function CredentialDetailView() {
               <dd className="break-all">{c.dataHash}</dd>
               <dt className="font-semibold">Anchor</dt>
               <dd>{c.anchorStatus}</dd>
-              {Object.entries(c.attributes).map(([k, v]) => (
+              {Object.entries(c.attributes ?? {}).map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="font-semibold">{type?.attributes.find((a) => a.key === k)?.label ?? k}</dt>
                   <dd>{String(v)}</dd>
@@ -136,7 +139,13 @@ export function CredentialDetailView() {
               ))}
             </dl>
             {c.supersededBy && <p className="mt-2 text-sm">This credential was superseded by a reissue.</p>}
-            {stored === 'ACTIVE' && (
+            {erased && (
+              <p className="mt-2 text-sm" data-erased-note>
+                The holder&apos;s data was erased{c.erasedAt ? ` on ${formatDate(c.erasedAt)}` : ''}. The signed details are gone; the
+                signature and status history remain.
+              </p>
+            )}
+            {stored === 'ACTIVE' && !erased && (
               <p className="mt-3 text-sm">
                 Card download:{' '}
                 <a className={linkClass} href={`/api/v1/credentials/${c.id}/card.png`}>
@@ -179,6 +188,7 @@ export function CredentialDetailView() {
                   value={reason}
                   onChange={setReason}
                   error={errors.reason}
+                  hint={REASON_HINT}
                 />
                 {action === 'reissue' && type && (
                   <>

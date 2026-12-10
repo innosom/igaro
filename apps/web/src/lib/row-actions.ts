@@ -20,8 +20,10 @@ const LABEL: Record<RowActionId, string> = {
 };
 
 /** Actions offered for a stored status. The server enforces the lifecycle; this only hides what cannot work. */
-export function rowActionsFor(status: string): RowAction[] {
+export function rowActionsFor(status: string, erased = false): RowAction[] {
   const ids: RowActionId[] = ['view'];
+  // An erased credential is frozen (ADR 0069): the API answers 409 to every lifecycle action, so only View is offered.
+  if (erased) return [{ id: 'view', label: LABEL.view }];
   if (status === 'ACTIVE') ids.push('download', 'suspend', 'reissue', 'revoke');
   else if (status === 'SUSPENDED') ids.push('reinstate');
   else if (status === 'REVOKED') ids.push('reissue');

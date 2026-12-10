@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { LegalLinks } from './legal-links';
 import { ThemeSwitch } from './theme';
 
 /**
@@ -55,10 +56,13 @@ export function BrandLogo({ className = 'h-8 w-auto', variant = 'auto' }: { clas
 /** Small "Verification service by iGARO" mark (neutral wording: shown on every outcome, so it must never say "Verified") for the public verification and holder footers (iGARO brand, not the institution's). Always light: Ink text on Paper/White. */
 export function VerifiedByIgaro() {
   return (
-    <footer className="mt-8 flex items-center gap-2 border-t border-line pt-4 text-small text-igaro-ink">
-      <img {...LOGO_FILES.symbol} alt="" className="h-6 w-6" />
-      <span>Verification service by</span>
-      <img {...LOGO_FILES['wordmark-full-colour']} alt="iGARO" className="h-5 w-auto" />
+    <footer className="mt-8 border-t border-line pt-4 text-small text-igaro-ink">
+      <div className="flex items-center gap-2">
+        <img {...LOGO_FILES.symbol} alt="" className="h-6 w-6" />
+        <span>Verification service by</span>
+        <img {...LOGO_FILES['wordmark-full-colour']} alt="iGARO" className="h-5 w-auto" />
+      </div>
+      <LegalLinks />
     </footer>
   );
 }
@@ -82,6 +86,7 @@ export function AuthShell({ title, children }: { title: string; children: ReactN
       <h1 className="mb-6 text-ink">{title}</h1>
       <div className="rounded-lg border border-line bg-panel p-5 shadow-sm">{children}</div>
       <PatternBand className="mt-6 h-20" />
+      <LegalLinks className="mt-4 text-sm text-ink" />
     </main>
   );
 }

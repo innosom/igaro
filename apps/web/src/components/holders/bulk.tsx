@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { buildAttributes, dateToIso } from '@/lib/dashboard';
+import { holderLabel } from '@/lib/erasure';
 import type { CredentialType, HolderGroup } from '@/lib/dash-types';
 import {
   NEW_LINK_WARNING,
@@ -107,7 +108,7 @@ export function JobProgress(props: { jobId: string; onDone?: () => void }) {
               <tbody>
                 {job.items.map((it) => (
                   <tr key={it.holderId}>
-                    <td className={tdCls}>{it.fullName}</td>
+                    <td className={tdCls}>{holderLabel(it)}</td>
                     <td className={tdCls}>
                       {it.status === 'DONE' ? 'Done' : it.status === 'SKIPPED' ? 'Skipped' : it.status === 'FAILED' ? 'Failed' : 'Waiting'}
                     </td>

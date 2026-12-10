@@ -31,6 +31,7 @@ import {
   type HolderFilters,
   type SortKey,
 } from '@/lib/holders';
+import { holderLabel } from '@/lib/erasure';
 import { Btn, EmptyState, Loading, PageTitle, Select, thCls, useLoad } from '@/components/dash';
 import { Alert, Field, btnBase, btnKind, linkClass } from '@/components/ui';
 import { BulkBar, BulkIssueDialog, BulkLinksDialog, BulkMoveDialog } from '@/components/holders/bulk';
@@ -309,16 +310,23 @@ export function HoldersView() {
                 <tr key={h.id} className={rtRow}>
                   <td className={rtCell}>
                     <TapCheckbox
-                      label={`Select ${h.fullName}`}
+                      label={`Select ${holderLabel(h)}`}
+                      disabled={Boolean(h.erasedAt)}
                       checked={selected.has(h.id)}
                       onChange={() => setSelected((s) => toggleOne(s, h.id))}
                     />
                   </td>
                   <td className={`${rtCell} font-semibold`} data-label="">
                     <Link className={linkClass} href={`/dashboard/holders/${encodeURIComponent(h.id)}`}>
-                      {h.fullName}
+                      {holderLabel(h)}
                     </Link>
-                    {h.archivedAt && <span className="ml-2 rounded border border-line-strong bg-subtle px-1.5 py-0.5 text-xs font-bold text-ink">Archived</span>}
+                    {h.erasedAt ? (
+                      <span className="ml-2 rounded border border-line-strong bg-subtle px-1.5 py-0.5 text-xs font-bold text-ink">Erased</span>
+                    ) : (
+                      h.archivedAt && (
+                        <span className="ml-2 rounded border border-line-strong bg-subtle px-1.5 py-0.5 text-xs font-bold text-ink">Archived</span>
+                      )
+                    )}
                   </td>
                   <td className={rtCell} data-label="ID">
                     {h.externalId ?? ''}
