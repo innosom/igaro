@@ -18,6 +18,9 @@ export class RateLimitedError extends AppError {
   }
 }
 
+/** ADR 0069 D7: every write on an erased holder or its credentials answers this (409 HOLDER_ERASED). */
+export const holderErased = (): AppError => new AppError(409, 'HOLDER_ERASED', 'This holder has been erased');
+
 /** Unknown id or another tenant's id. Always 404, never 403, so existence is not revealed. */
 export class NotFoundError extends AppError {
   constructor(message = 'Not found') {

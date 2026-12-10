@@ -9,7 +9,8 @@ import { NotFoundError } from './errors.js';
 export interface Holder {
   id: string;
   institutionId: string;
-  fullName: string;
+  /** Null only for an erased holder (ADR 0069). */
+  fullName: string | null;
   externalId: string | null;
   email: string | null;
   createdAt: Date;
@@ -18,7 +19,7 @@ export interface Holder {
 interface HolderRow {
   id: string;
   institution_id: string;
-  full_name: string;
+  full_name: string | null;
   external_id: string | null;
   email: string | null;
   created_at: Date;

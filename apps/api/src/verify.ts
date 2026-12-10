@@ -44,6 +44,8 @@ interface Loaded {
     expires_at: Date | null;
     anchor_status: string;
     superseded_by: string | null;
+    /** ADR 0069: set when the payload is an erased-credential tombstone. */
+    erased_at: Date | null;
   };
   key: { kid: string; institution_id: string; public_key: string; status: 'ACTIVE' | 'RETIRED' | 'COMPROMISED' } | null;
   inst: {
@@ -79,7 +81,7 @@ async function load(c: pg.PoolClient, token: string): Promise<Loaded | null> {
   if (!TOKEN_RE.test(token)) return null;
   const cr = await c.query<Loaded['cred']>(
     `SELECT id, institution_id, status::text AS status, payload, data_hash, signature, issuer_kid, issued_at, expires_at,
-            anchor_status::text AS anchor_status, superseded_by
+            anchor_status::text AS anchor_status, superseded_by, erased_at
        FROM credentials WHERE verification_token = $1`,
     [token],
   );
@@ -169,6 +171,8 @@ export class VerifyService {
           dataHash: loaded.cred.data_hash,
           signature: loaded.cred.signature,
           supersededByCredentialId: loaded.cred.superseded_by,
+          // ADR 0069 amendment 4: without it a tombstone fails closed in core.
+          erasedAt: loaded.cred.erased_at,
         },
         key: loaded?.key && {
           kid: loaded.key.kid,
@@ -225,12 +229,42 @@ export class VerifyService {
       issuedAt: null,
       expiresAt: null,
       supersededBy: null,
+      erasedAt: null,
       proof: null,
       attributeLabels: null,
     };
     // NOT_FOUND and failures reveal nothing from the (possibly altered) row.
     if (!loaded || outcome.result === 'NOT_FOUND' || outcome.result === 'VERIFICATION_FAILED') return blank;
 
+    // ADR 0069 D4: core marks `erased` only on a REVOKED/SUPERSEDED result whose tombstone passed its checks. The tombstone
+    // has no holder, attributes or salt, so none can be shown; the signed type code and dates are still in it.
+    const erasedAt = loaded.cred.erased_at;
+    if (outcome.erased === true && erasedAt !== null) {
+      const t = loaded.cred.payload as { credentialType: string; issuedAt: string; expiresAt: string | null; issuerKeyId: string };
+      return {
+        result: outcome.result,
+        institution: {
+          name: loaded.inst.name,
+          slug: loaded.inst.slug,
+          cardTitle: loaded.inst.card_title,
+          primaryColor: loaded.inst.primary_color,
+          secondaryColor: loaded.inst.secondary_color,
+        },
+        holder: null,
+        type: {
+          code: t.credentialType,
+          name: loaded.type && loaded.type.code === t.credentialType && loaded.type.name ? loaded.type.name : t.credentialType,
+          kind: loaded.type?.kind ?? 'UNKNOWN',
+        },
+        status: loaded.cred.status,
+        issuedAt: t.issuedAt,
+        expiresAt: t.expiresAt,
+        supersededBy: outcome.result === 'SUPERSEDED' ? loaded.nextToken : null,
+        erasedAt: erasedAt.toISOString(),
+        proof: { signedBy: loaded.inst.name, kid: t.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: true },
+        attributeLabels: {},
+      };
+    }
     const payload = loaded.cred.payload as CredentialPayloadV1; // authentic: integrity passed
     const fields = (Array.isArray(loaded.inst.public_fields) ? loaded.inst.public_fields : []).filter(
       (f): f is string => typeof f === 'string' && PUBLIC_FIELD_NAMES.includes(f),
@@ -279,7 +313,8 @@ export class VerifyService {
       issuedAt: payload.issuedAt,
       expiresAt: payload.expiresAt,
       supersededBy: outcome.result === 'SUPERSEDED' ? loaded.nextToken : null,
-      proof: { signedBy: loaded.inst.name, kid: payload.issuerKeyId, anchorStatus: loaded.cred.anchor_status },
+      erasedAt: null,
+      proof: { signedBy: loaded.inst.name, kid: payload.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: false },
       attributeLabels: loaded.type && loaded.type.code === payload.credentialType ? attributeLabels(loaded.type.attribute_schema) : {},
     };
   }
@@ -288,8 +323,8 @@ export class VerifyService {
   async credentialJson(token: string): Promise<Record<string, unknown>> {
     const found = await this.ctx.db.withLookup(lookupSettings(token), async (c) => {
       if (!TOKEN_RE.test(token)) return null;
-      const cr = await c.query<{ payload: unknown; data_hash: string; signature: string; issuer_kid: string; status: string; institution_id: string }>(
-        `SELECT payload, data_hash, signature, issuer_kid, status::text AS status, institution_id
+      const cr = await c.query<{ payload: unknown; data_hash: string; signature: string; issuer_kid: string; status: string; institution_id: string; erased_at: Date | null }>(
+        `SELECT payload, data_hash, signature, issuer_kid, status::text AS status, institution_id, erased_at
            FROM credentials WHERE verification_token = $1`,
         [token],
       );
@@ -309,6 +344,8 @@ export class VerifyService {
       signature: found.row.signature,
       kid: found.row.issuer_kid,
       publicKeysUrl: `/i/${found.slug}/keys.json`,
+      // ADR 0069: for an erased credential `payload` is the unsigned igaro.credential.erased.v1 tombstone.
+      erased: found.row.erased_at !== null,
     };
   }
 }

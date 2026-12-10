@@ -22,7 +22,7 @@ import { enqueueCardAfterCommit } from './card-endpoints.js';
 import type { ImportRowData } from './credential-import.js';
 import { issueInTransaction } from './credentials.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, holderErased } from './errors.js';
 import { enqueueDeliveryAfterCommit, type HolderDeliveryHook } from './holder-delivery.js';
 import { findOrCreateGroup, setHolderGroup } from './holder-groups.js';
 import { sniffImage, stripMetadata } from './image.js';
@@ -340,14 +340,16 @@ async function processRow(
 
       // Holder: reuse by external id (never overwrite identity data), else create.
       let holder = (
-        await c.query<{ id: string; full_name: string; email: string | null; photo_sha256: string | null; photo_key: string | null }>(
-          `SELECT id, full_name, email, photo_sha256, photo_key FROM credential_holders
+        await c.query<{ id: string; full_name: string | null; email: string | null; photo_sha256: string | null; photo_key: string | null; erased_at: Date | null }>(
+          `SELECT id, full_name, email, photo_sha256, photo_key, erased_at FROM credential_holders
             WHERE institution_id = app_institution_id() AND external_id = $1 FOR UPDATE`,
           [data.externalId],
         )
       ).rows[0];
+      // ADR 0069 D7: an erased holder has no external id, so this cannot match; refused explicitly all the same.
+      if (holder?.erased_at) throw holderErased();
       if (holder) {
-        if (nfc(holder.full_name) !== nfc(data.fullName)) {
+        if (holder.full_name === null || nfc(holder.full_name) !== nfc(data.fullName)) {
           throw new AppError(422, 'HOLDER_NAME_MISMATCH', 'A holder with this external id exists under a different name');
         }
         if (holder.email === null && data.email) {
@@ -365,7 +367,7 @@ async function processRow(
         );
         await appendAudit(c, { institutionId, actorId: batch.created_by, action: 'holder.created', targetType: 'holder', targetId: id, metadata: { viaImport: batchId } });
         newHolder = true;
-        holder = { id, full_name: data.fullName, email: data.email, photo_sha256: null, photo_key: null };
+        holder = { id, full_name: data.fullName, email: data.email, photo_sha256: null, photo_key: null, erased_at: null };
       }
 
       if (data.photo === 'zip' && !photo) throw new AppError(422, 'PHOTO_REQUIRED', 'No photo for this row');

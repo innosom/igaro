@@ -95,13 +95,15 @@ export class PublicLookupService {
           issued_at: Date | null;
           expires_at: Date | null;
           type_id: string;
+          erased_at: Date | null;
         }>(
-          `SELECT institution_id, holder_id, status::text AS status, verification_token, issued_at, expires_at, type_id
+          `SELECT institution_id, holder_id, status::text AS status, verification_token, issued_at, expires_at, type_id, erased_at
              FROM credentials WHERE holder_token_hash = $1`,
           [hash],
         )
       ).rows[0];
-      if (!cr || cr.status === 'DRAFT') return null;
+      // ADR 0069 D4: an erased credential answers the same uniform 404 as an unknown token (no further queries).
+      if (!cr || cr.status === 'DRAFT' || cr.erased_at !== null) return null;
       await c.query(`SELECT set_config('app.institution_id', $1, true)`, [cr.institution_id]);
       const inst = (
         await c.query<{ name: string; slug: string; card_title: string | null; primary_color: string; secondary_color: string; logo_key: string | null }>(
@@ -175,13 +177,15 @@ export class PublicLookupService {
           data_hash: string;
           signature: string;
           issuer_kid: string;
+          erased_at: Date | null;
         }>(
-          `SELECT id, institution_id, status::text AS status, payload, data_hash, signature, issuer_kid
+          `SELECT id, institution_id, status::text AS status, payload, data_hash, signature, issuer_kid, erased_at
              FROM credentials WHERE holder_token_hash = $1`,
           [hash],
         )
       ).rows[0];
-      if (!cr || cr.status === 'DRAFT') return null;
+      // Erased credentials hold a tombstone, not a signed payload: uniform 404 before the integrity check (no false alert).
+      if (!cr || cr.status === 'DRAFT' || cr.erased_at !== null) return null;
       await c.query(`SELECT set_config('app.institution_id', $1, true)`, [cr.institution_id]);
       const key = (
         await c.query<{ public_key: string; status: string }>(

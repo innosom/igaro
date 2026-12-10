@@ -12,7 +12,7 @@ import { setHolderGroup, type GroupAuditContext } from './holder-groups.js';
 import { assertInstitutionActive } from './institution-guard.js';
 import type { AuthSession } from './auth.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, holderErased } from './errors.js';
 import { extensionOf } from './image.js';
 import { StorageError, type ObjectStorage } from './storage.js';
 import { readImageUpload } from './uploads.js';
@@ -38,7 +38,10 @@ export interface HolderGroupRef {
 
 export interface HolderView {
   id: string;
-  fullName: string;
+  /** Null only for an erased holder (ADR 0069). */
+  fullName: string | null;
+  /** Set once the holder was erased (ADR 0069); every personal field is then null. */
+  erasedAt: string | null;
   externalId: string | null;
   email: string | null;
   hasPhoto: boolean;
@@ -58,7 +61,8 @@ export interface HolderView {
 
 interface Row {
   id: string;
-  full_name: string;
+  full_name: string | null;
+  erased_at: Date | null;
   external_id: string | null;
   email: string | null;
   photo_key: string | null;
@@ -72,7 +76,7 @@ interface Row {
   updated_at: Date;
 }
 
-const SELECT = `SELECT h.id, h.full_name, h.external_id, h.email, h.photo_key, h.photo_sha256,
+const SELECT = `SELECT h.id, h.full_name, h.erased_at, h.external_id, h.email, h.photo_key, h.photo_sha256,
     (SELECT count(*)::int FROM credentials c
       WHERE c.holder_id = h.id AND c.institution_id = app_institution_id()) AS credential_count,
     h.group_id, g.name AS group_name, g.colour AS group_colour, h.archived_at,
@@ -80,16 +84,18 @@ const SELECT = `SELECT h.id, h.full_name, h.external_id, h.email, h.photo_key, h
   FROM credential_holders h
   LEFT JOIN holder_groups g ON g.id = h.group_id AND g.institution_id = h.institution_id`;
 
+// An erased row already has these columns NULL (DB CHECK); the view also forces them, so nothing personal can leak.
 const toView = (r: Row): HolderView => ({
   id: r.id,
-  fullName: r.full_name,
-  externalId: r.external_id,
-  email: r.email,
-  hasPhoto: r.photo_key !== null,
-  photoSha256: r.photo_sha256,
+  fullName: r.erased_at ? null : r.full_name,
+  erasedAt: r.erased_at ? r.erased_at.toISOString() : null,
+  externalId: r.erased_at ? null : r.external_id,
+  email: r.erased_at ? null : r.email,
+  hasPhoto: r.erased_at ? false : r.photo_key !== null,
+  photoSha256: r.erased_at ? null : r.photo_sha256,
   credentialCount: r.credential_count,
-  groupId: r.group_id,
-  group: r.group_id && r.group_name && r.group_colour ? { id: r.group_id, name: r.group_name, colour: r.group_colour } : null,
+  groupId: r.erased_at ? null : r.group_id,
+  group: !r.erased_at && r.group_id && r.group_name && r.group_colour ? { id: r.group_id, name: r.group_name, colour: r.group_colour } : null,
   archivedAt: r.archived_at ? r.archived_at.toISOString() : null,
   createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(),
@@ -299,9 +305,11 @@ export interface HistoryEntry {
 }
 
 /** WHERE clause for the list, counts and export. Values are always bound parameters; the institution is the session's. */
-function buildWhere(f: HolderFilter, params: unknown[], withGroup: boolean): string {
+function buildWhere(f: HolderFilter, params: unknown[], withGroup: boolean, excludeErased = false): string {
   const parts = ['h.institution_id = app_institution_id()'];
+  if (excludeErased) parts.push('h.erased_at IS NULL');
   if (f.q) {
+    parts.push('h.erased_at IS NULL'); // `q` never matches an erased holder (ADR 0069 D7)
     params.push(`%${likeEscape(f.q)}%`);
     parts.push(`(h.full_name ILIKE $${params.length} OR h.external_id ILIKE $${params.length} OR h.email ILIKE $${params.length})`);
   }
@@ -403,7 +411,7 @@ export class HolderRepository {
   async exportRows(q: HolderFilter & { sort: HolderSort; order: 'asc' | 'desc' }): Promise<HolderView[]> {
     return this.db.withTenant(this.session, async (c) => {
       const params: unknown[] = [];
-      const where = buildWhere(q, params, true);
+      const where = buildWhere(q, params, true, true); // erased holders are never exported (ADR 0069 D7)
       const total = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM credential_holders h ${where}`, params);
       if (total.rows[0]!.n > EXPORT_MAX) {
         throw new AppError(400, 'EXPORT_TOO_LARGE', `The export is limited to ${EXPORT_MAX} holders: narrow the filter`);
@@ -487,11 +495,12 @@ export class HolderRepository {
   async setArchived(id: string, archived: boolean): Promise<HolderView> {
     if (!isUuid(id)) throw new NotFoundError();
     return this.db.withTenant(this.session, async (c) => {
-      const cur = await c.query<{ archived_at: Date | null }>(
-        `SELECT archived_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
+      const cur = await c.query<{ archived_at: Date | null; erased_at: Date | null }>(
+        `SELECT archived_at, erased_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
         [id],
       );
       if (!cur.rows[0]) throw new NotFoundError();
+      if (cur.rows[0].erased_at !== null) throw holderErased();
       if ((cur.rows[0].archived_at !== null) !== archived) {
         await c.query(
           `UPDATE credential_holders SET archived_at = ${archived ? 'now()' : 'NULL'}, updated_at = now()
@@ -564,6 +573,7 @@ export class HolderRepository {
     if (patch.email !== undefined) add('email', patch.email);
     try {
       return await this.db.withTenant(this.session, async (c) => {
+        await lockLiveHolder(c, id); // 404 when not ours, 409 HOLDER_ERASED when erased (ADR 0069 D7)
         if (sets.length > 0) {
           const u = await c.query(
             `UPDATE credential_holders SET ${sets.join(', ')}, updated_at = now()
@@ -598,13 +608,14 @@ export class HolderRepository {
     if (!isUuid(id)) throw new NotFoundError();
     return this.db.withTenant(this.session, async (c) => {
       await assertInstitutionActive(c);
-      const cur = await c.query<{ photo_key: string | null; photo_sha256: string | null }>(
-        `SELECT photo_key, photo_sha256 FROM credential_holders
+      const cur = await c.query<{ photo_key: string | null; photo_sha256: string | null; erased_at: Date | null }>(
+        `SELECT photo_key, photo_sha256, erased_at FROM credential_holders
           WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
         [id],
       );
       const prev = cur.rows[0];
       if (!prev) throw new NotFoundError();
+      if (prev.erased_at !== null) throw holderErased();
       await c.query(
         `UPDATE credential_holders SET photo_key = $2, photo_sha256 = $3, updated_at = now()
           WHERE id = $1 AND institution_id = app_institution_id()`,
@@ -632,12 +643,13 @@ export class HolderRepository {
     try {
       return await this.db.withTenant(this.session, async (c) => {
         // Lock the holder row first so a concurrent issuance (which needs it to exist) cannot slip in.
-        const cur = await c.query<{ photo_key: string | null }>(
-          `SELECT photo_key FROM credential_holders
+        const cur = await c.query<{ photo_key: string | null; erased_at: Date | null }>(
+          `SELECT photo_key, erased_at FROM credential_holders
             WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
           [id],
         );
         if (!cur.rows[0]) throw new NotFoundError();
+        if (cur.rows[0].erased_at !== null) throw holderErased();
         const n = await c.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM credentials WHERE holder_id = $1 AND institution_id = app_institution_id()`,
           [id],
@@ -652,6 +664,16 @@ export class HolderRepository {
       throw e;
     }
   }
+}
+
+/** Lock the holder row; 404 when it is not this institution's, 409 HOLDER_ERASED when it was erased. */
+async function lockLiveHolder(c: PoolClient, id: string): Promise<void> {
+  const r = await c.query<{ erased_at: Date | null }>(
+    `SELECT erased_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
+    [id],
+  );
+  if (!r.rows[0]) throw new NotFoundError();
+  if (r.rows[0].erased_at !== null) throw holderErased();
 }
 
 const hasCredentials = () =>
@@ -686,7 +708,7 @@ export function holdersCsv(rows: HolderView[]): string {
   for (const r of rows) {
     lines.push(
       [
-        csvCell(r.fullName),
+        csvCell(r.fullName ?? ''),
         csvCell(r.externalId ?? ''),
         csvCell(r.email ?? ''),
         csvCell(r.group?.name ?? ''),
@@ -806,7 +828,8 @@ export function registerHolders(app: FastifyInstance, o: HolderRoutesOptions): v
       const scope = tenantScope(req);
       const id = (req.params as { id: string }).id;
       if (!o.storage) throw new AppError(503, 'STORAGE_UNAVAILABLE', 'File storage is not available');
-      await repo(req).get(id); // 404 before reading the body when the holder is not ours
+      const existing = await repo(req).get(id); // 404 before reading the body when the holder is not ours
+      if (existing.view.erasedAt !== null) throw holderErased(); // ADR 0069 D7: refuse before anything is read or stored
       await repo(req).assertActive(); // suspended institution: refuse before reading or storing anything
 
       const { type, bytes } = await readImageUpload(req, 'Photo');
@@ -824,7 +847,18 @@ export function registerHolders(app: FastifyInstance, o: HolderRoutesOptions): v
 
       // If this fails the new object is left in place: the key is content-addressed, so it may be the very object
       // the holder or a signed credential already uses (ADR 0016).
-      const result = await repo(req).setPhoto(id, key, sha256);
+      let result: Awaited<ReturnType<HolderRepository['setPhoto']>>;
+      try {
+        result = await repo(req).setPhoto(id, key, sha256);
+      } catch (e) {
+        // Erased while the upload was in flight: nothing may stay under the erased holder's prefix.
+        if (e instanceof AppError && e.code === 'HOLDER_ERASED') {
+          await o.storage.delete(key).catch(() => {
+            o.log.warn({ event: 'holder.photo_cleanup_failed', institutionId: scope.institutionId }, 'photo not deleted');
+          });
+        }
+        throw e;
+      }
       if (result.previousKey) {
         await o.storage.delete(result.previousKey).catch(() => {
           o.log.warn({ event: 'holder.photo_cleanup_failed', institutionId: scope.institutionId }, 'old photo not deleted');

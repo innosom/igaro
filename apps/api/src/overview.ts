@@ -267,7 +267,7 @@ export class OverviewService {
       label: string | null;
     }>(
       `SELECT a.created_at, a.action, a.target_type, a.metadata, u.name AS actor_name,
-              CASE a.target_type WHEN 'credential' THEN cr.credential_number WHEN 'holder' THEN h.full_name END AS label
+              CASE a.target_type WHEN 'credential' THEN cr.credential_number WHEN 'holder' THEN CASE WHEN h.erased_at IS NOT NULL THEN 'Erased holder' ELSE h.full_name END END AS label
          FROM (SELECT * FROM audit_logs WHERE institution_id = app_institution_id() ORDER BY seq DESC LIMIT ${RECENT_COUNT}) a
          LEFT JOIN users u ON u.id = a.actor_id AND u.institution_id = a.institution_id
          LEFT JOIN credentials cr ON a.target_type = 'credential' AND cr.id::text = a.target_id AND cr.institution_id = a.institution_id

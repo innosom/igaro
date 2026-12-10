@@ -586,6 +586,7 @@ export function registerCredentialImport(app: FastifyInstance, o: ImportRoutesOp
         const rows = await c.query<{ row_number: number; error: string | null; original: unknown }>(
           `SELECT row_number, error, original FROM import_rows
             WHERE batch_id = $1 AND institution_id = app_institution_id() AND status IN ('SKIPPED','ERROR')
+              AND data IS DISTINCT FROM '{"erased":true}'::jsonb  -- rows of an erased holder are left out (ADR 0069 D7)
             ORDER BY row_number`,
           [id],
         );

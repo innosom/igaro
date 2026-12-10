@@ -146,6 +146,22 @@ export class NoopHolderBulkQueue implements HolderBulkQueue {
 export class MemoryHolderBulkQueue extends MemoryJobQueue<HolderBulkJob> implements HolderBulkQueue {}
 
 /**
+ * Holder erasure storage cleanup (T-108, ADR 0069 D8). Queue name (pg-boss): `erasure.cleanup`, ids only
+ * `{institutionId, holderId, credentialIds}`, singleton per holder. The consumer is the worker (T-109): it deletes every
+ * object under `institutions/<inst>/holders/<holderId>/` and `institutions/<inst>/credentials/<credId>/`. No personal
+ * data and no tokens travel in it. Enqueued after the erasure transaction commits; a refusal never fails the erasure.
+ */
+export interface ErasureCleanupJob {
+  institutionId: string;
+  holderId: string;
+  credentialIds: string[];
+}
+export interface ErasureCleanupQueue {
+  enqueue(job: ErasureCleanupJob): Promise<void>;
+}
+export class MemoryErasureCleanupQueue extends MemoryJobQueue<ErasureCleanupJob> implements ErasureCleanupQueue {}
+
+/**
  * Ops alert emails (T-065, ADR 0047). Ids only (institution, credential): never a token, salt, payload or IP.
  * Dedupe (one email per credential per hour) happens in the queue and the worker, not here.
  */
