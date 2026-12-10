@@ -21,7 +21,7 @@ import {
   type IssueInput,
 } from './credentials.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, holderErased } from './errors.js';
 
 const MAX_REASON = 500;
 const MAX_ATTR_KEYS = 30;
@@ -112,13 +112,14 @@ interface Locked {
   holder_id: string;
   type_code: string;
   payload: { attributes?: Record<string, string>; expiresAt?: string | null };
+  erased_at: Date | null;
 }
 
 /** Lock the credential row (tenant filtered; a foreign or malformed id is a 404). Serialises concurrent changes. */
 async function lockCredential(c: PoolClient, id: string): Promise<Locked> {
   if (!isUuid(id)) throw new NotFoundError();
   const r = await c.query<Locked>(
-    `SELECT c.id, c.credential_number, c.status, c.holder_id, c.payload, t.code AS type_code
+    `SELECT c.id, c.credential_number, c.status, c.holder_id, c.payload, c.erased_at, t.code AS type_code
        FROM credentials c JOIN credential_types t ON t.id = c.type_id AND t.institution_id = c.institution_id
       WHERE c.id = $1 AND c.institution_id = app_institution_id() FOR UPDATE OF c`,
     [id],
@@ -141,6 +142,39 @@ function plan(from: CredentialStatus, action: LifecycleAction, reason: string | 
 const pastTense = (a: LifecycleAction): string =>
   ({ ISSUE: 'issued', SUSPEND: 'suspended', REINSTATE: 'reinstated', REVOKE: 'revoked', REISSUE: 'reissued' })[a];
 
+/**
+ * The one status-change code path: the event row, then the status update, then the audit entry, in the caller's
+ * transaction. Used by suspend/reinstate/revoke and by holder erasure's generated revocation (ADR 0069 D1 step 2).
+ */
+export async function applyStatusChange(
+  c: PoolClient,
+  ctx: { institutionId: string; actorId: string | null; ipHash?: string | undefined | null },
+  cur: { id: string; credential_number: string; status: CredentialStatus },
+  action: 'SUSPEND' | 'REINSTATE' | 'REVOKE',
+  reason: string | undefined,
+): Promise<LifecycleResult> {
+  const t = plan(cur.status, action, reason);
+  await c.query(
+    `INSERT INTO credential_events (id, institution_id, credential_id, type, payload)
+     VALUES ($1, app_institution_id(), $2, $3::credential_event_type, $4::jsonb)`,
+    [randomUUID(), cur.id, t.event, JSON.stringify({ from: cur.status, to: t.to })],
+  );
+  await c.query(`UPDATE credentials SET status = $2::credential_status, updated_at = now() WHERE id = $1 AND institution_id = app_institution_id()`, [
+    cur.id,
+    t.to,
+  ]);
+  await appendAudit(c, {
+    institutionId: ctx.institutionId,
+    actorId: ctx.actorId,
+    action: `credential.${t.event.toLowerCase()}`,
+    targetType: 'credential',
+    targetId: cur.id,
+    metadata: { credentialNumber: cur.credential_number, previousStatus: cur.status, status: t.to, ...(reason ? { reason } : {}) },
+    ip: ctx.ipHash ?? null,
+  });
+  return { id: cur.id, credentialNumber: cur.credential_number, status: t.to, previousStatus: cur.status };
+}
+
 export class CredentialLifecycleService {
   constructor(
     private readonly db: Db,
@@ -162,26 +196,7 @@ export class CredentialLifecycleService {
     const ctx = this.ctx(session, ip);
     return this.db.withTenant(session, async (c) => {
       const cur = await lockCredential(c, id);
-      const t = plan(cur.status, action, body.reason);
-      await c.query(
-        `INSERT INTO credential_events (id, institution_id, credential_id, type, payload)
-         VALUES ($1, app_institution_id(), $2, $3::credential_event_type, $4::jsonb)`,
-        [randomUUID(), cur.id, t.event, JSON.stringify({ from: cur.status, to: t.to })],
-      );
-      await c.query(`UPDATE credentials SET status = $2::credential_status, updated_at = now() WHERE id = $1 AND institution_id = app_institution_id()`, [
-        cur.id,
-        t.to,
-      ]);
-      await appendAudit(c, {
-        institutionId: ctx.institutionId,
-        actorId: ctx.actorId,
-        action: `credential.${t.event.toLowerCase()}`,
-        targetType: 'credential',
-        targetId: cur.id,
-        metadata: { credentialNumber: cur.credential_number, previousStatus: cur.status, status: t.to, ...(body.reason ? { reason: body.reason } : {}) },
-        ip: ctx.ipHash ?? null,
-      });
-      return { id: cur.id, credentialNumber: cur.credential_number, status: t.to, previousStatus: cur.status };
+      return applyStatusChange(c, ctx, cur, action, body.reason);
     });
   }
 
@@ -194,6 +209,7 @@ export class CredentialLifecycleService {
     const ctx = this.ctx(session, ip);
     return this.db.withTenant(session, async (c) => {
       const old = await lockCredential(c, id);
+      if (old.erased_at !== null) throw holderErased(); // ADR 0069 D7: an erased credential cannot be reissued
       let supersede = false;
       if (old.status === 'REVOKED') {
         supersede = false;

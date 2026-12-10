@@ -5,7 +5,8 @@ import { AccountService } from './account.js';
 import { DEFAULT_RATE_LIMIT, type Config } from './config.js';
 import type { Db } from './db.js';
 import { AppError, RateLimitedError } from './errors.js';
-import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, HolderBulkQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, ErasureCleanupQueue, HolderBulkQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import { HolderErasureService, registerHolderErasure, type ErasureLimits } from './holder-erasure.js';
 import { registerHolderBulk, registerInternalHolderBulk } from './holder-bulk.js';
 import { registerHolderGroups } from './holder-groups.js';
 import { HolderLimiters, type HolderLimits } from './holder-limits.js';
@@ -70,6 +71,9 @@ export interface BuildAppOptions {
   holderBulk?: HolderBulkQueue;
   /** Overrides for the holder rate limits (tests). */
   holderLimits?: Partial<HolderLimits>;
+  /** Holder erasure (T-108, ADR 0069): the `erasure.cleanup` queue (omitted = not queued, reported as such) and limit overrides (tests). */
+  erasureCleanup?: ErasureCleanupQueue;
+  erasureLimits?: Partial<ErasureLimits>;
   /** Branding studio jobs (T-075, ADR 0052); consumers are the worker's T-076/T-077 jobs. Omitted = nothing is queued. */
   cardRerender?: CardRerenderQueue;
   designAssetQueue?: DesignAssetQueue;
@@ -265,6 +269,15 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           hashIp: (ip) => hashIp(ip, ipHashKey),
           limiters: holderLimiters,
         });
+        registerHolderErasure(
+          api,
+          new HolderErasureService(opts.db, {
+            queue: opts.erasureCleanup,
+            log: app.log,
+            hashIp: (ip) => hashIp(ip, ipHashKey),
+            ...(opts.erasureLimits ? { limits: opts.erasureLimits } : {}),
+          }),
+        );
         registerHolderGroups(api, { db: opts.db, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
         registerHolderLink(api, { db: opts.db, delivery, limiters: holderLimiters, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });
         registerHolderBulk(api, { db: opts.db, queue: opts.holderBulk, limiters: holderLimiters, log: app.log, hashIp: (ip) => hashIp(ip, ipHashKey) });

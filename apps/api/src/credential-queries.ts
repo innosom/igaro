@@ -103,7 +103,8 @@ export interface CredentialSummary {
   id: string;
   credentialNumber: string;
   status: string;
-  holder: { id: string; fullName: string };
+  /** ADR 0069: an erased holder has no name: `fullName: null, erased: true` (the web shows "Erased holder"). */
+  holder: { id: string; fullName: string | null; erased: boolean };
   type: { code: string; name: string };
   issuedAt: string | null;
   expiresAt: string | null;
@@ -113,7 +114,9 @@ export interface CredentialSummary {
 export interface CredentialDetail extends CredentialSummary {
   /** Stored status; differs from `status` only when the credential is computed EXPIRED. */
   storedStatus: string;
-  attributes: Record<string, string>;
+  /** Set once the credential's signed details were erased (ADR 0069); `attributes` is then null. */
+  erasedAt: string | null;
+  attributes: Record<string, string> | null;
   dataHash: string;
   signature: string;
   issuerKeyId: string;
@@ -127,7 +130,8 @@ interface Row {
   status: string;
   stored_status: string;
   holder_id: string;
-  holder_name: string;
+  holder_name: string | null;
+  holder_erased: boolean;
   type_code: string;
   type_name: string;
   issued_at: Date | null;
@@ -141,7 +145,7 @@ const toSummary = (r: Row): CredentialSummary => ({
   id: r.id,
   credentialNumber: r.credential_number,
   status: r.status,
-  holder: { id: r.holder_id, fullName: r.holder_name },
+  holder: { id: r.holder_id, fullName: r.holder_erased ? null : r.holder_name, erased: r.holder_erased },
   type: { code: r.type_code, name: r.type_name },
   issuedAt: iso(r.issued_at),
   expiresAt: iso(r.expires_at),
@@ -151,7 +155,7 @@ const toSummary = (r: Row): CredentialSummary => ({
 
 const SELECT_SUMMARY = `
   SELECT c.id, c.credential_number, ${EFFECTIVE_STATUS} AS status, c.status::text AS stored_status,
-         c.holder_id, h.full_name AS holder_name, t.code AS type_code, t.name AS type_name,
+         c.holder_id, h.full_name AS holder_name, (h.erased_at IS NOT NULL) AS holder_erased, t.code AS type_code, t.name AS type_name,
          c.issued_at, c.expires_at, c.superseded_by, c.created_at,
          to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS created_cursor
     FROM credentials c
@@ -195,8 +199,8 @@ export class CredentialQueryService {
   async get(s: TenantSession, id: string): Promise<CredentialDetail> {
     if (!isUuid(id)) throw new NotFoundError();
     return this.db.withTenant(s, async (c) => {
-      const r = await c.query<Row & { payload: { attributes?: Record<string, string> }; data_hash: string; signature: string; issuer_kid: string; anchor_status: string }>(
-        `SELECT x.*, c.payload, c.data_hash, c.signature, c.issuer_kid, c.anchor_status::text AS anchor_status
+      const r = await c.query<Row & { payload: { attributes?: Record<string, string> }; data_hash: string; signature: string; issuer_kid: string; anchor_status: string; erased_at: Date | null }>(
+        `SELECT x.*, c.payload, c.data_hash, c.signature, c.issuer_kid, c.anchor_status::text AS anchor_status, c.erased_at
            FROM (${SELECT_SUMMARY} WHERE c.id = $1 AND c.institution_id = app_institution_id()) x
            JOIN credentials c ON c.id = x.id`,
         [id],
@@ -211,7 +215,8 @@ export class CredentialQueryService {
       return {
         ...toSummary(row),
         storedStatus: row.stored_status,
-        attributes: { ...(row.payload.attributes ?? {}) },
+        erasedAt: iso(row.erased_at),
+        attributes: row.erased_at !== null ? null : { ...(row.payload.attributes ?? {}) },
         dataHash: row.data_hash,
         signature: row.signature,
         issuerKeyId: row.issuer_kid,

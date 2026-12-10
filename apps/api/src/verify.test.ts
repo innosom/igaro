@@ -148,7 +148,8 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
     expect(body.holder).toEqual({ fullName: 'Holder A' }); // publicFields = [] by default
     expect(body.type).toEqual({ code: 'STUDENT_ID', name: 'Student ID', kind: 'ID_CARD' });
     expect(body.attributeLabels).toEqual({ program: 'Programme' });
-    expect(body.proof).toEqual({ signedBy: 'Inst A', kid: c.payload.issuerKeyId, anchorStatus: 'NOT_ANCHORED' });
+    expect(body.proof).toEqual({ signedBy: 'Inst A', kid: c.payload.issuerKeyId, anchorStatus: 'NOT_ANCHORED', payloadErased: false });
+    expect(body.erasedAt).toBeNull(); // ADR 0069 (additive)
     expect(body.supersededBy).toBeNull();
     expect(body.issuedAt).toMatch(/Z$/);
     const text = res.body;
@@ -352,7 +353,7 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
     const res = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
     expect(res.statusCode).toBe(200);
     const b = res.json();
-    expect(Object.keys(b).sort()).toEqual(['dataHash', 'kid', 'payload', 'publicKeysUrl', 'signature']);
+    expect(Object.keys(b).sort()).toEqual(['dataHash', 'erased', 'kid', 'payload', 'publicKeysUrl', 'signature']);
     expect(b.kid).toBe(c.payload.issuerKeyId);
     expect(b.publicKeysUrl).toBe('/i/inst-a/keys.json');
     expect(res.body).not.toContain('secret-revoke-reason');

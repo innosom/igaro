@@ -8,14 +8,14 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify
 import type { PoolClient } from 'pg';
 import { appendAudit } from './audit.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, holderErased } from './errors.js';
 import { usableEmail, type HolderDeliveryHook } from './holder-delivery.js';
 import type { HolderLimiters } from './holder-limits.js';
 import { assertInstitutionActive } from './institution-guard.js';
 import { tenantScope } from './holder-groups.js';
 
 /** Reasons a link cannot be sent. Fixed vocabulary: also used as bulk item reason codes. */
-export type LinkRefusal = 'CREDENTIAL_NOT_LINKABLE' | 'HOLDER_ARCHIVED' | 'HOLDER_EMAIL_REQUIRED';
+export type LinkRefusal = 'CREDENTIAL_NOT_LINKABLE' | 'HOLDER_ARCHIVED' | 'HOLDER_EMAIL_REQUIRED' | 'HOLDER_ERASED';
 
 export interface PreparedLink {
   credentialId: string;
@@ -36,8 +36,8 @@ export interface LinkContext {
  */
 export async function prepareHolderLink(c: PoolClient, credentialId: string): Promise<LinkRefusal | PreparedLink> {
   if (!isUuid(credentialId)) throw new NotFoundError();
-  const r = await c.query<{ id: string; credential_number: string; status: string; holder_id: string; email: string | null; archived_at: Date | null }>(
-    `SELECT c.id, c.credential_number, c.status::text AS status, c.holder_id, h.email, h.archived_at
+  const r = await c.query<{ id: string; credential_number: string; status: string; holder_id: string; email: string | null; archived_at: Date | null; erased_at: Date | null }>(
+    `SELECT c.id, c.credential_number, c.status::text AS status, c.holder_id, h.email, h.archived_at, c.erased_at
        FROM credentials c
        JOIN credential_holders h ON h.id = c.holder_id AND h.institution_id = c.institution_id
       WHERE c.id = $1 AND c.institution_id = app_institution_id()
@@ -46,6 +46,7 @@ export async function prepareHolderLink(c: PoolClient, credentialId: string): Pr
   );
   const row = r.rows[0];
   if (!row) throw new NotFoundError();
+  if (row.erased_at !== null) return 'HOLDER_ERASED'; // ADR 0069 D7
   if (row.status !== 'ACTIVE' && row.status !== 'SUSPENDED') return 'CREDENTIAL_NOT_LINKABLE';
   if (row.archived_at) return 'HOLDER_ARCHIVED';
   if (!usableEmail(row.email)) return 'HOLDER_EMAIL_REQUIRED';
@@ -76,6 +77,7 @@ const REFUSALS: Record<LinkRefusal, AppError> = {
   CREDENTIAL_NOT_LINKABLE: new AppError(409, 'CREDENTIAL_NOT_LINKABLE', 'Only ACTIVE or SUSPENDED credentials can get a new link'),
   HOLDER_ARCHIVED: new AppError(409, 'HOLDER_ARCHIVED', 'This holder is archived: unarchive them first'),
   HOLDER_EMAIL_REQUIRED: new AppError(409, 'HOLDER_EMAIL_REQUIRED', 'The holder has no email address to send the link to'),
+  HOLDER_ERASED: holderErased(),
 };
 export const refusalError = (r: LinkRefusal): AppError => REFUSALS[r];
 

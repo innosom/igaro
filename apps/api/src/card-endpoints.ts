@@ -52,6 +52,7 @@ interface CardRow {
   signature: string;
   key_public: string | null;
   key_status: string | null;
+  erased_at: Date | null;
 }
 
 const tenantScope = (req: FastifyRequest): TenantSession => {
@@ -80,7 +81,7 @@ export function registerCardEndpoints(app: FastifyInstance, ctx: CardEndpointCon
     const row = await ctx.db.withTenant(scope, async (c) => {
       const r = await c.query<CardRow>(
         `SELECT c.id, c.status::text AS status,
-                c.payload, c.data_hash, c.signature, k.public_key AS key_public, k.status::text AS key_status
+                c.payload, c.data_hash, c.signature, k.public_key AS key_public, k.status::text AS key_status, c.erased_at
            FROM credentials c
            LEFT JOIN institution_keys k ON k.institution_id = c.institution_id AND k.kid = c.issuer_kid
           WHERE c.id = $1 AND c.institution_id = app_institution_id()`,
@@ -89,6 +90,8 @@ export function registerCardEndpoints(app: FastifyInstance, ctx: CardEndpointCon
       return r.rows[0];
     });
     if (!row) throw new NotFoundError();
+    // ADR 0069 D4: an erased credential holds a tombstone and has no card: the uniform 404, before the integrity check.
+    if (row.erased_at !== null) throw new NotFoundError();
     const payload = row.payload as { credentialId?: unknown; institutionId?: unknown; expiresAt?: unknown } | null;
     const ok =
       row.key_public !== null &&

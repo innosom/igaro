@@ -25,7 +25,7 @@ import { enqueueDeliveryAfterCommit, type HolderDeliveryHook } from './holder-de
 import type { CardRenderQueue } from './notifications.js';
 import type { AuthSession } from './auth.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, holderErased } from './errors.js';
 import { parseAttributes, type AttributeDef } from './credential-types.js';
 
 const MAX_VALUE = 500;
@@ -198,13 +198,15 @@ export async function issueInTransaction(
 
   // FOR SHARE: a concurrent photo change (FOR UPDATE) or key rotation waits until this issuance commits.
   const holder = (
-    await c.query<{ id: string; full_name: string; external_id: string | null; photo_sha256: string | null; group_id: string | null; archived_at: Date | null }>(
-      `SELECT id, full_name, external_id, photo_sha256, group_id, archived_at FROM credential_holders
+    await c.query<{ id: string; full_name: string | null; external_id: string | null; photo_sha256: string | null; group_id: string | null; archived_at: Date | null; erased_at: Date | null }>(
+      `SELECT id, full_name, external_id, photo_sha256, group_id, archived_at, erased_at FROM credential_holders
         WHERE id = $1 AND institution_id = app_institution_id() FOR SHARE`,
       [input.holderId],
     )
   ).rows[0];
   if (!holder) throw new NotFoundError();
+  // ADR 0069 D7: no new credential (or reissue) for an erased holder; the DB insert guard is the backstop.
+  if (holder.erased_at !== null || holder.full_name === null) throw holderErased();
   // T-082 (ADR 0056): an archived holder cannot receive new credentials (reissues included); their existing ones are untouched.
   if (holder.archived_at) throw new AppError(409, 'HOLDER_ARCHIVED', 'This holder is archived and cannot receive new credentials');
   const type = (

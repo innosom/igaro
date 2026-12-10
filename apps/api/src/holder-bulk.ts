@@ -307,8 +307,8 @@ export function registerHolderBulk(app: FastifyInstance, o: BulkRoutesOptions): 
       );
       const job = j.rows[0];
       if (!job) throw new NotFoundError();
-      const items = await c.query<{ holder_id: string; full_name: string; status: ItemStatus; reason_code: string | null; credential_id: string | null; links_sent: number }>(
-        `SELECT i.holder_id, h.full_name, i.status, i.reason_code, i.credential_id, i.links_sent
+      const items = await c.query<{ holder_id: string; full_name: string | null; erased: boolean; status: ItemStatus; reason_code: string | null; credential_id: string | null; links_sent: number }>(
+        `SELECT i.holder_id, h.full_name, (h.erased_at IS NOT NULL) AS erased, i.status, i.reason_code, i.credential_id, i.links_sent
            FROM bulk_job_items i
            JOIN credential_holders h ON h.id = i.holder_id AND h.institution_id = i.institution_id
           WHERE i.job_id = $1 AND i.institution_id = app_institution_id()
@@ -327,7 +327,8 @@ export function registerHolderBulk(app: FastifyInstance, o: BulkRoutesOptions): 
         completedAt: job.completed_at ? job.completed_at.toISOString() : null,
         items: items.rows.map((x) => ({
           holderId: x.holder_id,
-          fullName: x.full_name,
+          fullName: x.erased ? null : x.full_name,
+          erased: x.erased,
           status: x.status,
           reasonCode: x.reason_code,
           ...(job.kind === 'ISSUE' ? { credentialId: x.credential_id } : { linksSent: x.links_sent }),
@@ -353,7 +354,7 @@ export interface InternalBulkOptions {
 }
 
 /** Preconditions a holder can fail: recorded as SKIPPED. Anything else below 500 is recorded as FAILED. */
-const SKIP_CODES = new Set(['HOLDER_ARCHIVED', 'HOLDER_PHOTO_REQUIRED']);
+const SKIP_CODES = new Set(['HOLDER_ARCHIVED', 'HOLDER_PHOTO_REQUIRED', 'HOLDER_ERASED']);
 /** Fixed reason code for an item the worker could not get the API to accept (a 4xx it cannot retry). */
 export const ITEM_REJECTED = 'ITEM_REJECTED';
 
@@ -628,11 +629,14 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
 
     // NEW_LINKS: the same logic as "Send a new link" for each ACTIVE or SUSPENDED credential of the holder.
     if (!o.delivery) throw new AppError(503, 'DELIVERY_UNAVAILABLE', 'Email delivery is not available');
-    const h = await c.query<{ archived_at: Date | null }>(
-      `SELECT archived_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id()`,
+    const h = await c.query<{ archived_at: Date | null; erased_at: Date | null }>(
+      `SELECT archived_at, erased_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id()`,
       [holderId],
     );
     if (!h.rows[0]) return record(c, jobId, holderId, { status: 'FAILED', reasonCode: 'HOLDER_NOT_FOUND', credentialId: null, linksSent: 0 });
+    if (h.rows[0].erased_at !== null) {
+      return record(c, jobId, holderId, { status: 'SKIPPED', reasonCode: 'HOLDER_ERASED', credentialId: null, linksSent: 0 });
+    }
     if (h.rows[0].archived_at) {
       return record(c, jobId, holderId, { status: 'SKIPPED', reasonCode: 'HOLDER_ARCHIVED', credentialId: null, linksSent: 0 });
     }

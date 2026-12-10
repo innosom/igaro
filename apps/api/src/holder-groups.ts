@@ -8,7 +8,7 @@ import type { PoolClient } from 'pg';
 import { appendAudit } from './audit.js';
 import type { AuthSession } from './auth.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
-import { AppError, NotFoundError } from './errors.js';
+import { AppError, NotFoundError, holderErased } from './errors.js';
 
 /** The fixed palette (tokens, not hex values: the web app maps them to brand colours). */
 export const GROUP_COLOURS = ['slate', 'blue', 'teal', 'green', 'amber', 'orange', 'red', 'violet'] as const;
@@ -145,11 +145,12 @@ export async function setHolderGroup(
   via?: string,
 ): Promise<boolean> {
   if (!isUuid(holderId) || (groupId !== null && !isUuid(groupId))) throw new NotFoundError();
-  const cur = await c.query<{ group_id: string | null }>(
-    `SELECT group_id FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
+  const cur = await c.query<{ group_id: string | null; erased_at: Date | null }>(
+    `SELECT group_id, erased_at FROM credential_holders WHERE id = $1 AND institution_id = app_institution_id() FOR UPDATE`,
     [holderId],
   );
   if (!cur.rows[0]) throw new NotFoundError();
+  if (cur.rows[0].erased_at !== null) throw holderErased(); // ADR 0069 D7
   if (groupId !== null) {
     const g = await c.query(`SELECT 1 FROM holder_groups WHERE id = $1 AND institution_id = app_institution_id()`, [groupId]);
     if (g.rowCount === 0) throw new NotFoundError();
