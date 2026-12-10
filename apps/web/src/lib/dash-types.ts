@@ -25,7 +25,10 @@ export interface SigningKey {
 
 export interface Holder {
   id: string;
-  fullName: string;
+  /** null for an erased holder (ADR 0069). */
+  fullName: string | null;
+  /** Set once the holder's personal data was erased; the holder then has no data and no edit actions. */
+  erasedAt?: string | null;
   externalId: string | null;
   email: string | null;
   hasPhoto: boolean;
@@ -88,7 +91,7 @@ export interface CredentialRow {
   id: string;
   credentialNumber: string;
   status: string;
-  holder: { id: string; fullName: string };
+  holder: { id: string; fullName: string | null; erased?: boolean };
   type: { code: string; name: string };
   issuedAt: string | null;
   expiresAt: string | null;
@@ -98,7 +101,9 @@ export interface CredentialRow {
 
 export interface CredentialDetail extends CredentialRow {
   storedStatus: string;
-  attributes: Record<string, string>;
+  /** null for an erased credential. */
+  attributes: Record<string, string> | null;
+  erasedAt?: string | null;
   dataHash: string;
   signature: string;
   issuerKeyId: string;

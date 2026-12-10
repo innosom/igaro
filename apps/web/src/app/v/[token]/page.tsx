@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import process from 'node:process';
 import {
+  ERASED_LINE,
   RESULT_VIEWS,
   UNAVAILABLE_VIEW,
   brandThemeCss,
@@ -60,13 +61,19 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
           </a>
         </p>
       )}
+      {d.erased && (
+        <p role="note" data-erased-line className="mt-4 rounded-md border-2 border-igaro-ink bg-white p-3 text-base font-semibold text-igaro-ink">
+          {ERASED_LINE}
+        </p>
+      )}
       {warningText(d.warning) && (
         <p role="note" className="mt-4 rounded-md border-2 border-amber-900 bg-amber-100 p-3 text-base text-black">
           <strong>Warning: </strong>
           {warningText(d.warning)}
         </p>
       )}
-      {view.showDetails && d.institution && d.holder && <Details d={d} token={token} />}
+      {view.showDetails && d.institution && d.holder && !d.erased && <Details d={d} token={token} />}
+      {view.showDetails && d.institution && d.erased && <ErasedDetails d={d} />}
       {view.showDetails && d.proof && <ProofPanel d={d} />}
       {view.showDetails && d.institution && <Files d={d} token={token} />}
     </Shell>
@@ -176,6 +183,22 @@ function Details({ d, token }: { d: VerifyData; token: string }) {
   );
 }
 
+/** Erased credential (ADR 0069): no holder name, ID number, photo or attributes. Only what stays public and unsigned-safe. */
+function ErasedDetails({ d }: { d: VerifyData }) {
+  return (
+    <section aria-label="Credential details" className="mt-6 rounded-lg border border-slate-400 bg-white p-4">
+      <dl>
+        <Row k="Institution" v={d.institution!.name} />
+        <Row k="Credential" v={d.type?.name || d.type?.code || null} />
+        <Row k="Status" v={d.status} />
+        <Row k="Issued" v={formatDate(d.issuedAt)} />
+        <Row k="Expires" v={formatDate(d.expiresAt) ?? (d.issuedAt ? 'No expiry' : null)} />
+      </dl>
+      <p className="mt-3 text-base font-semibold text-slate-950">Signed by {d.proof?.signedBy ?? d.institution!.name}</p>
+    </section>
+  );
+}
+
 function ProofPanel({ d }: { d: VerifyData }) {
   const rows = buildProofRows(d.proof);
   return (
@@ -234,6 +257,7 @@ function Files({ d, token }: { d: VerifyData; token: string }) {
       </pre>
       <p className="mt-2 text-sm text-slate-900">
         Offline checking confirms the signature only. Suspension and revocation are shown on this page.
+        {d.erased && ' For this credential the offline verifier reports ERASED: the signature is checked, the erased details cannot be.'}
       </p>
     </section>
   );

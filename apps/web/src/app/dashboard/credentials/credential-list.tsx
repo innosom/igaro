@@ -8,6 +8,7 @@ import { buildQuery, formatDate, STATUSES } from '@/lib/dashboard';
 import type { CredentialRow, CredentialType } from '@/lib/dash-types';
 import { Btn, Card, EmptyState, PageTitle, Select, StatusChip, tableCls, tdCls, thCls } from '@/components/dash';
 import { RowActions } from '@/components/row-actions';
+import { holderLabel } from '@/lib/erasure';
 import { Alert, Field, linkClass } from '@/components/ui';
 
 interface Page {
@@ -121,7 +122,7 @@ export function CredentialList() {
                     {r.credentialNumber}
                   </Link>
                 </td>
-                <td className={tdCls}>{r.holder.fullName}</td>
+                <td className={tdCls}>{holderLabel(r.holder)}</td>
                 <td className={tdCls}>{r.type.name}</td>
                 <td className={tdCls}>
                   <StatusChip status={r.status} />
@@ -129,7 +130,7 @@ export function CredentialList() {
                 <td className={tdCls}>{formatDate(r.issuedAt)}</td>
                 <td className={tdCls}>{formatDate(r.expiresAt)}</td>
                 <td className={`${tdCls} text-right`}>
-                  <RowActions id={r.id} number={r.credentialNumber} status={r.status} />
+                  <RowActions id={r.id} number={r.credentialNumber} status={r.status} erased={r.holder.erased === true} />
                 </td>
               </tr>
             ))}

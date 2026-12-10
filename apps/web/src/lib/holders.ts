@@ -261,7 +261,8 @@ export interface BulkJob {
   counts: { pending: number; done: number; skipped: number; failed: number };
   items: {
     holderId: string;
-    fullName: string;
+    fullName: string | null;
+    erased?: boolean;
     status: 'PENDING' | 'DONE' | 'SKIPPED' | 'FAILED';
     reasonCode: string | null;
     credentialId?: string | null;
@@ -294,6 +295,7 @@ const REASONS: Record<string, string> = {
   QUEUE_UNAVAILABLE: 'The email service was not available. Try again.',
   ITEM_REJECTED: 'The service refused this holder. Nothing was changed.',
   HOLDER_NOT_FOUND: 'The holder could not be found.',
+  HOLDER_ERASED: 'The holder was erased.',
 };
 /** Reason codes are a fixed vocabulary; anything else is shown generically (never the raw code as trusted HTML). */
 export function reasonText(code: string | null | undefined): string {
@@ -384,6 +386,8 @@ const ACTION_TEXT: Record<string, string> = {
   'holder.archived': 'Holder archived',
   'holder.unarchived': 'Holder unarchived',
   'holder.photo_updated': 'Photo changed',
+  'holder.erased': 'Holder erased',
+  'credential.erased': 'Credential details erased',
   'credential.issued': 'Credential issued',
   'credential.suspended': 'Credential suspended',
   'credential.reinstated': 'Credential reinstated',

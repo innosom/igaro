@@ -61,7 +61,7 @@ export function Dialog(props: { title: string; onClose: () => void; children: Re
           <button
             type="button"
             onClick={props.onClose}
-            className="rounded-md border border-line-strong px-2 py-1 text-sm font-medium text-ink hover:bg-subtle"
+            className="rounded-md border border-line-strong px-2 py-1 text-sm font-medium text-ink hover:bg-subtle max-sm:min-h-11 max-sm:min-w-11"
           >
             Close
           </button>

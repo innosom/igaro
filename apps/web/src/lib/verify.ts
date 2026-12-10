@@ -42,8 +42,13 @@ export interface VerifyData {
   issuedAt: string | null;
   expiresAt: string | null;
   supersededBy: string | null;
-  proof: { signedBy: string; kid: string; anchorStatus: string } | null;
+  /** True when the holder's data was erased at the institution's request (ADR 0069). Then `holder` is null, always. */
+  erased: boolean;
+  proof: { signedBy: string; kid: string; anchorStatus: string; payloadErased: boolean } | null;
 }
+
+/** The line shown on the verification page for an erased credential (ADR 0069 D4). */
+export const ERASED_LINE = "Holder data erased at the institution's request.";
 
 export type VerifyOutcome =
   | { kind: 'ok'; data: VerifyData }
@@ -72,6 +77,7 @@ export function blankData(result: 'NOT_FOUND' | 'VERIFICATION_FAILED'): VerifyDa
     issuedAt: null,
     expiresAt: null,
     supersededBy: null,
+    erased: false,
     proof: null,
   };
 }
@@ -91,14 +97,22 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
 
   const inst = body.institution;
   const holder = body.holder;
-  if (!isObj(inst) || !isObj(holder)) return null;
+  const proofIn = isObj(body.proof) ? body.proof : null;
+  // An erased credential has no holder. It may only ever be REVOKED or SUPERSEDED (never shown as good), and either
+  // signal (payloadErased or erasedAt) marks it erased (stricter wins); otherwise the body is treated as malformed and the page says "cannot verify right now".
+  const erased = proofIn?.payloadErased === true || str(body.erasedAt, 40) !== null;
+  if (erased) {
+    if (result !== 'REVOKED' && result !== 'SUPERSEDED') return null;
+    if (holder !== null && holder !== undefined) return null;
+  }
+  if (!isObj(inst) || (!erased && !isObj(holder))) return null;
   const name = str(inst.name, 200);
-  const fullName = str(holder.fullName, 200);
-  if (!name || !fullName) return null;
+  const fullName = isObj(holder) ? str(holder.fullName, 200) : null;
+  if (!name || (!erased && !fullName)) return null;
   const slug = str(inst.slug, 64);
 
   const attributes: Array<[string, string]> = [];
-  if (isObj(holder.attributes)) {
+  if (!erased && isObj(holder) && isObj(holder.attributes)) {
     for (const [k, v] of Object.entries(holder.attributes).slice(0, 50)) {
       if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
         const lbl = isObj(body.attributeLabels) && Object.hasOwn(body.attributeLabels, k) ? str(body.attributeLabels[k], 200) : null;
@@ -121,14 +135,19 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
       secondaryColor: str(inst.secondaryColor, 20),
       ...parsePublicTheme(inst),
     },
-    holder: {
-      fullName,
-      idNumber: str(holder.idNumber, 200),
-      attributes,
-      photoUrl: str(holder.photoUrl, 2048),
-      photoSha256:
-        typeof holder.photoSha256 === 'string' && /^[0-9a-f]{64}$/.test(holder.photoSha256) ? holder.photoSha256 : null,
-    },
+    holder:
+      erased || !isObj(holder) || !fullName
+        ? null
+        : {
+            fullName,
+            idNumber: str(holder.idNumber, 200),
+            attributes,
+            photoUrl: str(holder.photoUrl, 2048),
+            photoSha256:
+              typeof holder.photoSha256 === 'string' && /^[0-9a-f]{64}$/.test(holder.photoSha256)
+                ? holder.photoSha256
+                : null,
+          },
     type: type
       ? { code: str(type.code, 100) ?? '', name: str(type.name, 200) ?? '', kind: str(type.kind, 100) ?? '' }
       : null,
@@ -136,11 +155,13 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
     issuedAt: str(body.issuedAt, 40),
     expiresAt: str(body.expiresAt, 40),
     supersededBy,
+    erased,
     proof: proof
       ? {
           signedBy: str(proof.signedBy, 200) ?? name,
           kid: str(proof.kid, 200) ?? '',
           anchorStatus: str(proof.anchorStatus, 50) ?? 'NOT_ANCHORED',
+          payloadErased: erased,
         }
       : null,
   };
@@ -435,6 +456,10 @@ export interface ProofRow {
   ok: boolean;
 }
 
+/** The proof panel row for an erased credential (ADR 0069 D4), word for word. */
+export const ERASED_PROOF_TEXT =
+  "Erased. The institution's signature is genuine, but the signed details were erased at the institution's request, so they can no longer be re-checked.";
+
 /** Known anchor statuses. An unlisted status is still rendered (generic row), so a new one needs no restructure. */
 export const ANCHOR_LABELS: Record<string, { value: string; ok: boolean }> = {
   NOT_ANCHORED: { value: 'Not anchored', ok: false },
@@ -461,6 +486,17 @@ export function buildProofRows(proof: VerifyData['proof']): ProofRow[] {
       detail: proof.kid ? 'Key ID: ' + proof.kid : undefined,
       ok: true,
     },
+    // ADR 0069 D4: driven by proof.payloadErased, never by guessing from other fields.
+    ...(proof.payloadErased
+      ? [
+          {
+            id: 'payload',
+            label: 'Signed details',
+            value: ERASED_PROOF_TEXT,
+            ok: false,
+          },
+        ]
+      : []),
     {
       id: 'anchor',
       label: 'Blockchain',

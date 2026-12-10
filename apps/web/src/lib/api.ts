@@ -4,6 +4,8 @@
 export interface AuthMe {
   user: { id: string; email: string; name: string; role: 'PLATFORM_ADMIN' | 'INSTITUTION_ADMIN' };
   institution: { id: string; name: string; slug: string; status: string } | null;
+  /** Institution admins only (ADR 0070): the Terms version in force and whether this admin accepted it. */
+  terms?: { version: string; accepted: boolean };
 }
 export type AuthMeWithCsrf = AuthMe & { csrfToken: string };
 
@@ -94,6 +96,10 @@ export function createApiClient(opts: ApiClientOptions = {}) {
         csrfToken = null;
       }
     },
+    /** Records acceptance of the current Terms version (the server decides the version, ADR 0070). Idempotent. */
+    async acceptTerms(): Promise<void> {
+      await request('POST', '/auth/terms/accept', {});
+    },
     /** "Sign out everywhere" (T-069): needs the password again; ends every session including this one. */
     async logoutEverywhere(password: string): Promise<void> {
       await request('POST', '/auth/sessions/revoke-all', { password });
@@ -160,7 +166,7 @@ export function createApiClient(opts: ApiClientOptions = {}) {
 }
 
 function stripCsrf(me: AuthMeWithCsrf): AuthMe {
-  return { user: me.user, institution: me.institution };
+  return { user: me.user, institution: me.institution, ...(me.terms ? { terms: me.terms } : {}) };
 }
 
 export function toApiError(status: number, data: unknown): ApiError {
@@ -182,6 +188,8 @@ export function describeError(err: unknown): string {
       return 'The file is too large. Reduce its size and try again.';
     case 'INVALID_TOKEN':
       return 'This link is invalid or has expired. Ask for a new one.';
+    case 'TERMS_NOT_ACCEPTED':
+      return 'Please accept the Terms of Service to continue. Reload the page to see them.';
     case 'NETWORK_ERROR':
       return err.message;
     default:

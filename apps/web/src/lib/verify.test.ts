@@ -118,13 +118,13 @@ describe('colour sanitising', () => {
 
 describe('proof panel', () => {
   it('shows signature and "Not anchored" from data', () => {
-    const rows = buildProofRows({ signedBy: 'EAU', kid: 'k1', anchorStatus: 'NOT_ANCHORED' });
+    const rows = buildProofRows({ signedBy: 'EAU', kid: 'k1', anchorStatus: 'NOT_ANCHORED', payloadErased: false });
     expect(rows.map((r) => r.id)).toEqual(['signature', 'anchor']);
     expect(rows[0]!.detail).toBe('Key ID: k1');
     expect(rows[1]).toMatchObject({ label: 'Blockchain', value: 'Not anchored', ok: false });
   });
   it('renders a future anchor status without code changes and never claims it is established', () => {
-    const rows = buildProofRows({ signedBy: 'EAU', kid: 'k1', anchorStatus: 'PENDING_CONFIRMATION<x>' });
+    const rows = buildProofRows({ signedBy: 'EAU', kid: 'k1', anchorStatus: 'PENDING_CONFIRMATION<x>', payloadErased: false });
     expect(rows[1]!.value).toBe('Pending confirmationx');
     expect(rows[1]!.ok).toBe(false);
   });

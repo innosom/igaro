@@ -25,6 +25,8 @@ import { HolderForm } from '@/components/holders/holder-form';
 import { useGroups } from '@/components/holders/use-groups';
 import { ConfirmDialog } from '@/components/studio/modal';
 import { Icon } from '@/components/icons';
+import { EraseDangerZone, EraseHolderDialog, ErasedNotice } from '@/components/holders/erase-dialog';
+import { eraseDoneText, holderLabel } from '@/lib/erasure';
 
 export function HolderProfileView() {
   const { id } = useParams<{ id: string }>();
@@ -36,6 +38,8 @@ export function HolderProfileView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [erasing, setErasing] = useState(false);
+  const erased = Boolean(h?.erasedAt);
 
   async function setArchived(archive: boolean) {
     if (!h) return;
@@ -79,17 +83,19 @@ export function HolderProfileView() {
       <Loading error={error} loading={loading} />
       {h && (
         <>
-          <PageTitle>{h.fullName}</PageTitle>
+          <PageTitle>{holderLabel(h)}</PageTitle>
           {notice && <Alert kind="success">{notice}</Alert>}
           {actionError && <Alert kind="error">{actionError}</Alert>}
-          {h.archivedAt && <Alert kind="info">This holder is archived. They cannot receive new credentials or links, and their existing credentials still verify.</Alert>}
+          {erased && <ErasedNotice erasedAt={h.erasedAt} />}
+          {!erased && h.archivedAt && <Alert kind="info">This holder is archived. They cannot receive new credentials or links, and their existing credentials still verify.</Alert>}
 
+          {!erased && (
           <Card>
             <div className="flex flex-wrap gap-4">
               {h.hasPhoto ? (
                 <img
                   src={`/dashboard/holders/${encodeURIComponent(h.id)}/photo?v=${encodeURIComponent(h.updatedAt)}`}
-                  alt={`Photo of ${h.fullName}`}
+                  alt={`Photo of ${holderLabel(h)}`}
                   width={96}
                   height={120}
                   className="h-[120px] w-24 rounded-md border border-line object-cover"
@@ -144,8 +150,9 @@ export function HolderProfileView() {
               )}
             </div>
           </Card>
+          )}
 
-          {editing && (
+          {!erased && editing && (
             <HolderForm
               holder={h}
               groups={groups.groups}
@@ -165,10 +172,10 @@ export function HolderProfileView() {
               <p className="text-sm">No credentials yet.</p>
             ) : (
               <>
-              <CredentialCards credentials={h.credentials} archived={!!h.archivedAt} onSendLink={setLinkFor} />
+              <CredentialCards credentials={h.credentials} archived={!!h.archivedAt || erased} onSendLink={setLinkFor} />
               <div className="hidden overflow-x-auto sm:block">
                 <table className={tableCls}>
-                  <caption className="sr-only">Credentials of {h.fullName}</caption>
+                  <caption className="sr-only">Credentials of {holderLabel(h)}</caption>
                   <thead>
                     <tr>
                       <th className={thCls}>Number</th>
@@ -196,7 +203,7 @@ export function HolderProfileView() {
                         <td className={tdCls}>{formatDate(c.issuedAt)}</td>
                         <td className={tdCls}>{formatDate(c.expiresAt)}</td>
                         <td className={tdCls}>
-                          {linkable(c.storedStatus) && !h.archivedAt && (
+                          {linkable(c.storedStatus) && !h.archivedAt && !erased && (
                             <Btn onClick={() => setLinkFor({ id: c.id, number: c.credentialNumber })}>Send a new link</Btn>
                           )}
                         </td>
@@ -230,6 +237,22 @@ export function HolderProfileView() {
               </ol>
             )}
           </Card>
+
+          {!erased && <EraseDangerZone onErase={() => setErasing(true)} />}
+
+          {erasing && h.fullName && (
+            <EraseHolderDialog
+              holder={{ id: h.id, fullName: h.fullName, credentials: h.credentials }}
+              onClose={() => setErasing(false)}
+              onErased={(r) => {
+                setErasing(false);
+                setEditing(false);
+                setActionError(null);
+                setNotice(eraseDoneText(r));
+                reload();
+              }}
+            />
+          )}
 
           <ConfirmDialog
             open={linkFor !== null}

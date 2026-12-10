@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, describeError, type AuthMe } from '@/lib/api';
 import { areaAllowed } from '@/lib/platform';
+import { needsTerms } from '@/lib/terms';
 import {
   APP_VERSION,
   DOCS_HREF,
@@ -18,6 +19,8 @@ import {
   type ReadyState,
 } from '@/lib/shell';
 import { ICON_SIZE, Icon, IconButton } from './icons';
+import { AcceptTerms } from './accept-terms';
+import { LegalLinks } from './legal-links';
 import { ThemeSwitch } from './theme';
 import { TopSearch } from './top-search';
 import { Alert, BrandLogo, btnBase, btnKind, linkClass } from './ui';
@@ -84,6 +87,19 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   }
 
   if (!me) return <p className="p-6 text-sm">Loading...</p>;
+
+  // ADR 0070: until the current Terms are accepted the API refuses everything else, so show only the accept screen.
+  if (needsTerms(me) && me.terms) {
+    return (
+      <AcceptTerms
+        version={me.terms.version}
+        onAccepted={() => setMe({ ...me, terms: { ...me.terms!, accepted: true } })}
+        onSignOut={() => {
+          void api.logout().catch(() => undefined).finally(() => router.replace('/login'));
+        }}
+      />
+    );
+  }
 
   const isPlatform = me.user.role === 'PLATFORM_ADMIN';
   const groups = navFor(me.user.role);
@@ -216,7 +232,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           {READY_LABEL[ready]}
         </span>
         <span className="min-w-0 flex-1 truncate text-center">{chip}</span>
-        <span>v{APP_VERSION}</span>
+        {/* The bar is 32 px tall; the links are 44 px tall and centred, so they overflow it evenly and stay easy to tap. */}
+        <LegalLinks className="shrink-0 gap-x-3" />
+        <span className="hidden sm:inline">v{APP_VERSION}</span>
       </footer>
     </div>
   );
