@@ -17,7 +17,7 @@ validate against type attributes -> generate id, credential_number, 128-bit veri
 Every tenant table has `institution_id`. Layer 1: data-access layer takes it from the session. Layer 2: RLS using a per-transaction setting. Cross-tenant access returns 404. Only platform-admin users/sessions have null institution.
 
 ## Lifecycle
-DRAFT -> ACTIVE; ACTIVE <-> SUSPENDED; ACTIVE -> REVOKED (terminal); ACTIVE -> SUPERSEDED (terminal, `superseded_by`). EXPIRED computed at read time from signed `expiresAt`. Status changes only by inserting `credential_events`; a trigger refuses any change out of REVOKED. Credentials are never deleted.
+DRAFT -> ACTIVE; ACTIVE <-> SUSPENDED; ACTIVE -> REVOKED (terminal); ACTIVE -> SUPERSEDED (terminal, `superseded_by`). EXPIRED computed at read time from signed `expiresAt`. Status changes only by inserting `credential_events`; a trigger refuses any change out of REVOKED. Credentials are never deleted. Holder erasure (ADR 0069) is the one trigger-checked exception: in the same transaction as the holder's erasure, a REVOKED or SUPERSEDED credential's stored payload is replaced once by its unsigned `igaro.credential.erased.v1` tombstone (with an `ERASED` event); `dataHash`, signature, status and history stay, and the credential then verifies as REVOKED/SUPERSEDED with no holder data.
 
 ## Audit log
 `entry_hash = SHA-256(prev_hash || canonical(entry))`, written serially per institution under a lock; app DB role has INSERT/SELECT only. Daily job signs the head hash with the platform key and obtains an OpenTimestamps proof; `verify-chain` recomputes the chain and compares to signed heads, catching recomputed-chain insiders.
