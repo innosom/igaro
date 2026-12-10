@@ -19,7 +19,7 @@ export type Block =
 export function safeHref(href: string): string | null {
   const h = href.trim();
   if (/^https?:\/\/[^\s]+$/i.test(h) || /^mailto:[^\s]+$/i.test(h)) return h;
-  if (/^\/(?![\/\\])[^\s\\]*$/.test(h)) return h;
+  if (/^\/(?![/\\])[^\s\\]*$/.test(h)) return h;
   return null;
 }
 
