@@ -73,6 +73,8 @@ enum CredentialEventType {
   REINSTATED
   REVOKED
   REISSUED
+  // T-104 (ADR 0069): holder erasure; only inside a holder erasure transaction.
+  ERASED
 
   @@map("credential_event_type")
 }
@@ -282,7 +284,8 @@ model CredentialType {
 model CredentialHolder {
   id            String    @id @default(uuid()) @db.Uuid
   institutionId String    @map("institution_id") @db.Uuid
-  fullName      String    @map("full_name")
+  // NULL only once erased_at is set (CHECK in the T-104 migration).
+  fullName      String?   @map("full_name")
   externalId    String?   @map("external_id")
   email         String?
   photoKey      String?   @map("photo_key")
@@ -291,7 +294,9 @@ model CredentialHolder {
   // exists only in the migration SQL: Prisma cannot express a partial SET NULL, so no relation is declared.
   groupId       String?   @map("group_id") @db.Uuid
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  // T-104 (ADR 0069): set once by an erasure; the row is then frozen (trigger) and all personal columns are NULL (CHECK).
+  erasedAt      DateTime? @map("erased_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   institution Institution  @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -325,6 +330,8 @@ model Credential {
   holderTokenHash   String           @unique @map("holder_token_hash")
   supersededById    String?          @unique @map("superseded_by") @db.Uuid
   anchorStatus      AnchorStatus     @default(NOT_ANCHORED) @map("anchor_status")
+  // T-104 (ADR 0069): set once by a holder erasure, when `payload` is replaced by the tombstone; the row is then frozen.
+  erasedAt          DateTime?        @map("erased_at") @db.Timestamptz(6)
   // Inserting transaction id (txid_current()), forced by a trigger; immutable.
   createdTxid       BigInt           @default(dbgenerated("txid_current()")) @map("created_txid")
   // Transaction that last changed status; set by triggers on insert and each status change.
@@ -372,7 +379,8 @@ model CredentialEvent {
   institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   credential  Credential  @relation(fields: [institutionId, credentialId], references: [institutionId, id], onDelete: Restrict, onUpdate: Restrict)
 
-  @@unique([credentialId, txid])
+  // Unique indexes on (credential_id, txid) WHERE type <> 'ERASED' and on (credential_id) WHERE type = 'ERASED'
+  // are partial, so they exist only in the migration SQL (T-104); Prisma cannot express them.
   @@index([credentialId, createdAt])
   @@index([institutionId, createdAt])
   @@index([anchoredAt])
