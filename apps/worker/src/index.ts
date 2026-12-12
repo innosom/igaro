@@ -49,6 +49,7 @@ export {
   type ErasureCleanupOutcome,
   type ErasureSweepSummary,
 } from './erasure-cleanup.js';
+export { deleteImportSources, deleteImportSourcesOfHolder, sweepImportSources, importBatchPrefix, type ImportSourceSweepSummary } from './import-source-cleanup.js';
 export * from './card-design-job.js';
 export { PgBossCardRerenderQueue, PgBossCardPreviewQueue } from './card-design-producer.js';
 export { runCardRerender, type CardRerenderDeps, type CardRerenderResult } from './card-rerender.js';

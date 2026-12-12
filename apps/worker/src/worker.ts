@@ -74,6 +74,7 @@ import {
   InvalidErasureCleanupJobError,
 } from './erasure-cleanup-job.js';
 import { runErasureCleanup, sweepErasedHolders, type ErasureCleanupDeps } from './erasure-cleanup.js';
+import { sweepImportSources } from './import-source-cleanup.js';
 import { failImportBatch, HttpImportApi, runImportBatch, type ImportBatchDeps } from './import-batch.js';
 
 export interface WorkerHandle {
@@ -448,8 +449,10 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       for (const job of jobs) {
         try {
           const summary = await sweepErasedHolders(deps);
-          logger.info({ jobId: job.id, queue: ERASURE_SWEEP_QUEUE, ...summary }, 'erasure sweep job done');
-          if (summary.failures > 0) throw new Error(`erasure sweep had ${summary.failures} failure(s)`);
+          const sources = await sweepImportSources(deps); // T-111: import source files, same daily job
+          logger.info({ jobId: job.id, queue: ERASURE_SWEEP_QUEUE, ...summary, importSources: sources }, 'erasure sweep job done');
+          const failures = summary.failures + sources.failures;
+          if (failures > 0) throw new Error(`erasure sweep had ${failures} failure(s)`);
         } catch (err) {
           await alertFailedJob(ERASURE_SWEEP_QUEUE, job);
           throw err;

@@ -10,6 +10,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
 import type { WorkerObjectStorage } from './card-storage.js';
 import { inTenantScope } from './card-render.js';
+import { deleteImportSourcesOfHolder } from './import-source-cleanup.js';
 import {
   credentialStoragePrefix,
   holderStoragePrefix,
@@ -74,6 +75,8 @@ export async function cleanupErasedHolder(deps: ErasureCleanupDeps, institutionI
   }
   let objects = await deletePrefix(deps.storage, holderStoragePrefix(institutionId, holderId));
   for (const id of credentialIds) objects += await deletePrefix(deps.storage, credentialStoragePrefix(institutionId, id));
+  // The uploaded CSV/ZIP of every import batch that contained this holder (T-111, ADR 0069 amendment 8).
+  objects += await deleteImportSourcesOfHolder(deps, institutionId, holderId);
   deps.logger.info({ institutionId, holderId, credentials: credentialIds.length, objects }, 'erasure cleanup done');
   return 'cleaned';
 }
