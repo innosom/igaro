@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { alerts, detail, institutions, stats } from '@/lib/platform-fixtures';
 import { InstitutionCards, InstitutionTable, truncateKid } from './institution-cards';
 import { AlertsList, AlertsStrip, PlatformStatTiles } from './platform-parts';
-import { ReactivateDialog, SuspendDialog } from './status-dialogs';
+import { ReactivateDialog, RenameDialog, SuspendDialog } from './status-dialogs';
 import { AdminsCard, HistoryCard, KeyCard, Toast, TitleRow } from './institutions/[id]/detail-parts';
 
 const noop = () => undefined;
@@ -127,6 +127,40 @@ describe('institution detail', () => {
     expect(html).toContain('role="status"');
     expect(html).toContain('inset-x-4');
     expect(html).toContain('A new invite was sent');
+  });
+});
+
+describe('rename dialog (T-113)', () => {
+  const props = { open: true, oldName: 'Tolmo Society', value: 'Tolmô Society', onValue: noop, onConfirm: noop, onCancel: noop };
+  const confirm = (html: string) => html.match(/<button[^>]*>Rename<\/button>/)?.[0] ?? '';
+
+  it('shows the old name, the new name field and the redraw note', () => {
+    const html = renderToStaticMarkup(<RenameDialog {...props} />);
+    expect(html).toContain('Tolmo Society');
+    expect(html).toContain('New name');
+    expect(html).toContain('redrawn');
+    expect(confirm(html)).not.toBe('');
+    expect(confirm(html)).not.toContain('disabled=""');
+  });
+  it('blocks empty, too long and unchanged names', () => {
+    for (const value of ['', '   ', 'x'.repeat(121), 'Tolmo Society']) {
+      expect(confirm(renderToStaticMarkup(<RenameDialog {...props} value={value} />)), value).toContain('disabled=""');
+    }
+  });
+  it('shows a visible error message for an invalid non-empty value', () => {
+    expect(renderToStaticMarkup(<RenameDialog {...props} value={'x'.repeat(121)} />)).toContain('at most 120');
+  });
+  it('fits 375 px: capped width, scrolls inside, long names wrap, no fixed widths', () => {
+    const html = renderToStaticMarkup(<RenameDialog {...props} oldName={'W'.repeat(120)} />);
+    expect(html).toContain('max-h-[calc(100dvh-2rem)]');
+    expect(html).toContain('w-full max-w-md');
+    expect(html).toContain('break-words');
+    expect(html).not.toMatch(/\bw-\[\d+px\]|whitespace-nowrap/);
+  });
+  it('closed renders nothing; History shows a rename', () => {
+    expect(renderToStaticMarkup(<RenameDialog {...props} open={false} />)).toBe('');
+    const h = renderToStaticMarkup(<HistoryCard detail={{ ...detail, renames: [{ from: 'A', to: 'B', at: '2026-12-01T00:00:00Z' }] }} />);
+    expect(h).toContain('Renamed from');
   });
 });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { canSuspend } from '@/lib/platform';
+import { canSuspend, validateInstitutionName } from '@/lib/platform';
 import { ConfirmDialog } from '@/components/studio/modal';
 import { Field } from '@/components/ui';
 import { REASON_HINT } from '@/lib/erasure';
@@ -42,6 +42,38 @@ export function SuspendDialog(props: {
         onChange={props.onTyped}
         autoComplete="off"
       />
+    </ConfirmDialog>
+  );
+}
+
+/** Rename: shows the old name, takes the new one (1-120 chars, trimmed) and says cards are redrawn. Confirm stays disabled until valid. */
+export function RenameDialog(props: {
+  open: boolean;
+  oldName: string;
+  value: string;
+  busy?: boolean;
+  onValue: (v: string) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const problem = validateInstitutionName(props.value, props.oldName);
+  const showError = props.value.length > 0 ? problem : undefined;
+  return (
+    <ConfirmDialog
+      open={props.open}
+      title="Rename institution"
+      confirmLabel="Rename"
+      busy={props.busy || !!problem}
+      onConfirm={() => !problem && props.onConfirm()}
+      onCancel={props.onCancel}
+    >
+      <p className="mb-1 text-sm text-muted">Current name</p>
+      <p className="mb-3 break-words text-sm font-semibold text-ink" data-testid="rename-old">{props.oldName}</p>
+      <Field id="rename-name" label="New name" value={props.value} onChange={props.onValue} error={showError} hint="1 to 120 characters." autoComplete="off" />
+      <p className="text-sm">
+        The slug and the verification links stay the same. Every active credential&apos;s card is redrawn with the new name, which can take a few
+        minutes. Signed credentials are not changed and still verify.
+      </p>
     </ConfirmDialog>
   );
 }

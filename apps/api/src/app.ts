@@ -194,6 +194,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
             ...(opts.inviteResendRateLimit ? { resendRateLimit: opts.inviteResendRateLimit } : {}),
           }),
           app.log,
+          opts.cardRerender,
         );
         registerPlatform(api, new PlatformService(opts.db));
         registerSigningKeys(

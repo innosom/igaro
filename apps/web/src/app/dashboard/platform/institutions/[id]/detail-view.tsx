@@ -7,7 +7,7 @@ import { api, describeError } from '@/lib/api';
 import type { InstitutionAdmin, InstitutionDetail } from '@/lib/platform';
 import { Btn, Loading, useLoad } from '@/components/dash';
 import { Alert, linkClass } from '@/components/ui';
-import { ReactivateDialog, SuspendDialog } from '../../status-dialogs';
+import { ReactivateDialog, RenameDialog, SuspendDialog } from '../../status-dialogs';
 import { AdminsCard, HistoryCard, KeyCard, Toast, TitleRow } from './detail-parts';
 
 export function InstitutionDetailView() {
@@ -19,7 +19,8 @@ export function InstitutionDetailView() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [resendBusy, setResendBusy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<'suspend' | 'reactivate' | null>(null);
+  const [dialog, setDialog] = useState<'suspend' | 'reactivate' | 'rename' | null>(null);
+  const [newName, setNewName] = useState('');
   const [reason, setReason] = useState('');
   const [typed, setTyped] = useState('');
 
@@ -68,6 +69,23 @@ export function InstitutionDetailView() {
     }
   }
 
+  async function rename() {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const out = await api.patch<{ name: string }>(`/institutions/${encodeURIComponent(id)}`, { name: newName.trim() });
+      setToast({ message: `Renamed to ${out.name}. Cards are being redrawn.`, kind: 'success' });
+      setDialog(null);
+      setNewName('');
+      reload();
+    } catch (e) {
+      setActionError(describeError(e));
+      setDialog(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const back = (
     <p className="mb-3">
       <Link href="/dashboard/platform" className={`${linkClass} inline-flex min-h-11 items-center`}>
@@ -94,7 +112,16 @@ export function InstitutionDetailView() {
       <AdminsCard admins={data.admins} busyId={resendBusy} onResend={(a) => void resend(a)} />
       <KeyCard keys={data.keys} activeKid={data.activeKid} />
       <HistoryCard detail={data} />
-      <div className="mb-6">
+      <div className="mb-6 flex flex-wrap gap-3">
+        <Btn
+          kind="secondary"
+          onClick={() => {
+            setNewName(data.name);
+            setDialog('rename');
+          }}
+        >
+          Rename
+        </Btn>
         {suspended ? (
           <Btn kind="secondary" onClick={() => setDialog('reactivate')}>
             Reactivate institution
@@ -124,6 +151,7 @@ export function InstitutionDetailView() {
         onConfirm={() => void setStatus('SUSPENDED')}
         onCancel={() => setDialog(null)}
       />
+      <RenameDialog open={dialog === 'rename'} oldName={data.name} value={newName} busy={busy} onValue={setNewName} onConfirm={() => void rename()} onCancel={() => setDialog(null)} />
       <ReactivateDialog open={dialog === 'reactivate'} name={data.name} busy={busy} onConfirm={() => void setStatus('ACTIVE')} onCancel={() => setDialog(null)} />
       {toast && <Toast message={toast.message} kind={toast.kind} onClose={() => setToast(null)} />}
     </>

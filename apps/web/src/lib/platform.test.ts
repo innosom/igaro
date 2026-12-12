@@ -9,6 +9,7 @@ import {
   slugMatches,
   statTiles,
   validateInstitutionDraft,
+  validateInstitutionName,
   validateSlug,
 } from './platform';
 import { detail, stats } from './platform-fixtures';
@@ -69,6 +70,29 @@ describe('historyEvents', () => {
   });
   it('omits events that never happened', () => {
     expect(historyEvents({ ...detail, suspendedAt: null, reactivatedAt: null, admins: [] }).map((x) => x.key)).toEqual(['created']);
+  });
+});
+
+describe('rename history and validation (T-113)', () => {
+  it('lists renames in history, newest first, with old and new name', () => {
+    const e = historyEvents({
+      ...detail,
+      renames: [
+        { from: 'B', to: 'C', at: '2026-12-02T00:00:00Z' },
+        { from: 'A', to: 'B', at: '2026-12-01T00:00:00Z' },
+      ],
+    });
+    expect(e.slice(0, 2).map((x) => x.key)).toEqual(['renamed-0', 'renamed-1']);
+    expect(e[0]!.label).toContain('“B” to “C”');
+  });
+  it('validates length, trimming, control characters and unchanged names', () => {
+    expect(validateInstitutionName('', 'Old')).toBeDefined();
+    expect(validateInstitutionName('   ', 'Old')).toBeDefined();
+    expect(validateInstitutionName('x'.repeat(121), 'Old')).toBeDefined();
+    expect(validateInstitutionName('x'.repeat(120), 'Old')).toBeUndefined();
+    expect(validateInstitutionName('  Tolmô  ', 'Old')).toBeUndefined();
+    expect(validateInstitutionName('To\nlmo', 'Old')).toBeDefined();
+    expect(validateInstitutionName(' Old ', 'Old')).toBeDefined();
   });
 });
 
