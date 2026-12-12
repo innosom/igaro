@@ -100,6 +100,25 @@ describe('layout engine', () => {
     expect(minFitSize(5)).toBe(5);
   });
 
+  it('holder name boxes may always wrap (T-112)', () => {
+    const names = ['Ada Lovelace', 'Abdikadir Abdi Ismail Hassan', 'Maria Fernanda de los Angeles Gonzalez', 'Christopher Alexander Montgomery Wellington-Smythe Jr'];
+    for (const b of BUILT_INS) {
+      for (const holderName of names) {
+        const name = layoutTemplate(b.template, theme, { ...data, holderName }).front.find((p) => p.kind === 'text' && p.id === 'holder-name');
+        expect(name, b.id).toMatchObject({ wrapName: true, lines: [holderName] });
+        expect((name as { maxLines: number }).maxLines).toBeGreaterThanOrEqual(2);
+      }
+    }
+    for (const id of ['id-classic', 'id-band']) {
+      const t = builtIn(id);
+      const n = t.front.elements.find((e) => e.id === 'holder-name')!;
+      const next = t.front.elements.find((e) => e.id === 'type-name')!;
+      expect(n.y + n.height).toBeLessThanOrEqual(next.y);
+    }
+    const l = layoutTemplate(builtIn('id-classic'), theme, data);
+    expect(l.front.find((p) => p.kind === 'text' && p.id === 'type-name')).toMatchObject({ wrapName: false, maxLines: 1 });
+  });
+
   it('chooses the dark logo on a dark fill when one exists and keeps the default on a light fill', () => {
     const d: CardData = { ...data, has: { logo: true, logoDark: true, photo: true } };
     const t = builtIn('id-classic'); // the logo sits on the theme.primary header

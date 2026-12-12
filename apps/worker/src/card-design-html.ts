@@ -98,7 +98,7 @@ function placedHtml(p: Placed, input: DesignHtmlInput, qr: string): string {
 function textHtml(p: PlacedText): string {
   const justify = p.verticalAlign === 'top' ? 'flex-start' : p.verticalAlign === 'bottom' ? 'flex-end' : 'center';
   const fill = p.fill ? `background:${safeColor(p.fill, '#ffffff')};` : '';
-  const cls = p.list ? 'tx list' : p.maxLines > 1 ? 'tx multi' : 'tx one';
+  const cls = p.list ? 'tx list' : p.wrapName || p.maxLines > 1 ? 'tx multi' : 'tx one';
   const style = [
     `font-family:${cssFontStack(p.font)}`,
     `font-size:${num(p.size)}pt`,
@@ -110,7 +110,7 @@ function textHtml(p: PlacedText): string {
     .filter(Boolean)
     .join(';');
   const body = p.list ? p.lines.map((l) => `<div class="li">${esc(l)}</div>`).join('') : esc(p.lines[0] ?? '');
-  return `<div class="el t" data-id="${esc(p.id)}" data-size="${num(p.size)}" data-min="${num(p.minSize)}" data-lines="${p.maxLines}" data-list="${p.list ? 1 : 0}" style="${pos(p)};${fill}justify-content:${justify}"><div class="${cls}" style="${style}">${body}</div></div>`;
+  return `<div class="el t" data-id="${esc(p.id)}" data-size="${num(p.size)}" data-min="${num(p.minSize)}" data-lines="${p.maxLines}" data-list="${p.list ? 1 : 0}" data-name="${p.wrapName ? 1 : 0}" style="${pos(p)};${fill}justify-content:${justify}"><div class="${cls}" style="${style}">${body}</div></div>`;
 }
 
 function pageHtml(index: number, canvas: Canvas, side: 'front' | 'back', els: Placed[], bgColor: string, bg: CardImage | null, input: DesignHtmlInput, qr: string): string {
@@ -196,6 +196,34 @@ export const FIT_SCRIPT = `(async () => {
     if (!tx) continue;
     const size0 = parseFloat(el.dataset.size), min = parseFloat(el.dataset.min), maxLines = parseInt(el.dataset.lines, 10);
     const list = el.dataset.list === '1';
+    if (el.dataset.name === '1') {
+      // Holder name (T-112): one line shrunk to the floor first, then wrap at spaces (2, 3 ... lines), each shrunk from
+      // the designed size to the floor; ellipsis (line clamp) only when even the last option does not fit.
+      const bh = el.clientHeight;
+      tx.style.display = 'block'; tx.style.webkitLineClamp = 'unset'; tx.style.overflowWrap = 'normal';
+      const nfits = (L, sz) => {
+        tx.style.fontSize = sz + 'pt';
+        tx.style.whiteSpace = L === 1 ? 'nowrap' : 'normal';
+        const h = sz * PX * 1.2;
+        if (tx.scrollWidth > tx.clientWidth + 0.5) return false;
+        return L === 1 ? h <= bh + 0.5 : tx.scrollHeight <= Math.min(bh, L * h) + 0.5;
+      };
+      let done = false;
+      for (let L = 1; L <= maxLines && !done; L++) {
+        let sz = size0;
+        while (sz > min && !nfits(L, sz)) sz = Math.max(min, Math.round((sz - 0.25) * 100) / 100);
+        if (nfits(L, sz)) { done = true; if (sz < size0) shrunk++; el.dataset.fitted = String(sz); el.dataset.fittedLines = String(L); }
+      }
+      if (!done) {
+        truncated++; shrunk++;
+        const h = min * PX * 1.2;
+        tx.style.fontSize = min + 'pt'; tx.style.whiteSpace = 'normal'; tx.style.overflowWrap = 'anywhere';
+        tx.style.display = '-webkit-box';
+        tx.style.webkitLineClamp = String(Math.max(1, Math.min(maxLines, Math.floor(bh / h + 0.01))));
+        el.dataset.fitted = String(min); el.dataset.fittedLines = String(maxLines);
+      }
+      continue;
+    }
     const multi = !list && maxLines > 1;
     const boxH = el.clientHeight;
     if (multi) { tx.style.display = 'block'; tx.style.webkitLineClamp = 'unset'; }

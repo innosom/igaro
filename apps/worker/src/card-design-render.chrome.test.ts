@@ -155,6 +155,19 @@ describe.skipIf(!chrome)('card renderer with headless Chrome', () => {
     expect(decodeQrFromPng(r2.out.png)).toBe(URL_OK);
   }, 120_000);
 
+  it('holder names of 10, 25, 40 and 60 characters are never cut on any built-in ID layout (T-112)', async () => {
+    const names = ['Ada Okafor', 'Abdikadir Abdi Ismail Hass', 'Abdikadir Abdi Ismail Hassan Mohamed Warsame', 'Maria Fernanda de los Angeles Gonzalez Rodriguez Perez Lopez'];
+    expect(names.map((n) => n.length)).toEqual([10, 26, 44, 60]);
+    for (const id of ['id-classic', 'id-band', 'id-portrait']) {
+      const t = cloneTemplate(BUILT_INS.find((x) => x.id === id)!.template);
+      for (const holderName of names) {
+        const { out } = await draw(t, { data: { holderName } });
+        expect(out.fit.truncated, `${id} ${holderName.length}`).toBe(0);
+        expect(decodeQrFromPng(out.png), id).toBe(URL_OK);
+      }
+    }
+  }, 300_000);
+
   it('page JavaScript is disabled: an inline <script>, an event handler and a fetch do not run (the fitter still does)', async () => {
     // Deliberately no CSP meta tag, so only the renderer's own switch stands between the document and its scripts.
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#ffffff}</style>

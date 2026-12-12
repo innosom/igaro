@@ -57,6 +57,8 @@ export interface PlacedText extends Box {
   uppercase: boolean;
   fill: string | null;
   maxLines: number;
+  /** Holder name (T-112): shrink on one line to the floor, then wrap word by word (up to maxLines), ellipsis last. */
+  wrapName: boolean;
 }
 export interface PlacedLogo extends Box {
   kind: 'logo';
@@ -93,6 +95,9 @@ export type Placed = PlacedText | PlacedLogo | PlacedPhoto | PlacedRect | Placed
 
 /** Floor of the shrink-to-fit: the larger of 5 pt and 60 % of the designed size (ADR 0052). */
 export const minFitSize = (size: number): number => Math.max(5, Math.round(size * 0.6 * 10) / 10);
+
+/** A holder name may always wrap onto a second line (T-112). */
+export const NAME_MIN_LINES = 2;
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
@@ -234,7 +239,8 @@ function placeSide(side: Side, theme: CardTheme, data: CardData, front: boolean)
           verticalAlign: text.verticalAlign,
           uppercase: text.uppercase,
           fill: text.fill === null ? null : resolveColour(text.fill, theme),
-          maxLines: text.maxLines,
+          maxLines: e.type === 'holderName' ? Math.max(text.maxLines, NAME_MIN_LINES) : text.maxLines,
+          wrapName: e.type === 'holderName',
         });
       }
     }
