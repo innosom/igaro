@@ -142,7 +142,7 @@ describe('design elements (T-077)', () => {
     const html = compose();
     // header rect (theme.primary) and the holder name box of id-classic (28,16 34x8 mm)
     expect(html).toContain('data-id="header" style="left:0mm;top:0mm;width:85.6mm;height:12mm;background:#1d4ed8');
-    expect(html).toMatch(/data-id="holder-name" data-size="11" data-min="6.6" data-lines="2" data-list="0" style="left:28mm;top:16mm;width:34mm;height:8mm/);
+    expect(html).toMatch(/data-id="holder-name" data-size="11" data-min="6.6" data-lines="3" data-list="0" data-name="1" style="left:28mm;top:16mm;width:34mm;height:9mm/);
     // header text uses the "on colour" of the primary (white on #1d4ed8)
     expect(html).toMatch(/data-id="institution-name"[^>]*><div class="tx one" style="[^"]*color:#ffffff/);
     expect(html).toContain('>Ada Lovelace<');
