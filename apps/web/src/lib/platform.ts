@@ -44,6 +44,8 @@ export interface InstitutionDetail extends PlatformInstitution {
   lastSuspensionReason: string | null;
   suspendedAt: string | null;
   reactivatedAt: string | null;
+  /** Renames, newest first (T-113). */
+  renames?: { from: string; to: string; at: string }[];
   admins: InstitutionAdmin[];
   keys: { kid: string; status: string; createdAt: string }[];
   counts: { credentials: number; holders: number; credentialTypes: number; admins: number };
@@ -100,7 +102,7 @@ export function canSuspend(slug: string, typed: string, reason: string): boolean
 }
 
 export interface HistoryEvent {
-  key: 'created' | 'invited' | 'suspended' | 'reactivated';
+  key: 'created' | 'invited' | 'suspended' | 'reactivated' | `renamed-${number}`;
   label: string;
   at: string;
   note?: string;
@@ -113,7 +115,21 @@ export function historyEvents(d: InstitutionDetail): HistoryEvent[] {
   if (invites[0]) ev.push({ key: 'invited', label: 'Admin invited', at: invites[0] });
   if (d.suspendedAt) ev.push({ key: 'suspended', label: 'Suspended', at: d.suspendedAt, ...(d.lastSuspensionReason ? { note: d.lastSuspensionReason } : {}) });
   if (d.reactivatedAt) ev.push({ key: 'reactivated', label: 'Reactivated', at: d.reactivatedAt });
+  (d.renames ?? []).forEach((r, i) =>
+    ev.push({ key: `renamed-${i}`, label: `Renamed from “${r.from}” to “${r.to}”`, at: r.at }),
+  );
   return ev.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Rename: 1-120 chars after trimming, no control characters, and not the current name (same rule as the API). */
+export function validateInstitutionName(input: string, current: string): string | undefined {
+  const n = input.trim();
+  if (!n) return 'A name is required.';
+  if (n.length > 120) return 'The name can be at most 120 characters.';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(n)) return 'The name cannot contain control characters.';
+  if (n === current) return 'This is already the name.';
+  return undefined;
 }
 
 /** Slug: 3-40 chars of [a-z0-9-], no leading or trailing hyphen (same rule as the API). */

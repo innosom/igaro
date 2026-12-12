@@ -15,10 +15,13 @@ import { isUuid, type Db, type PlatformSession } from './db.js';
 import { appendAudit } from './audit.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
 import { PgRateLimiter } from './rate-limit.js';
+import { enqueueRerenderAfterCommit } from './branding-common.js';
+import type { CardRerenderQueue } from './notifications.js';
 
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/; // 3-40 chars, no leading/trailing hyphen
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_NAME = 200;
+const MAX_RENAME = 120;
 const MAX_EMAIL = 254;
 const MAX_REASON = 500;
 const MAX_KID_ATTEMPTS = 5;
@@ -54,6 +57,8 @@ export interface InstitutionDetail extends InstitutionView {
   lastSuspensionReason: string | null;
   suspendedAt: string | null;
   reactivatedAt: string | null;
+  /** Renames (T-113) from the audit log, newest first (capped at 50). */
+  renames: { from: string; to: string; at: string }[];
   admins: AdminView[];
   keys: { kid: string; status: string; createdAt: string }[];
   counts: { credentials: number; holders: number; credentialTypes: number; admins: number };
@@ -250,11 +255,19 @@ export class InstitutionService {
         ).rows[0];
       const suspended = await hist('institution.suspended');
       const reinstated = await hist('institution.reinstated');
+      const renames = (
+        await c.query<{ created_at: Date; from_name: string | null; to_name: string | null }>(
+          `SELECT created_at, metadata ->> 'from' AS from_name, metadata ->> 'to' AS to_name FROM audit_logs
+            WHERE institution_id = $1 AND action = 'institution.renamed' ORDER BY seq DESC LIMIT 50`,
+          [id],
+        )
+      ).rows;
       return {
         ...toView(row),
         lastSuspensionReason: suspended?.reason ?? null,
         suspendedAt: suspended?.created_at.toISOString() ?? null,
         reactivatedAt: reinstated?.created_at.toISOString() ?? null,
+        renames: renames.map((r) => ({ from: r.from_name ?? '', to: r.to_name ?? '', at: r.created_at.toISOString() })),
         admins: admins.map(toAdmin),
         keys: keys.map((k) => ({ kid: k.kid, status: k.status, createdAt: k.created_at.toISOString() })),
         counts: {
@@ -458,6 +471,40 @@ export class InstitutionService {
       return { institution: toView(row), previous };
     });
   }
+
+  /**
+   * Rename an institution (T-113). One transaction: lock the row, update the name (the slug never changes) and append
+   * `institution.renamed` (old and new name) to that institution's chain. Same name = no change, no audit entry.
+   * The name is not in any signed payload, so no signature is affected.
+   */
+  async rename(
+    scope: PlatformSession,
+    id: string,
+    name: string,
+    ip?: string,
+  ): Promise<{ institution: InstitutionView; previousName: string; changed: boolean }> {
+    if (!isUuid(id)) throw new NotFoundError();
+    return this.db.withTenant(scope, async (c) => {
+      const cur = await c.query<{ name: string }>(`SELECT name FROM institutions WHERE id = $1 FOR UPDATE`, [id]);
+      const previousName = cur.rows[0]?.name;
+      if (previousName === undefined) throw new NotFoundError();
+      const changed = previousName !== name;
+      if (changed) {
+        await c.query(`UPDATE institutions SET name = $2, updated_at = now() WHERE id = $1`, [id, name]);
+        await appendAudit(c, {
+          institutionId: id,
+          actorId: scope.userId,
+          action: 'institution.renamed',
+          targetType: 'institution',
+          targetId: id,
+          metadata: { from: previousName, to: name },
+          ip: this.opts.hashIp?.(ip),
+        });
+      }
+      const row = (await c.query<InstitutionRow>(`${SELECT_VIEW} WHERE i.id = $1`, [id])).rows[0]!;
+      return { institution: toView(row), previousName, changed };
+    });
+  }
 }
 
 // --- HTTP -------------------------------------------------------------------------------------------
@@ -489,6 +536,7 @@ export function registerInstitutions(
   app: FastifyInstance,
   svc: InstitutionService,
   log: FastifyBaseLogger,
+  rerender?: CardRerenderQueue,
 ): void {
   const pa = { preHandler: app.requireRole('PLATFORM_ADMIN') };
 
@@ -556,6 +604,24 @@ export function registerInstitutions(
       'institution created',
     );
     return reply.status(201).send(out);
+  });
+
+  app.patch('/institutions/:id', pa, async (req, reply) => {
+    void reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const b = bodyOf(req);
+    // Only `name` is editable here; the slug never changes.
+    if (Object.keys(b).some((k) => k !== 'name')) throw badRequest('Only name can be changed');
+    const name = text(b.name, MAX_RENAME);
+    const scope = platformScope(req);
+    const out = await svc.rename(scope, id, name, req.ip);
+    if (out.changed) {
+      // Cards show the institution name: redraw every ACTIVE credential's card, after commit (ADR 0052 queue).
+      await enqueueRerenderAfterCommit(rerender, log, { institutionId: id, kind: null, credentialTypeId: null });
+      // Ids only: the names live in the hash-chained audit log.
+      log.info({ event: 'institution.renamed', actorId: scope.userId, institutionId: id }, 'institution renamed');
+    }
+    return out.institution;
   });
 
   app.patch('/institutions/:id/status', pa, async (req, reply) => {
