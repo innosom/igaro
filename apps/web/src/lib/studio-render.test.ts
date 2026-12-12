@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QR_MODULES, anchorX, baselineY, fitText, gridSpacing, previewQrModules } from './studio-render';
+import { QR_MODULES, anchorX, baselineY, fitName, fitText, gridSpacing, previewQrModules } from './studio-render';
 
 describe('fitText', () => {
   it('leaves text that fits alone', () => {
@@ -58,5 +58,31 @@ describe('grid density', () => {
     expect(gridSpacing(1, 6)).toBe(1);
     expect(gridSpacing(0.5, 2.4)).toBe(2.5);
     expect(gridSpacing(0, 6)).toBe(0);
+  });
+});
+
+describe('fitName (T-112)', () => {
+  const names = ['Ada Lovelace', 'Abdikadir Abdi Ismail Hassan', 'Maria Fernanda de los Angeles Gonzalez', 'Christopher Alexander Montgomery Wellington-Smythe Jr'];
+  for (const n of names) {
+    it(`never truncates a ${n.length}-character name in the id-classic name box`, () => {
+      const f = fitName(n, 33.2, 9, 11, 6.6, 3);
+      expect(f.truncated).toBe(false);
+      expect(f.lines.join(' ')).toBe(n);
+      expect(f.size).toBeGreaterThanOrEqual(6.6);
+    });
+  }
+  it('keeps one line at the designed size when it fits', () => {
+    expect(fitName('Ada Lovelace', 33.2, 9, 11, 6.6, 3)).toMatchObject({ size: 11, lines: ['Ada Lovelace'] });
+  });
+  it('wraps at spaces, never mid-word', () => {
+    const full = 'Abdikadir Abdi Ismail Hassan Mohamed Warsame';
+    const f = fitName(full, 33.2, 9, 11, 6.6, 3);
+    expect(f.lines.length).toBeGreaterThan(1);
+    expect(f.lines.join(' ')).toBe(full);
+  });
+  it('uses an ellipsis only as a last resort for very long names', () => {
+    const f = fitName(`${'X'.repeat(25)} ${'Y'.repeat(25)} ${'Z'.repeat(40)}`, 33.2, 9, 11, 6.6, 3);
+    expect(f.truncated).toBe(true);
+    expect(f.lines[f.lines.length - 1]!.endsWith('…')).toBe(true);
   });
 });

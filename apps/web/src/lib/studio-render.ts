@@ -45,6 +45,60 @@ export function fitText(lines: readonly string[], widthMm: number, heightMm: num
   return { size: s, lines: out, truncated };
 }
 
+/** Greedy word wrap by estimated glyph count; a word longer than a line is split. */
+function wrapWords(text: string, perLine: number): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    let w = word;
+    while ([...w].length > perLine) {
+      if (cur) {
+        out.push(cur);
+        cur = '';
+      }
+      out.push([...w].slice(0, perLine).join(''));
+      w = [...w].slice(perLine).join('');
+    }
+    if (!w) continue;
+    if (!cur) cur = w;
+    else if ([...cur].length + 1 + [...w].length <= perLine) cur += ` ${w}`;
+    else {
+      out.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * Holder name (T-112), same order as the renderer: one line shrunk to the floor, then 2, 3 ... lines (wrapping at spaces),
+ * each shrunk from the designed size to the floor; ellipsis only when nothing fits.
+ */
+export function fitName(text: string, widthMm: number, heightMm: number, size: number, minSize: number, maxLines: number): FittedText {
+  const cap = Math.max(1, maxLines);
+  const metrics = (pt: number) => {
+    const em = pt * PT_TO_MM;
+    return { em, perLine: Math.max(1, Math.floor(widthMm / (em * AVG_GLYPH))) };
+  };
+  for (let n = 1; n <= cap; n++) {
+    let s = size;
+    for (;;) {
+      const { em, perLine } = metrics(s);
+      const lines = wrapWords(text, perLine);
+      if (lines.length <= n && lines.length * em * LINE_HEIGHT <= heightMm + 1e-6) return { size: s, lines, truncated: false };
+      if (s <= minSize) break;
+      s = Math.max(minSize, Math.round((s - 0.25) * 100) / 100);
+    }
+  }
+  const { em, perLine } = metrics(minSize);
+  const rows = Math.max(1, Math.min(cap, Math.floor(heightMm / (em * LINE_HEIGHT) + 1e-6)));
+  const lines = wrapWords(text, perLine).slice(0, rows);
+  const last = [...(lines[lines.length - 1] ?? '')];
+  lines[lines.length - 1] = last.slice(0, Math.max(1, perLine - 1)).join('').trimEnd() + '…';
+  return { size: minSize, lines, truncated: true };
+}
+
 /** Baseline y (mm) of line `i` for a text block in a box. */
 export function baselineY(top: number, height: number, sizePt: number, count: number, i: number, v: 'top' | 'middle' | 'bottom'): number {
   const em = sizePt * PT_TO_MM;

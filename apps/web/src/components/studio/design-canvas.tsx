@@ -22,7 +22,7 @@ import {
   type SnapResult,
 } from '@/lib/studio-geometry';
 import { boxOf, cycleId, marqueeSelect, rectFromPoints, toggleId, translateGroup, unionBox, type Placed as PlacedBox } from '@/lib/studio-arrange';
-import { PT_TO_MM, QR_MODULES, anchorX, baselineY, fitText, gridSpacing, previewQrModules } from '@/lib/studio-render';
+import { PT_TO_MM, QR_MODULES, anchorX, baselineY, fitName, fitText, gridSpacing, previewQrModules } from '@/lib/studio-render';
 import { elementLabel, fontStack, ghostFontSize, lockedRatio, type SideName } from '@/lib/studio';
 
 export interface CanvasProps {
@@ -477,7 +477,9 @@ function PlacedView({ item, logoUrl, logoDarkUrl }: { item: Placed; logoUrl: str
 
 function TextView({ item }: { item: PlacedText }) {
   const lines = item.uppercase ? item.lines.map((l) => l.toUpperCase()) : item.lines;
-  const fit = fitText(lines, item.width - 0.8, item.height, item.size, item.minSize, item.maxLines);
+  const fit = item.wrapName
+    ? fitName(lines.join(' '), item.width - 0.8, item.height, item.size, item.minSize, item.maxLines)
+    : fitText(lines, item.width - 0.8, item.height, item.size, item.minSize, item.maxLines);
   const a = anchorX(item.x, item.width, item.align);
   return (
     <g aria-hidden="true">
