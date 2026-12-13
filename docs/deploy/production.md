@@ -298,6 +298,11 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production logs
   changes an existing user).
 - Disk: Postgres and the bundled S3 grow with holders and cards. Alert on free space of the Docker data directory.
 
+## Incidents
+
+Who does what, and how fast, for a key compromise, a personal-data breach, a forgery wave and an outage:
+[incident-response.md](incident-response.md). The data protection impact assessment draft is [../dpia.md](../dpia.md).
+
 ## Not covered here
 
 Several servers, a managed database or a CDN. The
