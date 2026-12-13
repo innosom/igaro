@@ -64,7 +64,7 @@ export default async function IssuerPage({ params }: { params: Promise<{ slug: s
         </main>
         <footer className="mx-auto w-full max-w-2xl border-t border-line px-4 py-4 text-sm">
           <BrandLogo variant="auto" className="mb-2 h-6 w-auto" />
-          <LegalLinks />
+          <LegalLinks withDevelopers />
         </footer>
       </div>
     </ThemeProvider>

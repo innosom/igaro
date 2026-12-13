@@ -62,7 +62,7 @@ export function VerifiedByIgaro() {
         <span>Verification service by</span>
         <img {...LOGO_FILES['wordmark-full-colour']} alt="iGARO" className="h-5 w-auto" />
       </div>
-      <LegalLinks />
+      <LegalLinks withDevelopers />
     </footer>
   );
 }
@@ -86,7 +86,7 @@ export function AuthShell({ title, children }: { title: string; children: ReactN
       <h1 className="mb-6 text-ink">{title}</h1>
       <div className="rounded-lg border border-line bg-panel p-5 shadow-sm">{children}</div>
       <PatternBand className="mt-6 h-20" />
-      <LegalLinks className="mt-4 text-sm text-ink" />
+      <LegalLinks withDevelopers className="mt-4 text-sm text-ink" />
     </main>
   );
 }
