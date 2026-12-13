@@ -21,7 +21,7 @@ export function LegalPage({ source }: { source: string }) {
         <Markdown source={source} />
       </main>
       <footer className="border-t border-line py-4 text-sm text-ink">
-        <LegalLinks />
+        <LegalLinks withDevelopers />
         <p className="min-h-11 py-2.5">
           <Link href="/login" className={linkClass}>
             Back to sign in
