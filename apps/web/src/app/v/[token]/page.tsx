@@ -179,6 +179,7 @@ function Details({ d, token }: { d: VerifyData; token: string }) {
         ))}
       </dl>
       <p className="mt-3 text-base font-semibold text-slate-950">Signed by {d.proof?.signedBy ?? d.institution!.name}</p>
+      <AboutIssuer slug={d.institution!.slug} />
     </section>
   );
 }
@@ -195,7 +196,20 @@ function ErasedDetails({ d }: { d: VerifyData }) {
         <Row k="Expires" v={formatDate(d.expiresAt) ?? (d.issuedAt ? 'No expiry' : null)} />
       </dl>
       <p className="mt-3 text-base font-semibold text-slate-950">Signed by {d.proof?.signedBy ?? d.institution!.name}</p>
+      <AboutIssuer slug={d.institution!.slug} />
     </section>
+  );
+}
+
+/** ADR 0073 D10: a plain link (no extra API call), only for a safe slug, in fixed styling outside the themed header. */
+function AboutIssuer({ slug }: { slug: string }) {
+  if (!isSafeSlug(slug)) return null;
+  return (
+    <p className="mt-1">
+      <a data-about-issuer className="inline-flex min-h-11 items-center font-medium text-blue-900 underline underline-offset-2" href={'/i/' + slug}>
+        About this issuer
+      </a>
+    </p>
   );
 }
 

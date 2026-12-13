@@ -446,4 +446,73 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
       await tight.close();
     }
   });
+
+  it('issuers/:slug: 404 parity with keys.json for unknown and malformed slugs', async () => {
+    for (const s of ['nope-institution', 'A', 'INST-A', '-bad-', 'x'.repeat(200), '..%2f', 'ab']) {
+      const k = await get(`/i/${s}/keys.json`);
+      const i2 = await get(`/api/v1/issuers/${s}`);
+      expect(i2.statusCode).toBe(k.statusCode);
+      expect(i2.statusCode).toBe(404);
+      expect(i2.body).toBe(k.body);
+      expect(i2.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+    }
+  });
+
+  it('issuers/:slug: 200 for ACTIVE and SUSPENDED, exact fields, keys identical to keys.json', async () => {
+    const check = async (slug: string, status: string) => {
+      const res = await get(`/api/v1/issuers/${slug}`, '198.51.100.50');
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      const body = res.json();
+      expect(Object.keys(body).sort()).toEqual(['institution', 'keys', 'links']);
+      expect(Object.keys(body.institution).sort()).toEqual(['name', 'onIgaroSince', 'slug', 'status']);
+      expect(Object.keys(body.links).sort()).toEqual(['keys', 'page']);
+      expect(body.institution.status).toBe(status);
+      expect(body.institution.onIgaroSince).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(body.links).toEqual({ page: `/i/${slug}`, keys: `/i/${slug}/keys.json` });
+      expect(body.keys).toEqual((await get(`/i/${slug}/keys.json`, '198.51.100.50')).json().keys);
+      expect(res.body).not.toMatch(/private|encrypted/i);
+      return body;
+    };
+    const a = await check('inst-a', 'ACTIVE');
+    expect(a.institution).toMatchObject({ name: 'Inst A', slug: 'inst-a' });
+    expect(JSON.stringify(a)).not.toContain(INST.A);
+    await ownerQuery(`UPDATE institutions SET status = 'SUSPENDED' WHERE id = $1`, [INST.S]);
+    try {
+      await check('inst-s', 'SUSPENDED');
+    } finally {
+      await ownerQuery(`UPDATE institutions SET status = 'ACTIVE' WHERE id = $1`, [INST.S]);
+    }
+    // Cross-tenant: each slug returns only its own keys.
+    const c = (await get('/api/v1/issuers/inst-c', '198.51.100.50')).json();
+    expect(c.keys.map((x: Body) => x.kid)).not.toContain(a.keys[0].kid);
+  });
+
+  it('issuers/:slug: a session cookie changes nothing and no raw IP is logged', async () => {
+    const anon = await get('/api/v1/issuers/inst-a');
+    const res = await app.inject({ method: 'GET', url: '/api/v1/issuers/inst-a', headers: client.A.headers, remoteAddress: RAW_IP });
+    expect(res.json()).toEqual(anon.json());
+    expect(lines.join('')).not.toContain(RAW_IP);
+  });
+
+  it('issuers/:slug shares the keys-ip budget with keys.json', async () => {
+    const tight = new Db({ connectionString: url!, max: 4, poolConfig: { options: `-c search_path=${schema} -c role=igaro_app` } });
+    const a2 = await buildApp({
+      config: { logLevel: 'silent', ipHashKey, masterKey: master, rateLimit: { login: BIG, reset: BIG, token: { ipMax: 10000, windowSeconds: 900 }, verify: { ipMax: 3, tokenMax: 2, windowSeconds: 60 } } },
+      db: tight,
+      storage,
+    });
+    try {
+      const ip = '198.51.100.99';
+      const codes: number[] = [];
+      for (const u of ['/i/inst-a/keys.json', '/api/v1/issuers/inst-a', '/i/inst-a/keys.json', '/api/v1/issuers/inst-a', '/i/inst-a/keys.json']) {
+        codes.push((await get(u, ip, a2)).statusCode);
+      }
+      expect(codes).toEqual([200, 200, 200, 429, 429]);
+      expect((await get('/api/v1/issuers/inst-a', ip, a2)).headers['retry-after']).toBeDefined();
+    } finally {
+      await a2.close();
+      await tight.close();
+    }
+  });
 });

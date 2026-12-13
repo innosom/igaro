@@ -27,6 +27,8 @@ const nextConfig = {
       { source: '/v/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
       // Private holder pages (ADR 0032): the URL carries the holder token.
       { source: '/h/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
+      // Public institution page and keys.json (ADR 0073 D6): key and institution status must reach verifiers at once.
+      { source: '/i/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
       {
         source: '/:path*',
         headers: [
