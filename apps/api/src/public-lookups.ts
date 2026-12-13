@@ -29,6 +29,13 @@ export interface PublicLookupContext {
   opsAlerts?: OpsAlertQueue | undefined;
 }
 
+interface IssuerLookup {
+  name: string;
+  status: string;
+  createdAt: Date;
+  keys: Record<string, unknown>[];
+}
+
 export class PublicLookupService {
   private readonly keysIp: PgRateLimiter;
   private readonly holderIp: PgRateLimiter;
@@ -47,25 +54,37 @@ export class PublicLookupService {
     if (wait > 0) throw new RateLimitedError(wait);
   }
 
-  async keys(slug: string, req: FastifyRequest): Promise<{ keys: Record<string, unknown>[] }> {
-    await this.limit(this.keysIp, req);
-    if (!SLUG_RE.test(slug)) throw new NotFoundError();
-    const rows = await this.ctx.db.withLookup({ 'app.institution_slug': slug }, async (c) => {
-      const inst = (await c.query<{ id: string }>(`SELECT id FROM institutions WHERE slug = $1`, [slug])).rows[0];
+  /**
+   * The one keys lookup (ADR 0073 D3): slug check, narrow lookup policy, explicit columns, oldest first.
+   * Used by keys.json and GET /issuers/:slug; null means 404 for both (D5). Does no rate limiting.
+   */
+  private async lookupIssuer(slug: string): Promise<IssuerLookup | null> {
+    if (!SLUG_RE.test(slug)) return null;
+    const found = await this.ctx.db.withLookup({ 'app.institution_slug': slug }, async (c) => {
+      const inst = (
+        await c.query<{ id: string; name: string; status: string; created_at: Date }>(
+          `SELECT id, name, status::text AS status, created_at FROM institutions WHERE slug = $1`,
+          [slug],
+        )
+      ).rows[0];
       if (!inst) return null;
       await c.query(`SELECT set_config('app.institution_id', $1, true)`, [inst.id]);
       // Explicit column list: the encrypted private key is never selected.
-      return (
+      const rows = (
         await c.query<{ kid: string; algorithm: string; public_key: string; status: string; created_at: Date; retired_at: Date | null }>(
           `SELECT kid, algorithm, public_key, status::text AS status, created_at, retired_at
              FROM institution_keys WHERE institution_id = $1 ORDER BY created_at, kid`,
           [inst.id],
         )
       ).rows;
+      return { inst, rows };
     });
-    if (!rows) throw new NotFoundError();
+    if (!found) return null;
     return {
-      keys: rows.map((k) => ({
+      name: found.inst.name,
+      status: found.inst.status,
+      createdAt: found.inst.created_at,
+      keys: found.rows.map((k) => ({
         kid: k.kid,
         alg: 'Ed25519',
         publicKey: k.public_key,
@@ -73,6 +92,25 @@ export class PublicLookupService {
         createdAt: k.created_at.toISOString(),
         retiredAt: k.retired_at ? k.retired_at.toISOString() : null,
       })),
+    };
+  }
+
+  async keys(slug: string, req: FastifyRequest): Promise<{ keys: Record<string, unknown>[] }> {
+    await this.limit(this.keysIp, req);
+    const found = await this.lookupIssuer(slug);
+    if (!found) throw new NotFoundError();
+    return { keys: found.keys };
+  }
+
+  /** ADR 0073: public institution facts. Same limiter, same 404 predicate and same keys array as keys.json. */
+  async issuer(slug: string, req: FastifyRequest): Promise<Record<string, unknown>> {
+    await this.limit(this.keysIp, req);
+    const found = await this.lookupIssuer(slug);
+    if (!found) throw new NotFoundError();
+    return {
+      institution: { name: found.name, slug, status: found.status, onIgaroSince: found.createdAt.toISOString().slice(0, 10) },
+      keys: found.keys,
+      links: { page: `/i/${slug}`, keys: `/i/${slug}/keys.json` },
     };
   }
 
@@ -251,6 +289,10 @@ export function registerPublicKeys(app: FastifyInstance, svc: PublicLookupServic
 }
 
 export function registerHolderView(api: FastifyInstance, svc: PublicLookupService): void {
+  api.get('/issuers/:slug', async (req, reply) => {
+    void reply.header('Cache-Control', 'no-store');
+    return svc.issuer(String((req.params as { slug?: unknown }).slug ?? ''), req);
+  });
   api.get('/holder/:holderToken', async (req, reply) => {
     void reply.header('Cache-Control', 'no-store');
     void reply.header('Referrer-Policy', 'no-referrer');

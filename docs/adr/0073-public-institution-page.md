@@ -104,3 +104,7 @@ against D4-D8.
 - The response is a display contract, not signed or hashed data, so it is not frozen for Phase 1; additive changes only.
 - Phase 1/2 (not built): a fuller trust registry (accreditation, vetting evidence, contact data, a signed registry list,
   anchoring of key events) is out of MVP scope; it can extend this endpoint additively.
+
+## Amendment (T-115, recommended option taken under the owner's standing permission)
+- A1. Next.js server components cannot set their own HTTP status, and D1 forbids a route handler under `app/i/[slug]`. The 429 and 503 states render the specified messages with HTTP 200 (404 is real). Left for a later proxy-level change; no data is exposed by this.
+- A2. Anyone who guesses a slug can now read the institution's name and ACTIVE/SUSPENDED status (previously only existence). Accepted as in D4; to be reflected in the T-117 DPIA.
