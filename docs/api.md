@@ -191,6 +191,7 @@ With `OPS_ALERT_EMAIL` set (api and worker), the worker emails that address thro
 | GET /verify/:verificationToken | `{result: VERIFIED|VALID_WITH_WARNING|SUSPENDED|REVOKED|SUPERSEDED|EXPIRED|NOT_FOUND|VERIFICATION_FAILED, institution, holder (per publicFields), type, status, issuedAt, expiresAt, supersededBy?, proof:{signedBy, kid, anchorStatus}}` |
 | GET /verify/:verificationToken/credential.json | `{payload, dataHash, signature, kid, publicKeysUrl}` for verify-cli |
 | GET /i/:slug/keys.json | `{keys:[{kid, alg:"Ed25519", publicKey, status, createdAt, retiredAt}]}` (served at site root path /i/..., not under /api/v1) |
+| GET /issuers/:slug | public institution facts for the `/i/:slug` page (T-114, ADR 0073): `{institution:{name, slug, status, onIgaroSince}, keys:[...as keys.json], links:{page, keys}}`; 404 exactly when keys.json is 404 |
 | GET /holder/:holderToken | holder view: card links, credential file (private link) |
 | GET /holder/:holderToken/card.png, /card.pdf | token-authenticated card download: 302 to a 60 s signed URL (ADR 0031) |
 
@@ -199,6 +200,31 @@ Rate-limit exceeded: 429 with Retry-After. All limits (login, reset, token, veri
 Implemented (T-032, ADR 0022): `/verify/:token` answers 200 for every result; unknown, malformed and draft tokens give `{result:"NOT_FOUND"}` with all other fields `null` (so do VERIFICATION_FAILED responses, which reveal nothing from the row). `holder` is `{fullName, idNumber?, attributes?, photoUrl?}` per `publicFields`; `institution` is `{name, slug, cardTitle, primaryColor, secondaryColor}`; `type` is `{code, name, kind}`; `supersededBy` is the new credential's verification token; VALID_WITH_WARNING adds `warning`. `credential.json` is 404 for unknown tokens and carries the full signed payload (not limited by `publicFields`). Both are `Cache-Control: no-store` and share per-IP and per-token limits (defaults 60/120 per 60 s, `RATE_LIMIT_VERIFY_*`).
 
 Implemented (T-033, ADR 0023): `GET /i/:slug/keys.json` returns every key of the institution (ACTIVE, RETIRED, COMPROMISED) with `createdAt` and `retiredAt` (ISO or null), never private material; unknown slug 404. `GET /api/v1/holder/:holderToken` returns `{holder:{fullName}, institution:{name,slug,cardTitle,primaryColor,secondaryColor}, credentials:[{verificationToken, type:{code,name,kind}, status, issuedAt, expiresAt, links:{verify, credentialJson, publicKeys, card}}]}`; the array holds only the credential the token was issued with, `links.card` and `links.cardPdf` are relative paths to the holder card downloads while the credential is ACTIVE and unexpired, else `null` (ADR 0031). Unknown, malformed or draft token: 404 with one uniform body. Both are `Cache-Control: no-store`; per-IP limit uses the verify settings, and the holder route's per-token limit counts misses only.
+
+Public institution page (T-114, ADR 0073; additive, to be built in T-115):
+- `GET /api/v1/issuers/:slug`. Who: anyone, no session; a cookie, if sent, is ignored and changes nothing. Not under
+  `/institutions` (that namespace is Platform Admin only). Response 200, `Cache-Control: no-store`:
+  ```
+  {
+    "institution": { "name": "Tolmô Society", "slug": "tolmo", "status": "ACTIVE", "onIgaroSince": "2026-11-30" },
+    "keys": [ { "kid": "...", "alg": "Ed25519", "publicKey": "...", "status": "RETIRED", "createdAt": "2026-11-30T09:12:44.120Z", "retiredAt": "2026-12-10T08:00:00.000Z" },
+              { "kid": "...", "alg": "Ed25519", "publicKey": "...", "status": "ACTIVE",  "createdAt": "2026-12-10T08:00:00.000Z", "retiredAt": null } ],
+    "links": { "page": "/i/tolmo", "keys": "/i/tolmo/keys.json" }
+  }
+  ```
+  `status` is `ACTIVE` or `SUSPENDED`. `onIgaroSince` is the UTC date (`YYYY-MM-DD`) of the institution's creation. `name` is
+  the current name. `keys` comes from the same function as `/i/:slug/keys.json` and is identical to its `keys` array for the
+  same slug (every key, oldest first, ISO-8601 UTC dates or null, never private material). No other field: no id, suspension
+  reason or dates, renames, counts, admins, holders, types, branding or audit data; tests assert the exact key set.
+- Errors: unknown slug, malformed slug (not `[a-z0-9-]{3,40}` without leading/trailing hyphen, including upper case) give
+  `404 {"error":{"code":"NOT_FOUND","message":"Not found"}}`, the same status and body as keys.json for that slug; a SUSPENDED
+  institution is 200 on both. 429 `RATE_LIMITED` with `Retry-After`.
+- Rate limit: shared with keys.json, the same `keys-ip` counter per hashed IP (verify defaults, `RATE_LIMIT_VERIFY_*`); a
+  request to either route uses the same budget. Counters unreachable: falls back to the per-process limiter (ADR 0040).
+- Logging: access log with `ipHash` only (ADR 0003); no `verification_logs` row, no audit entry, no ops alert.
+- Web: `/i/:slug` is a server-rendered page calling only this endpoint, forwarding the visitor's IP in `X-Forwarded-For` as
+  `/v/:token` does; `/i/:slug/keys.json` keeps its rewrite to the API unchanged. `/v/:token` links "About this issuer" to
+  `/i/:slug` on every result that has an `institution` (not NOT_FOUND or VERIFICATION_FAILED).
 
 Erased credentials (T-103, ADR 0069; additive): `GET /verify/:token` answers `result: REVOKED` (or `SUPERSEDED` with `supersededBy`) with `holder: null`, `erasedAt` (ISO; `null` for every non-erased credential), the usual institution, signed type code and dates, and `proof.payloadErased: true` (`false` otherwise); the log row stores the shown result. A tombstone never yields VERIFIED, EXPIRED or VALID_WITH_WARNING; a tombstone that fails its binding, `dataHash` or signature check is VERIFICATION_FAILED with an ops alert. `credential.json` returns `{payload: <igaro.credential.erased.v1 tombstone>, dataHash, signature, kid, publicKeysUrl, erased: true}` (`erased: false` for normal credentials). `GET /holder/:holderToken` and its card downloads answer the uniform 404 for an erased credential. verify-cli reports `ERASED` (exit 5) for a tombstone.
 
