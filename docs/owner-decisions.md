@@ -1,0 +1,24 @@
+# Owner decisions
+
+Decisions the owner made or asked to have made "in the best interest of iGARO". Agents follow these; an ADR that
+contradicts one needs the owner's explicit approval.
+
+## 2026-12-21: positioning, pricing and continuity
+
+1. **Government.** iGARO is complementary to national ID systems, not a competitor. National ID proves who someone is;
+   iGARO proves what institutions say about them. iGARO never issues national IDs, passports, birth certificates or
+   school-leaving certificates. Linking a credential to a national ID check stays a Phase 2 option, only after a legal and
+   privacy review, and national ID numbers are never stored in credentials.
+2. **Public story.** Global and sector-neutral; English only. No single sector or place is favoured on the website or in
+   product copy. Pilots are chosen by incentive (institutions that gain from being checkable), not by sector.
+3. **Pricing model.** Yearly subscription per institution, in tiers by the number of people holding active credentials.
+   Verification is always free. Pilot: free for the agreed pilot period in return for a signed letter of intent and
+   feedback. Amounts are set by the owner (not yet set). No billing code before Phase 1 (unchanged).
+4. **Blockchain.** Unchanged: signatures are the proof; public-blockchain anchoring is an optional extra in Phase 1;
+   nothing depends on a chain.
+5. **Competitors** are never named on the website or in product copy.
+6. **Continuity (ADR 0075).** Q1: after an institution leaves, `/v/:token` keeps answering with the frozen final status.
+   Q2: a leaving institution does not receive its private key. Q3: `CONTINUITY_KEY_YEARS` = 10 (minimum 5). Besides the
+   live server, the platform keys file and each final status snapshot are also published as static files in the public
+   repository (for example under `continuity/`) and archived, so they stay reachable at near-zero cost if the servers
+   stop. Q4 (contract wording) is open: it needs the owner's lawyer.
