@@ -1,7 +1,7 @@
 // Loading credential.json and keys.json from local files or public URLs. The only network requests the verifier ever makes are
 // plain GETs of these two public documents; it never calls the iGARO verify API (`/verify/:token`).
 // A credential.json URL contains the verification token, so URLs are never echoed: messages name only the origin.
-import { readFile as fsReadFile } from 'node:fs/promises';
+import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 
 /** Upper bound on any document read, local or remote (a real credential file is a few KB). */
 export const MAX_DOCUMENT_BYTES = 1024 * 1024;
@@ -109,6 +109,50 @@ export async function loadText(src: string, what: string, isCredential: boolean,
   }
   if (buf.byteLength > MAX_DOCUMENT_BYTES) throw new InputError(`${what}: file too large`);
   return buf.toString('utf8');
+}
+
+/** Upper bound on a status snapshot file (ADR 0075 D10). */
+export const MAX_SNAPSHOT_BYTES = 512 * 1024 * 1024;
+
+/** The file does not exist (used for the optional .ots proof beside a snapshot). */
+export class FileMissingError extends InputError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FileMissingError';
+  }
+}
+
+/**
+ * Read a local file as bytes, refusing URLs and anything over `maxBytes`. With the real file system the size is checked with
+ * stat before reading, so an oversized file is never loaded.
+ */
+export async function loadLocalBytes(path: string, what: string, maxBytes: number, deps: SourceDeps = {}): Promise<Buffer> {
+  if (isUrlArg(path)) throw new InputError(`${what}: must be a local file, not a URL`);
+  const missing = (e: unknown) =>
+    (e as { code?: unknown } | null)?.code === 'ENOENT' || (e instanceof Error && e.message.startsWith('ENOENT'));
+  if (!deps.readFile) {
+    let size: number;
+    try {
+      const st = await fsStat(path);
+      if (!st.isFile()) throw new InputError(`${what}: not a regular file`);
+      size = st.size;
+    } catch (e) {
+      if (e instanceof InputError) throw e;
+      if (missing(e)) throw new FileMissingError(`${what}: cannot read file ${path}`);
+      throw new InputError(`${what}: cannot read file ${path}`);
+    }
+    if (size > maxBytes) throw new InputError(`${what}: file too large`);
+  }
+  const doRead = deps.readFile ?? ((p: string) => fsReadFile(p));
+  let buf: Buffer;
+  try {
+    buf = await doRead(path);
+  } catch (e) {
+    if (missing(e)) throw new FileMissingError(`${what}: cannot read file ${path}`);
+    throw new InputError(`${what}: cannot read file ${path}`);
+  }
+  if (buf.byteLength > maxBytes) throw new InputError(`${what}: file too large`);
+  return buf;
 }
 
 /** JSON.parse that returns `undefined` instead of throwing (a malformed credential file fails verification). */

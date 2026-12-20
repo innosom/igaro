@@ -143,13 +143,56 @@ const STATUS_NOTE: CheckLine = {
  * against the institution's published keys. `credentialFile` is the parsed JSON (or anything: malformed input fails closed).
  */
 export function verifyCredentialFile(credentialFile: unknown, keys: readonly PublishedKey[], now: Date = new Date()): OfflineOutcome {
+  const r = checkCredentialIntegrity(credentialFile, keys);
+  if (r.outcome) return r.outcome;
+  const { checks, credential, key: keyInfo } = r.passed;
+  if (r.passed.erased) {
+    checks.push({
+      check: 'STATUS',
+      outcome: 'NOT_CHECKED',
+      detail: 'an erased credential is revoked or superseded at the issuer; the verification page shows which',
+    });
+    checks.push({ check: 'EXPIRY', outcome: 'NOT_CHECKED', detail: 'not applicable: the credential\'s details were erased' });
+    return { result: 'ERASED', reason: 'ERASED', statusChecked: false, checks, credential, key: keyInfo, erased: true };
+  }
+
+  // 4. Lifecycle status: not knowable offline.
+  checks.push(STATUS_NOTE);
+
+  // 5. Expiry from the signed (now proven authentic) expiresAt.
+  if (isExpired(credential.expiresAt, now)) {
+    checks.push({ check: 'EXPIRY', outcome: 'FAIL', detail: `expired at ${credential.expiresAt}` });
+    return { result: 'EXPIRED', reason: 'EXPIRED', statusChecked: false, checks, credential, key: keyInfo };
+  }
+  checks.push({
+    check: 'EXPIRY',
+    outcome: 'PASS',
+    detail: credential.expiresAt === null ? 'no expiry date' : `valid until ${credential.expiresAt}`,
+  });
+
+  return { result: 'VALID', reason: 'OK', statusChecked: false, checks, credential, key: keyInfo };
+}
+
+/** Integrity passed: the facts needed by the status steps that follow (offline note, or a status snapshot). */
+export interface IntegrityPassed {
+  checks: CheckLine[];
+  credential: CredentialSummary;
+  key: { kid: string; status: string };
+  /** True for an erasure record (tombstone): only the signature over dataHash was checked. */
+  erased: boolean;
+}
+
+export type IntegrityCheck = { outcome: OfflineOutcome; passed?: undefined } | { outcome?: undefined; passed: IntegrityPassed };
+
+/**
+ * The integrity part of the offline order: file shape, schema, key id, key found, recomputed dataHash, Ed25519 signature, key
+ * status (COMPROMISED or unknown fails). Returns either a final failure `outcome`, or `passed` with the check lines so far.
+ * Status and expiry are left to the caller. Integrity is always checked before status (invariant 7).
+ */
+export function checkCredentialIntegrity(credentialFile: unknown, keys: readonly PublishedKey[]): IntegrityCheck {
   const checks: CheckLine[] = [];
-  const fail = (reason: OfflineReason, extra: Partial<OfflineOutcome> = {}): OfflineOutcome => ({
-    result: 'VERIFICATION_FAILED',
-    reason,
-    statusChecked: false,
-    checks,
-    ...extra,
+  const fail = (reason: OfflineReason, extra: Partial<OfflineOutcome> = {}): IntegrityCheck => ({
+    outcome: { result: 'VERIFICATION_FAILED', reason, statusChecked: false, checks, ...extra },
   });
 
   // File shape. Anything unreadable is a failed verification, never a pass.
@@ -225,21 +268,7 @@ export function verifyCredentialFile(credentialFile: unknown, keys: readonly Pub
   }
   checks.push({ check: 'KEY_STATUS', outcome: 'PASS', detail: `signing key is ${status}` });
 
-  // 4. Lifecycle status: not knowable offline.
-  checks.push(STATUS_NOTE);
-
-  // 5. Expiry from the signed (now proven authentic) expiresAt.
-  if (isExpired(payload.expiresAt, now)) {
-    checks.push({ check: 'EXPIRY', outcome: 'FAIL', detail: `expired at ${payload.expiresAt}` });
-    return { result: 'EXPIRED', reason: 'EXPIRED', statusChecked: false, checks, credential, key: keyInfo };
-  }
-  checks.push({
-    check: 'EXPIRY',
-    outcome: 'PASS',
-    detail: payload.expiresAt === null ? 'no expiry date' : `valid until ${payload.expiresAt}`,
-  });
-
-  return { result: 'VALID', reason: 'OK', statusChecked: false, checks, credential, key: keyInfo };
+  return { passed: { checks, credential, key: keyInfo, erased: false } };
 }
 
 function summarizeErased(t: CredentialTombstoneV1, dataHash: string): CredentialSummary {
@@ -269,13 +298,9 @@ function verifyErasedFile(
   kid: string,
   keys: readonly PublishedKey[],
   checks: CheckLine[],
-): OfflineOutcome {
-  const fail = (reason: OfflineReason, extra: Partial<OfflineOutcome> = {}): OfflineOutcome => ({
-    result: 'VERIFICATION_FAILED',
-    reason,
-    statusChecked: false,
-    checks,
-    ...extra,
+): IntegrityCheck {
+  const fail = (reason: OfflineReason, extra: Partial<OfflineOutcome> = {}): IntegrityCheck => ({
+    outcome: { result: 'VERIFICATION_FAILED', reason, statusChecked: false, checks, ...extra },
   });
   try {
     assertCredentialTombstone(payload);
@@ -337,12 +362,5 @@ function verifyErasedFile(
   }
   checks.push({ check: 'KEY_STATUS', outcome: 'PASS', detail: `signing key is ${status}` });
 
-  checks.push({
-    check: 'STATUS',
-    outcome: 'NOT_CHECKED',
-    detail: 'an erased credential is revoked or superseded at the issuer; the verification page shows which',
-  });
-  checks.push({ check: 'EXPIRY', outcome: 'NOT_CHECKED', detail: 'not applicable: the credential\'s details were erased' });
-
-  return { result: 'ERASED', reason: 'ERASED', statusChecked: false, checks, credential, key: keyInfo, erased };
+  return { passed: { checks, credential, key: keyInfo, erased: true } };
 }

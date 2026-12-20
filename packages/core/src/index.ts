@@ -7,3 +7,4 @@ export * from './lifecycle.js';
 export * from './audit-chain.js';
 export * from './anchor.js';
 export * from './verify.js';
+export * from './status-snapshot.js';
