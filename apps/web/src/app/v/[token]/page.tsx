@@ -21,6 +21,8 @@ import { KIT_ICONS } from '../../../components/kit-icons';
 import { StatusBadge, StatusIconLarge } from '../../../components/status-mark';
 import type { StatusMark } from '../../../lib/status-marks';
 import { VerifiedByIgaro } from '../../../components/ui';
+import { PhotoLine, SafetyNote } from '../../../components/safety-note';
+import { publicHost } from '../../../lib/safety';
 
 // Rendered on the server per request: the result is visible without JavaScript and never cached.
 export const dynamic = 'force-dynamic';
@@ -36,12 +38,12 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
   const h = await headers();
   const nonce = h.get('x-nonce') ?? undefined;
   const clientIp = visitorIp(h.get('x-forwarded-for'), process.env.WEB_TRUST_PROXY_HOPS);
+  const host = publicHost(process.env);
   const outcome = await fetchVerification(token, { apiUrl: process.env.API_URL, clientIp });
 
   if (outcome.kind === 'unavailable') {
     return (
-      <Shell nonce={nonce} css="">
-        <Banner view={UNAVAILABLE_VIEW} role="alert" />
+      <Shell nonce={nonce} css="" host={host} banner={<Banner view={UNAVAILABLE_VIEW} role="alert" />}>
         <p className="mt-4 text-base text-slate-900">
           Reload this page to try again. If it keeps happening, contact the institution that issued the credential.
         </p>
@@ -52,8 +54,13 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
   const d = outcome.data;
   const view = RESULT_VIEWS[d.result];
   return (
-    <Shell nonce={nonce} css={brandThemeCss(d.institution)} institution={d.institution?.cardTitle ?? d.institution?.name}>
-      <Banner view={view} role={d.result === 'VERIFIED' ? 'status' : 'alert'} />
+    <Shell
+      nonce={nonce}
+      css={brandThemeCss(d.institution)}
+      institution={d.institution?.cardTitle ?? d.institution?.name}
+      host={host}
+      banner={<Banner view={view} role={d.result === 'VERIFIED' ? 'status' : 'alert'} />}
+    >
       {d.result === 'SUPERSEDED' && d.supersededBy && (
         <p className="mt-4 text-lg font-semibold">
           <a className="text-blue-900 underline underline-offset-2" href={'/v/' + encodeURIComponent(d.supersededBy)}>
@@ -80,7 +87,14 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
   );
 }
 
-function Shell(props: { nonce?: string; css: string; institution?: string; children: React.ReactNode }) {
+function Shell(props: {
+  nonce?: string;
+  css: string;
+  institution?: string;
+  host: string | null;
+  banner: React.ReactNode;
+  children?: React.ReactNode;
+}) {
   return (
     <main className="brand mx-auto min-h-screen w-full max-w-xl px-4 pb-10">
       {props.css && <style nonce={props.nonce} dangerouslySetInnerHTML={{ __html: props.css }} />}
@@ -97,10 +111,9 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
           <p className="text-sm font-semibold tracking-widest">Credential check</p>
         </header>
       )}
+      {props.banner}
+      <SafetyNote host={props.host} />
       {props.children}
-      <p className="mt-8 text-sm text-slate-700">
-        Verify only at this iGARO address. A credential number printed on a card is never a way to look it up.
-      </p>
       <VerifiedByIgaro />
     </main>
   );
@@ -157,6 +170,7 @@ function Details({ d, token }: { d: VerifyData; token: string }) {
   const showPhoto = Boolean(h.photoUrl) && isPlausibleToken(token);
   return (
     <section aria-label="Credential details" className="mt-6 rounded-lg border border-slate-400 bg-white p-4">
+      {showPhoto && <PhotoLine />}
       {showPhoto && (
         <img
           src={'/v/' + encodeURIComponent(token) + '/photo'}

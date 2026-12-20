@@ -209,6 +209,8 @@ services:
       WEB_TRUST_PROXY_HOPS: '1'
       # Origin the web server may fetch signed card URLs from (ADR 0032): the S3 endpoint.
       STORAGE_PUBLIC_ORIGIN: ${S3_ENDPOINT:?set S3_ENDPOINT}
+      # Official address shown in the verifier safety note (ADR 0076); same value as the worker's.
+      VERIFY_BASE_URL: https://${DOMAIN:?set DOMAIN}
     networks:
       - edge
       - backend
