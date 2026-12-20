@@ -11,6 +11,13 @@
 //   5 ERASED              erasure record (ADR 0069): the institution's signature over dataHash is genuine and its key is
 //                         ACTIVE or RETIRED, but the signed details were erased at the institution's request and cannot be
 //                         checked (a COMPROMISED key or a bad signature is still 1)
+//
+// With a final status snapshot (ADR 0075 D10; all files local, nothing fetched except an explicit --keys-url):
+//   igaro-verify credential.json --status-snapshot igaro-status-<slug>-<asOf>.json --platform-keys platform-keys.json
+//                [--snapshot-sig <file>] [--expect-sha256 <hex>] [--allow-non-final] [--keys keys.json | --keys-url URL]
+//   0 VALID / VALID_WITH_WARNING (institution suspended), 1 failed (incl. SNAPSHOT_INVALID, SNAPSHOT_NOT_FINAL, KEY_MISMATCH,
+//   KEY_COMPROMISED), 2 EXPIRED, 3 wrong snapshot file or input error, 4 NOT FOUND in the snapshot,
+//   6 REVOKED, 7 SUSPENDED, 8 SUPERSEDED (new, stable).
 // Output never contains the salt, the signature, the verification/holder token or the credential URL.
 import { parseArgs } from 'node:util';
 import {
@@ -21,17 +28,24 @@ import {
   type OfflineResult,
 } from './offline-verify.js';
 import {
+  FileMissingError,
   InputError,
+  MAX_DOCUMENT_BYTES,
+  MAX_SNAPSHOT_BYTES,
   NotFoundError,
   describeSource,
   isUrlArg,
+  loadLocalBytes,
   loadText,
   resolvePublishedKeysUrl,
   tryParseJson,
   type SourceDeps,
 } from './sources.js';
+import { SNAPSHOT_EXIT, verifyAgainstSnapshot, type SnapshotOutcome, type SnapshotResult } from './snapshot-verify.js';
 
+/** Exit codes 0 to 5 (unchanged). The status snapshot adds 6 to 8: see SNAPSHOT_EXIT. */
 export const EXIT = { VALID: 0, VERIFICATION_FAILED: 1, EXPIRED: 2, INPUT_ERROR: 3, NOT_FOUND: 4, ERASED: 5 } as const;
+export { SNAPSHOT_EXIT };
 
 const EXIT_FOR: Record<OfflineResult, number> = {
   VALID: EXIT.VALID,
@@ -56,8 +70,20 @@ Options:
 If the credential is given as a URL and no keys option is passed, keys are fetched from the
 publicKeysUrl in the file, on the same origin. Pin --keys for verification independent of that server.
 
-Exit codes: 0 VALID, 1 VERIFICATION FAILED, 2 EXPIRED, 3 input error, 4 NOT FOUND, 5 ERASED.
-Revocation and suspension are not part of the signed data and are not checked offline.
+Status snapshot (after an institution has left iGARO, or iGARO has stopped; local files only):
+  --status-snapshot <file>   final status snapshot igaro-status-<slug>-<YYYYMMDDTHHMMSSZ>.json
+                             (up to 512 MiB); keys then come from the snapshot
+  --snapshot-sig <file>      its signature file (default: the same name ending .sig.json)
+  --platform-keys <file>     platform-keys.json with the platform signing keys (required)
+  --expect-sha256 <hex>      the snapshot SHA-256 from the continuity README or export manifest
+  --allow-non-final          accept a DRILL (practice) list; the result is labelled not final
+  --keys / --keys-url        optional with a snapshot: compared with the snapshot's keys
+The .ots file beside the snapshot (same name + .ots), if present, must commit to its SHA-256;
+run \`ots verify <snapshot>.json.ots\` for the Bitcoin check.
+
+Exit codes: 0 VALID, 1 VERIFICATION FAILED, 2 EXPIRED, 3 input error, 4 NOT FOUND, 5 ERASED,
+with a status snapshot also 6 REVOKED, 7 SUSPENDED, 8 SUPERSEDED (VALID WITH WARNING is 0).
+Without a snapshot, revocation and suspension are not part of the signed data and are not checked offline.
 ERASED: the holder's details were erased at the institution's request; only the signature over
 the data hash can be checked.
 `;
@@ -114,6 +140,181 @@ export function formatHuman(outcome: OfflineOutcome, sources: { credential: stri
   return lines.join('\n') + '\n';
 }
 
+const SNAPSHOT_LABEL: Record<SnapshotResult, string> = {
+  VALID: 'VALID',
+  VALID_WITH_WARNING: 'VALID WITH WARNING',
+  VERIFICATION_FAILED: 'VERIFICATION FAILED',
+  EXPIRED: 'EXPIRED',
+  WRONG_SNAPSHOT: 'WRONG SNAPSHOT FILE',
+  NOT_FOUND: 'NOT FOUND',
+  REVOKED: 'REVOKED',
+  SUSPENDED: 'SUSPENDED',
+  SUPERSEDED: 'SUPERSEDED',
+};
+
+const SNAPSHOT_MARK = { ...MARK, WARN: '[warn]' } as const;
+
+export interface SnapshotSources {
+  credential: string;
+  snapshot: string;
+  signature: string;
+  ots: string | null;
+  platformKeys: string;
+  keys: string | null;
+}
+
+/** Human output for a status-snapshot check. Prints asOf, final, reason and the snapshot SHA-256; never the signature. */
+export function formatSnapshotHuman(o: SnapshotOutcome, sources: SnapshotSources): string {
+  const lines: string[] = [];
+  const s = o.snapshot;
+  const plainReason = o.reason === 'OK' || o.reason === o.result || o.reason === 'NOT_IN_SNAPSHOT';
+  let head = `Result: ${SNAPSHOT_LABEL[o.result]}`;
+  if (o.result === 'SUPERSEDED' && s.entry?.supersededBy) head += ` (replaced by ${s.entry.supersededBy})`;
+  else if (!plainReason) head += ` (${o.reason})`;
+  lines.push(head);
+  if (s.practiceList) lines.push(`Practice list, not final: status as of ${s.asOf} only.`);
+  if (o.result === 'VALID_WITH_WARNING') lines.push(`Warning: the institution was SUSPENDED as of ${s.asOf}.`);
+  lines.push('');
+  const c = o.credential;
+  if (c) {
+    lines.push(`  Holder:            ${c.holderName ?? "erased at the institution's request"}`);
+    lines.push(`  Credential number: ${c.credentialNumber}`);
+    lines.push(`  Type:              ${c.credentialType}`);
+    lines.push(`  Institution id:    ${c.institutionId}`);
+    lines.push(`  Issued:            ${c.issuedAt}`);
+    lines.push(`  Expires:           ${c.expiresAt ?? 'never'}`);
+    if (c.erasedAt !== undefined) lines.push(`  Erased:            ${c.erasedAt}`);
+    lines.push(`  Signed with key:   ${c.kid}${o.key ? ` (${o.key.status} in the snapshot)` : ''}`);
+    lines.push(`  Data hash:         ${c.dataHash}`);
+    if (s.entry) {
+      lines.push(`  Status:            ${s.entry.status} since ${s.entry.statusSince}`);
+      if (s.entry.supersededBy) lines.push(`  Replaced by:       ${s.entry.supersededBy}`);
+    }
+    lines.push('');
+  }
+  lines.push('Checks:');
+  for (const ch of o.checks) lines.push(`  ${SNAPSHOT_MARK[ch.outcome]} ${ch.detail}`);
+  lines.push('');
+  lines.push('Status snapshot:');
+  lines.push(`  File:              ${sources.snapshot}`);
+  lines.push(`  SHA-256:           ${s.sha256}`);
+  lines.push('                     compare with the README in continuity/<slug>/ or the export manifest');
+  if (s.asOf !== undefined) {
+    lines.push(`  As of:             ${s.asOf}`);
+    lines.push(`  Final:             ${s.final ? 'yes' : 'no (practice list)'}`);
+    lines.push(`  Reason:            ${s.reason}`);
+    if (s.institution) lines.push(`  Institution:       ${s.institution.name} (${s.institution.slug}), ${s.institution.status}`);
+    lines.push(`  Signed by:         platform key ${s.signerKid} (${s.signerStatus})`);
+    lines.push(`  Timestamp:         ${s.ots === 'COMMITS'
+      ? `${sources.ots} commits to this SHA-256; run \`ots verify ${sources.ots}\` for the Bitcoin check`
+      : 'no .ots proof beside the snapshot; the timestamp was not checked'}`);
+  }
+  lines.push('');
+  lines.push(`Credential:    ${sources.credential}`);
+  lines.push(`Keys:          from the status snapshot${sources.keys ? `, compared with ${sources.keys}` : ''}`);
+  lines.push(`Platform keys: ${sources.platformKeys}`);
+  if (o.result === 'NOT_FOUND') lines.push('Note: the snapshot lists every issued credential of the institution; this one is not among them.');
+  if (o.erased) {
+    lines.push("Note: the holder's details were erased at the institution's request, so the signed details cannot be checked.");
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** `x.json` -> `x.sig.json` (D7). */
+export function defaultSignaturePath(snapshotPath: string): string | null {
+  return /\.json$/i.test(snapshotPath) ? snapshotPath.replace(/\.json$/i, '.sig.json') : null;
+}
+
+interface SnapshotArgs {
+  credentialSrc: string;
+  snapshot: string;
+  snapshotSig?: string;
+  platformKeys?: string;
+  keys?: string;
+  keysUrl?: string;
+  expectSha256?: string;
+  allowNonFinal: boolean;
+  json: boolean;
+  now: Date;
+}
+
+async function runSnapshot(a: SnapshotArgs, io: CliIo, usageError: (m: string) => number): Promise<number> {
+  if (isUrlArg(a.credentialSrc)) return usageError('with --status-snapshot the credential must be a local file');
+  if (a.platformKeys === undefined) return usageError('--status-snapshot needs --platform-keys <platform-keys.json>');
+  if (isUrlArg(a.snapshot)) return usageError('--status-snapshot must be a local file');
+  if (isUrlArg(a.platformKeys)) return usageError('--platform-keys must be a local file');
+  if (a.snapshotSig !== undefined && isUrlArg(a.snapshotSig)) return usageError('--snapshot-sig must be a local file');
+  let expect: string | undefined;
+  if (a.expectSha256 !== undefined) {
+    if (!/^[0-9a-fA-F]{64}$/.test(a.expectSha256)) return usageError('--expect-sha256 must be 64 hex characters');
+    expect = a.expectSha256.toLowerCase();
+  }
+  const sigPath = a.snapshotSig ?? defaultSignaturePath(a.snapshot);
+  if (sigPath === null) return usageError('the snapshot file name does not end in .json; pass --snapshot-sig <file>');
+  const otsPath = `${a.snapshot}.ots`;
+
+  const fail = (msg: string): number => {
+    if (a.json) io.stdout(JSON.stringify({ result: 'INPUT_ERROR', error: msg, exitCode: EXIT.INPUT_ERROR }) + '\n');
+    io.stderr(`igaro-verify: ${msg}\n`);
+    return EXIT.INPUT_ERROR;
+  };
+  try {
+    const credentialText = (await loadLocalBytes(a.credentialSrc, 'credential', MAX_DOCUMENT_BYTES, io)).toString('utf8');
+    const credentialDoc = tryParseJson(credentialText);
+    const snapshotBytes = await loadLocalBytes(a.snapshot, 'status snapshot', MAX_SNAPSHOT_BYTES, io);
+    const signatureBytes = await loadLocalBytes(sigPath, 'snapshot signature', MAX_DOCUMENT_BYTES, io);
+    let otsBytes: Buffer | undefined;
+    try {
+      otsBytes = await loadLocalBytes(otsPath, 'timestamp proof', MAX_DOCUMENT_BYTES, io);
+    } catch (e) {
+      if (!(e instanceof FileMissingError)) throw e;
+    }
+    const platformDoc = tryParseJson((await loadLocalBytes(a.platformKeys, 'platform keys', MAX_DOCUMENT_BYTES, io)).toString('utf8'));
+    if (platformDoc === undefined) throw new InputError('platform keys: not valid JSON');
+    let platformKeys;
+    try {
+      platformKeys = parseKeysDocument(platformDoc);
+    } catch (e) {
+      if (e instanceof KeysDocumentError) throw new InputError(`platform keys: ${e.message}`);
+      throw e;
+    }
+    let currentKeys;
+    const keysSrc = a.keys ?? a.keysUrl;
+    if (keysSrc !== undefined) {
+      const keysDoc = tryParseJson(await loadText(keysSrc, 'keys', false, io));
+      if (keysDoc === undefined) throw new InputError('keys: not valid JSON');
+      currentKeys = parseKeysDocument(keysDoc);
+    }
+
+    const outcome = verifyAgainstSnapshot({
+      credentialFile: credentialDoc,
+      snapshotBytes,
+      signatureBytes,
+      platformKeys,
+      ...(currentKeys ? { currentKeys } : {}),
+      ...(otsBytes ? { otsBytes } : {}),
+      ...(expect ? { expectSha256: expect } : {}),
+      allowNonFinal: a.allowNonFinal,
+      now: a.now,
+    });
+    const sources: SnapshotSources = {
+      credential: describeSource(a.credentialSrc, true),
+      snapshot: a.snapshot,
+      signature: sigPath,
+      ots: otsBytes ? otsPath : null,
+      platformKeys: a.platformKeys,
+      keys: keysSrc === undefined ? null : describeSource(keysSrc, false),
+    };
+    if (a.json) io.stdout(JSON.stringify({ ...outcome, sources }, null, 2) + '\n');
+    else io.stdout(formatSnapshotHuman(outcome, sources));
+    return outcome.exitCode;
+  } catch (e) {
+    if (e instanceof InputError) return fail(e.message);
+    if (e instanceof KeysDocumentError) return fail(`keys: ${e.message}`);
+    return fail('unexpected error while verifying');
+  }
+}
+
 /** Run the CLI. Returns the exit code; never throws. */
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
   let parsed;
@@ -127,6 +328,11 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         'keys-url': { type: 'string' },
         json: { type: 'boolean', default: false },
         now: { type: 'string' },
+        'status-snapshot': { type: 'string' },
+        'snapshot-sig': { type: 'string' },
+        'platform-keys': { type: 'string' },
+        'expect-sha256': { type: 'string' },
+        'allow-non-final': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
     });
@@ -157,6 +363,29 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
   } else {
     now = io.now ? io.now() : new Date();
   }
+
+  if (values['status-snapshot'] !== undefined) {
+    return runSnapshot(
+      {
+        credentialSrc,
+        snapshot: values['status-snapshot'],
+        ...(values['snapshot-sig'] !== undefined ? { snapshotSig: values['snapshot-sig'] } : {}),
+        ...(values['platform-keys'] !== undefined ? { platformKeys: values['platform-keys'] } : {}),
+        ...(values.keys !== undefined ? { keys: values.keys } : {}),
+        ...(values['keys-url'] !== undefined ? { keysUrl: values['keys-url'] } : {}),
+        ...(values['expect-sha256'] !== undefined ? { expectSha256: values['expect-sha256'] } : {}),
+        allowNonFinal: values['allow-non-final'] === true,
+        json: values.json === true,
+        now,
+      },
+      io,
+      usageError,
+    );
+  }
+  for (const o of ['snapshot-sig', 'platform-keys', 'expect-sha256'] as const) {
+    if (values[o] !== undefined) return usageError(`--${o} needs --status-snapshot`);
+  }
+  if (values['allow-non-final']) return usageError('--allow-non-final needs --status-snapshot');
 
   const fail = (code: number, msg: string): number => {
     if (values.json) io.stdout(JSON.stringify({ result: code === EXIT.NOT_FOUND ? 'NOT_FOUND' : 'INPUT_ERROR', error: msg, exitCode: code }) + '\n');

@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {
+      "kid": "igaro-head-2026-01",
+      "alg": "Ed25519",
+      "publicKey": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "status": "RETIRED",
+      "createdAt": "2026-06-01T00:00:00.000Z",
+      "retiredAt": "2026-12-31T00:00:00.000Z"
+    }
+  ]
+}
