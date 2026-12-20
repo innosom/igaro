@@ -10,6 +10,8 @@ import {
 } from '../../../lib/holder';
 import { StatusBadge, StatusIconLarge } from '../../../components/status-mark';
 import { VerifiedByIgaro } from '../../../components/ui';
+import { SafetyNote } from '../../../components/safety-note';
+import { publicHost } from '../../../lib/safety';
 import { markForCredentialStatus } from '../../../lib/status-marks';
 
 const ICON_COLOUR: Record<string, string> = {
@@ -90,6 +92,7 @@ function Shell(props: { nonce?: string; css: string; institution?: string; child
           <p className="text-sm font-semibold tracking-widest">Your credential</p>
         </header>
       )}
+      <SafetyNote host={publicHost(process.env)} />
       {props.children}
       <p className="mt-8 text-sm text-slate-700">
         This page is private to you. Anyone with this link can see and download your card, so do not share it. To let
