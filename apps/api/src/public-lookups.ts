@@ -27,6 +27,35 @@ export interface PublicLookupContext {
   log?: FastifyBaseLogger | undefined;
   /** Ops alert email on a card integrity failure (T-065). Omitted = log only. */
   opsAlerts?: OpsAlertQueue | undefined;
+  /**
+   * Platform audit-head public keys for GET /.well-known/igaro-platform-keys.json (ADR 0075 D6), from config
+   * (AUDIT_HEAD_PUBLIC_KEYS plus AUDIT_HEAD_KEYS_META). Public keys only. Empty = the endpoint answers 404.
+   */
+  platformKeys?: PlatformKeyEntry[] | undefined;
+}
+
+export interface PlatformKeyEntry {
+  kid: string;
+  publicKey: string;
+  status: 'ACTIVE' | 'RETIRED' | 'COMPROMISED';
+  createdAt: string | null;
+  retiredAt: string | null;
+}
+
+/** Join the configured keys with their optional metadata (a key without metadata is ACTIVE with no dates), sorted by kid. */
+export function platformKeyEntries(
+  keys: Record<string, string> | undefined,
+  meta: Record<string, { status: PlatformKeyEntry['status']; createdAt: string | null; retiredAt: string | null }> | undefined,
+): PlatformKeyEntry[] {
+  return Object.entries(keys ?? {})
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([kid, publicKey]) => ({
+      kid,
+      publicKey,
+      status: meta?.[kid]?.status ?? 'ACTIVE',
+      createdAt: meta?.[kid]?.createdAt ?? null,
+      retiredAt: meta?.[kid]?.retiredAt ?? null,
+    }));
 }
 
 interface IssuerLookup {
@@ -38,6 +67,7 @@ interface IssuerLookup {
 
 export class PublicLookupService {
   private readonly keysIp: PgRateLimiter;
+  private readonly platformKeysIp: PgRateLimiter;
   private readonly holderIp: PgRateLimiter;
   private readonly holderMiss: PgRateLimiter;
 
@@ -45,6 +75,7 @@ export class PublicLookupService {
     const rl = ctx.rateLimit ?? DEFAULT_VERIFY_LIMIT;
     const mk = (family: string, max: number) => new PgRateLimiter({ db: ctx.db, family, max, windowSeconds: rl.windowSeconds, onError: 'open' });
     this.keysIp = mk('keys-ip', rl.ipMax);
+    this.platformKeysIp = mk('platform-keys-ip', rl.ipMax);
     this.holderIp = mk('holder-ip', rl.ipMax);
     this.holderMiss = mk('holder-miss', rl.tokenMax);
   }
@@ -100,6 +131,26 @@ export class PublicLookupService {
     const found = await this.lookupIssuer(slug);
     if (!found) throw new NotFoundError();
     return { keys: found.keys };
+  }
+
+  /**
+   * ADR 0075 D6: the platform audit-head public keys, keys.json shape. Public, per-IP rate limited like keys.json (the limiter
+   * key is the keyed IP hash; nothing else is stored). No private data: config holds the public halves only.
+   */
+  async platformKeys(req: FastifyRequest): Promise<{ keys: Record<string, unknown>[] }> {
+    await this.limit(this.platformKeysIp, req);
+    const keys = this.ctx.platformKeys ?? [];
+    if (keys.length === 0) throw new NotFoundError();
+    return {
+      keys: keys.map((k) => ({
+        kid: k.kid,
+        alg: 'Ed25519',
+        publicKey: k.publicKey,
+        status: k.status,
+        createdAt: k.createdAt,
+        retiredAt: k.retiredAt,
+      })),
+    };
   }
 
   /** ADR 0073: public institution facts. Same limiter, same 404 predicate and same keys array as keys.json. */
@@ -285,6 +336,11 @@ export function registerPublicKeys(app: FastifyInstance, svc: PublicLookupServic
   app.get('/i/:slug/keys.json', async (req, reply) => {
     void reply.header('Cache-Control', 'no-store');
     return svc.keys(String((req.params as { slug?: unknown }).slug ?? ''), req);
+  });
+  // ADR 0075 D6: site root, like keys.json. Same limiter family settings; the body is configuration, never secret.
+  app.get('/.well-known/igaro-platform-keys.json', async (req, reply) => {
+    void reply.header('Cache-Control', 'no-store');
+    return svc.platformKeys(req);
   });
 }
 

@@ -5,7 +5,8 @@ import { AccountService } from './account.js';
 import { DEFAULT_RATE_LIMIT, type Config } from './config.js';
 import type { Db } from './db.js';
 import { AppError, RateLimitedError } from './errors.js';
-import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, ErasureCleanupQueue, HolderBulkQueue, HolderDeliveryQueue, ImportBatchQueue, OpsAlertQueue } from './notifications.js';
+import type { AccountMailQueue, CardPreviewQueue, CardRenderQueue, CardRerenderQueue, DesignAssetQueue, ErasureCleanupQueue, HolderBulkQueue, HolderDeliveryQueue, ImportBatchQueue, InstitutionExportQueue, OpsAlertQueue } from './notifications.js';
+import { InstitutionExportService, registerInstitutionExport, registerInternalExport } from './institution-export.js';
 import { HolderErasureService, registerHolderErasure, type ErasureLimits } from './holder-erasure.js';
 import { registerHolderBulk, registerInternalHolderBulk } from './holder-bulk.js';
 import { registerHolderGroups } from './holder-groups.js';
@@ -32,7 +33,7 @@ import { CredentialLifecycleService, registerCredentialLifecycle } from './crede
 import { CredentialQueryService, registerCredentialQueries } from './credential-queries.js';
 import { DEFAULT_PHOTO_MAX_BYTES, registerHolders } from './holders.js';
 import type { ObjectStorage } from './storage.js';
-import { PublicLookupService, registerHolderView, registerPublicKeys } from './public-lookups.js';
+import { PublicLookupService, platformKeyEntries, registerHolderView, registerPublicKeys } from './public-lookups.js';
 import { VerifyService, registerVerify } from './verify.js';
 import { OverviewService, registerOverview } from './overview.js';
 import { hashIp, loggerOptions } from './logging.js';
@@ -55,7 +56,7 @@ export interface BuildAppOptions {
     Partial<
       Pick<
         Config,
-        'ipHashKey' | 'trustProxy' | 'cookie' | 'session' | 'termsVersion' | 'tokenTtl' | 'rateLimit' | 'masterKey' | 'internalApiToken' | 'internalAllowedCidrs' | 'logoMaxBytes' | 'photoMaxBytes' | 'auditHeadPublicKeys'
+        'ipHashKey' | 'trustProxy' | 'cookie' | 'session' | 'termsVersion' | 'tokenTtl' | 'rateLimit' | 'masterKey' | 'internalApiToken' | 'internalAllowedCidrs' | 'logoMaxBytes' | 'photoMaxBytes' | 'auditHeadPublicKeys' | 'auditHeadKeyMeta'
       >
     >;
   db?: Db;
@@ -74,6 +75,9 @@ export interface BuildAppOptions {
   /** Holder erasure (T-108, ADR 0069): the `erasure.cleanup` queue (omitted = not queued, reported as such) and limit overrides (tests). */
   erasureCleanup?: ErasureCleanupQueue;
   erasureLimits?: Partial<ErasureLimits>;
+  /** Full institution export (T-123, ADR 0075 D2): the `institution.export` queue (omitted = the endpoint answers 503) and a limit override (tests). */
+  institutionExport?: InstitutionExportQueue;
+  exportLimit?: { max: number; windowSeconds: number };
   /** Branding studio jobs (T-075, ADR 0052); consumers are the worker's T-076/T-077 jobs. Omitted = nothing is queued. */
   cardRerender?: CardRerenderQueue;
   designAssetQueue?: DesignAssetQueue;
@@ -157,7 +161,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   );
 
   const publicLookups = opts.db
-    ? new PublicLookupService({ db: opts.db, hashIp: (ip) => hashIp(ip, ipHashKey), rateLimit: opts.config.rateLimit?.verify, storage: opts.storage, log: app.log, opsAlerts: opts.opsAlerts })
+    ? new PublicLookupService({ db: opts.db, hashIp: (ip) => hashIp(ip, ipHashKey), rateLimit: opts.config.rateLimit?.verify, storage: opts.storage, log: app.log, opsAlerts: opts.opsAlerts, platformKeys: platformKeyEntries(opts.config.auditHeadPublicKeys, opts.config.auditHeadKeyMeta) })
     : undefined;
   // Public keys live at the site root (/i/:slug/keys.json), outside /api/v1 (ADR 0023).
   if (publicLookups) registerPublicKeys(app, publicLookups);
@@ -197,6 +201,17 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           opts.cardRerender,
         );
         registerPlatform(api, new PlatformService(opts.db));
+        const exportSvc = new InstitutionExportService(opts.db, {
+          queue: opts.institutionExport,
+          storage: opts.storage,
+          log: app.log,
+          hashIp: (ip) => hashIp(ip, ipHashKey),
+          ...(opts.exportLimit ? { limit: opts.exportLimit } : {}),
+        });
+        registerInstitutionExport(api, exportSvc, app.log);
+        if (opts.config.internalApiToken) {
+          registerInternalExport(api, exportSvc, { token: opts.config.internalApiToken, allowedCidrs: opts.config.internalAllowedCidrs });
+        }
         registerSigningKeys(
           api,
           new SigningKeyService(opts.db, opts.config.masterKey, {

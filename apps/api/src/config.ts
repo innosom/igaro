@@ -48,6 +48,12 @@ export interface Config {
    */
   auditHeadPublicKeys: Record<string, string>;
   /**
+   * Status and dates of those platform keys for /.well-known/igaro-platform-keys.json (T-123, ADR 0075 D6, ADR 0080):
+   * AUDIT_HEAD_KEYS_META='{"kid":{"status":"RETIRED","createdAt":"...","retiredAt":"..."}}'. A key without an entry is ACTIVE with
+   * no dates. Mark a key COMPROMISED here the moment it is found compromised (ADR 0075 D12).
+   */
+  auditHeadKeyMeta: Record<string, PlatformKeyMeta>;
+  /**
    * DELIVERY_PAYLOAD_KEY (T-041, ADR 0030): 32-byte AES-256-GCM key that seals the holder token and address in the
    * email.deliver job. Same value as the worker's. Not MASTER_KEY. Undefined = no holder delivery email is queued.
    */
@@ -277,6 +283,41 @@ function parseS3(env: Env, nodeEnv: string): S3Config | undefined {
   };
 }
 
+export interface PlatformKeyMeta {
+  status: 'ACTIVE' | 'RETIRED' | 'COMPROMISED';
+  createdAt: string | null;
+  retiredAt: string | null;
+}
+
+/** AUDIT_HEAD_KEYS_META: JSON object keyed by kid. Unknown kids, unknown members, bad statuses or dates are startup errors. */
+export function parseAuditHeadKeyMeta(raw: string | undefined, keys: Record<string, string>): Record<string, PlatformKeyMeta> {
+  const out: Record<string, PlatformKeyMeta> = {};
+  if (!raw || raw.trim() === '') return out;
+  const fail = (): never => {
+    throw new ConfigError('AUDIT_HEAD_KEYS_META must be JSON like {"<kid>":{"status":"ACTIVE|RETIRED|COMPROMISED","createdAt":"<ISO>","retiredAt":"<ISO>"}} for kids in AUDIT_HEAD_PUBLIC_KEYS');
+  };
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return fail();
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return fail();
+  const date = (x: unknown): string | null => {
+    if (x === undefined || x === null) return null;
+    if (typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(x) || Number.isNaN(Date.parse(x))) return fail();
+    return x;
+  };
+  for (const [kid, m] of Object.entries(v)) {
+    if (!Object.hasOwn(keys, kid) || typeof m !== 'object' || m === null || Array.isArray(m)) return fail();
+    const o = m as Record<string, unknown>;
+    if (Object.keys(o).some((k) => k !== 'status' && k !== 'createdAt' && k !== 'retiredAt')) return fail();
+    if (o.status !== 'ACTIVE' && o.status !== 'RETIRED' && o.status !== 'COMPROMISED') return fail();
+    out[kid] = { status: o.status, createdAt: date(o.createdAt), retiredAt: date(o.retiredAt) };
+  }
+  return out;
+}
+
 /** "kid:key,kid2:key2". Values are public keys (32 raw bytes, base64url); anything else is a startup error. */
 export function parseAuditHeadPublicKeys(raw: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -448,6 +489,7 @@ export function loadConfig(env: Env = process.env): Config {
 
   const ipHashKey = parseIpHashKey(env.IP_HASH_KEY, nodeEnv);
   const auditHeadPublicKeys = parseAuditHeadPublicKeys(env.AUDIT_HEAD_PUBLIC_KEYS);
+  const auditHeadKeyMeta = parseAuditHeadKeyMeta(env.AUDIT_HEAD_KEYS_META, auditHeadPublicKeys);
   if (nodeEnv === 'production' && Object.keys(auditHeadPublicKeys).length === 0) {
     throw new ConfigError('AUDIT_HEAD_PUBLIC_KEYS is required in production');
   }
@@ -473,6 +515,7 @@ export function loadConfig(env: Env = process.env): Config {
     internalApiToken,
     internalAllowedCidrs,
     auditHeadPublicKeys,
+    auditHeadKeyMeta,
     session,
     tokenTtl,
     termsVersion,

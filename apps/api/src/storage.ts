@@ -12,6 +12,11 @@ export interface ObjectStorage {
   signedGetUrl(key: string, expiresSeconds: number): Promise<string>;
   /** True when the object exists (HEAD). Throws StorageError on any failure other than "not found". */
   exists(key: string): Promise<boolean>;
+  /**
+   * Read a small object (export status files, status snapshots). Null when it does not exist; throws StorageError on any other
+   * failure and when the object is larger than `maxBytes`.
+   */
+  get(key: string, maxBytes: number): Promise<Buffer | null>;
 }
 
 export class StorageError extends Error {
@@ -39,6 +44,12 @@ export class MemoryObjectStorage implements ObjectStorage {
   exists(key: string): Promise<boolean> {
     if (this.failExists) return Promise.reject(new StorageError());
     return Promise.resolve(this.objects.has(key));
+  }
+  get(key: string, maxBytes: number): Promise<Buffer | null> {
+    const o = this.objects.get(key);
+    if (!o) return Promise.resolve(null);
+    if (o.body.length > maxBytes) return Promise.reject(new StorageError());
+    return Promise.resolve(Buffer.from(o.body));
   }
   signedGetUrl(key: string, expiresSeconds: number): Promise<string> {
     return Promise.resolve(`memory://${encodeURIComponent(key)}?expires=${expiresSeconds}`);
@@ -92,10 +103,11 @@ export class S3ObjectStorage implements ObjectStorage {
   }
 
   private async send(
-    method: 'PUT' | 'DELETE' | 'HEAD',
+    method: 'PUT' | 'DELETE' | 'HEAD' | 'GET',
     key: string,
     body: Buffer | undefined,
     contentType?: string,
+    sink?: { max: number; body?: Buffer },
   ): Promise<boolean> {
     const { url, host, path } = this.target(key);
     const { amz, date } = this.stamp();
@@ -131,10 +143,24 @@ export class S3ObjectStorage implements ObjectStorage {
     } catch {
       throw new StorageError(); // never echo the URL, headers or underlying error
     }
+    if (method === 'GET' && sink && res.ok) {
+      const len = Number(res.headers.get('content-length') ?? '0');
+      if (len > sink.max) throw new StorageError();
+      const buf = Buffer.from(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
+      if (buf.length > sink.max) throw new StorageError();
+      sink.body = buf;
+      return true;
+    }
     await res.arrayBuffer().catch(() => undefined);
-    if (method === 'HEAD' && res.status === 404) return false;
+    if ((method === 'HEAD' || method === 'GET') && res.status === 404) return false;
     if (!res.ok) throw new StorageError();
     return true;
+  }
+
+  async get(key: string, maxBytes: number): Promise<Buffer | null> {
+    const sink: { max: number; body?: Buffer } = { max: maxBytes };
+    const found = await this.send('GET', key, undefined, undefined, sink);
+    return found && sink.body ? sink.body : null;
   }
 
   put(key: string, body: Buffer, contentType: string): Promise<void> {

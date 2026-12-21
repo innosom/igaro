@@ -21,6 +21,7 @@ import { HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS } from './holder-d
 import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-job.js';
 import { HOLDER_BULK_ISSUE_QUEUE, HOLDER_BULK_NEW_LINKS_QUEUE, HOLDER_BULK_QUEUE_OPTIONS } from './holder-bulk-job.js';
 import { ERASURE_CLEANUP_QUEUE, ERASURE_CLEANUP_QUEUE_OPTIONS } from './erasure-cleanup-job.js';
+import { INSTITUTION_EXPORT_QUEUE, INSTITUTION_EXPORT_QUEUE_OPTIONS } from './institution-export-job.js';
 import { CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS } from './continuity-snapshot-job.js';
 import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
@@ -43,6 +44,7 @@ export const PGBOSS_QUEUES: readonly { name: string; options: object }[] = [
   { name: CARD_PREVIEW_QUEUE, options: CARD_PREVIEW_QUEUE_OPTIONS },
   { name: ERASURE_CLEANUP_QUEUE, options: ERASURE_CLEANUP_QUEUE_OPTIONS },
   { name: CONTINUITY_SNAPSHOT_QUEUE, options: CONTINUITY_SNAPSHOT_QUEUE_OPTIONS },
+  { name: INSTITUTION_EXPORT_QUEUE, options: INSTITUTION_EXPORT_QUEUE_OPTIONS },
 ];
 
 export interface PgbossSetupOptions {

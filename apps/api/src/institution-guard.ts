@@ -1,7 +1,32 @@
 // Shared guard for ADR 0012 decision 4: admins of a SUSPENDED institution may read but not issue,
 // rotate keys or upload files. Same error as issuance. Call inside the tenant transaction.
+//
+// T-123 (ADR 0075 Q1, ADR 0080): an institution that has LEFT iGARO (it has its one FINAL continuity snapshot, ADR 0075 D8)
+// is frozen: no issuing, key changes, uploads or status changes. `/v/:token` keeps answering with the frozen final status.
 import type { PoolClient } from 'pg';
 import { AppError, NotFoundError } from './errors.js';
+
+/** The institution's FINAL continuity snapshot row, or null while it is still on iGARO. Call inside the tenant transaction. */
+export async function finalSnapshotOf(
+  c: PoolClient,
+  institutionId?: string,
+): Promise<{ asOf: Date; snapshotSha256: string; reason: string } | null> {
+  const r = await c.query<{ as_of: Date; snapshot_sha256: string; reason: string }>(
+    institutionId === undefined
+      ? `SELECT as_of, snapshot_sha256, reason FROM continuity_snapshots WHERE institution_id = app_institution_id() AND final`
+      : `SELECT as_of, snapshot_sha256, reason FROM continuity_snapshots WHERE institution_id = $1 AND final`,
+    institutionId === undefined ? [] : [institutionId],
+  );
+  const row = r.rows[0];
+  return row ? { asOf: row.as_of, snapshotSha256: row.snapshot_sha256, reason: row.reason } : null;
+}
+
+export const institutionLeft = (): AppError => new AppError(409, 'INSTITUTION_LEFT', 'This institution has left iGARO and is read-only');
+
+/** Refuse a write for an institution that has left. */
+export async function assertInstitutionNotLeft(c: PoolClient): Promise<void> {
+  if (await finalSnapshotOf(c)) throw institutionLeft();
+}
 
 export async function assertInstitutionActive(c: PoolClient): Promise<void> {
   const r = await c.query<{ status: string }>(`SELECT status FROM institutions WHERE id = app_institution_id()`);
@@ -9,4 +34,5 @@ export async function assertInstitutionActive(c: PoolClient): Promise<void> {
   if (r.rows[0].status !== 'ACTIVE') {
     throw new AppError(409, 'INSTITUTION_SUSPENDED', 'This institution cannot issue credentials');
   }
+  await assertInstitutionNotLeft(c);
 }

@@ -118,6 +118,8 @@ services:
       # Only the worker's fixed address on the backend network may call /api/v1/internal/*.
       INTERNAL_ALLOWED_CIDRS: 172.29.57.20/32
       AUDIT_HEAD_PUBLIC_KEYS: ${AUDIT_HEAD_PUBLIC_KEYS:?set AUDIT_HEAD_PUBLIC_KEYS}
+      # Optional status and dates of those keys for /.well-known/igaro-platform-keys.json (ADR 0080). Empty = every key ACTIVE.
+      AUDIT_HEAD_KEYS_META: ${AUDIT_HEAD_KEYS_META:-}
       ACCOUNT_MAIL_QUEUE: pgboss
       PGBOSS_SCHEMA: ${PGBOSS_SCHEMA:-pgboss}
       PGBOSS_SCHEMA_MODE: external

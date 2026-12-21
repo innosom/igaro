@@ -20,6 +20,8 @@ const nextConfig = {
       { source: '/api/v1/:path((?!internal(?:/|$)).*)', destination: `${apiUrl}/api/v1/:path*` },
       // Public institution keys (ADR 0023, 0026), linked from the verification page.
       { source: '/i/:slug/keys.json', destination: `${apiUrl}/i/:slug/keys.json` },
+      // Platform audit-head public keys (ADR 0075 D6, T-123): verifies the final status snapshot signature.
+      { source: '/.well-known/igaro-platform-keys.json', destination: `${apiUrl}/.well-known/igaro-platform-keys.json` },
     ];
   },
   async headers() {
@@ -29,6 +31,7 @@ const nextConfig = {
       { source: '/h/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
       // Public institution page and keys.json (ADR 0073 D6): key and institution status must reach verifiers at once.
       { source: '/i/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
+      { source: '/.well-known/igaro-platform-keys.json', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
       {
         source: '/:path*',
         headers: [

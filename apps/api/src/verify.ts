@@ -15,6 +15,7 @@ import { PgRateLimiter } from './rate-limit.js';
 import type { ObjectStorage } from './storage.js';
 import type { OpsAlertQueue } from './notifications.js';
 import { raiseOpsAlert } from './ops-alert.js';
+import { finalSnapshotOf } from './institution-guard.js';
 
 export interface VerifyRateLimit {
   /** Requests per client IP (hashed) per window. */
@@ -60,7 +61,19 @@ interface Loaded {
   holder: { id: string; photo_key: string | null; photo_sha256: string | null } | null;
   type: { code: string; name: string; kind: string; attribute_schema?: unknown } | null;
   nextToken: string | null;
+  /** T-123 (ADR 0075 Q1, ADR 0080): the institution's FINAL continuity snapshot. Set = it has left iGARO. */
+  final: { asOf: Date; reason: string } | null;
 }
+
+/** The public statement that an institution has left (ADR 0080). `statusFrozenAt` is the snapshot's consistent read point. */
+const leftNotice = (final: Loaded['final']): Record<string, unknown> | null =>
+  final
+    ? {
+        notice: 'INSTITUTION_NO_LONGER_ON_IGARO',
+        reason: final.reason,
+        statusFrozenAt: final.asOf.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      }
+    : null;
 
 export interface VerifyContext {
   db: Db;
@@ -126,7 +139,9 @@ async function load(c: pg.PoolClient, token: string): Promise<Loaded | null> {
         )
       ).rows[0]?.verification_token ?? null;
   }
-  return { cred, key: key ?? null, inst, holder: holder ?? null, type: type ?? null, nextToken };
+  // The scope is set above, so this reads only this institution's register row (one FINAL row at most, ever).
+  const fin = await finalSnapshotOf(c);
+  return { cred, key: key ?? null, inst, holder: holder ?? null, type: type ?? null, nextToken, final: fin ? { asOf: fin.asOf, reason: fin.reason } : null };
 }
 
 export class VerifyService {
@@ -232,6 +247,7 @@ export class VerifyService {
       erasedAt: null,
       proof: null,
       attributeLabels: null,
+      institutionLeft: null,
     };
     // NOT_FOUND and failures reveal nothing from the (possibly altered) row.
     if (!loaded || outcome.result === 'NOT_FOUND' || outcome.result === 'VERIFICATION_FAILED') return blank;
@@ -263,6 +279,7 @@ export class VerifyService {
         erasedAt: erasedAt.toISOString(),
         proof: { signedBy: loaded.inst.name, kid: t.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: true },
         attributeLabels: {},
+        institutionLeft: leftNotice(loaded.final),
       };
     }
     const payload = loaded.cred.payload as CredentialPayloadV1; // authentic: integrity passed
@@ -316,6 +333,7 @@ export class VerifyService {
       erasedAt: null,
       proof: { signedBy: loaded.inst.name, kid: payload.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: false },
       attributeLabels: loaded.type && loaded.type.code === payload.credentialType ? attributeLabels(loaded.type.attribute_schema) : {},
+      institutionLeft: leftNotice(loaded.final),
     };
   }
 

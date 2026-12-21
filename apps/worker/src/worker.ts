@@ -83,6 +83,12 @@ import {
 } from './continuity-snapshot-job.js';
 import { assertContinuityEnqueueGuard, runContinuitySnapshot, type ContinuitySnapshotDeps } from './continuity-snapshot.js';
 import { failImportBatch, HttpImportApi, runImportBatch, type ImportBatchDeps } from './import-batch.js';
+import {
+  INSTITUTION_EXPORT_QUEUE,
+  INSTITUTION_EXPORT_QUEUE_OPTIONS,
+  InvalidInstitutionExportJobError,
+} from './institution-export-job.js';
+import { failInstitutionExport, HttpInstitutionExportApi, runInstitutionExport, type InstitutionExportDeps } from './institution-export.js';
 
 export interface WorkerHandle {
   boss: PgBoss;
@@ -114,6 +120,8 @@ export interface StartWorkerOptions {
   erasureCleanup?: Omit<ErasureCleanupDeps, 'logger'>;
   /** import.batch (T-044, ADR 0034). Omitted = the job is not registered. */
   importBatch?: Omit<ImportBatchDeps, 'logger'>;
+  /** institution.export (T-123, ADR 0075 D2, ADR 0080): builds the full export ZIP through the API's internal routes. Omitted = not registered. */
+  institutionExport?: Omit<InstitutionExportDeps, 'logger'>;
   /** holders.bulk_issue and holders.bulk_new_links (T-083, ADR 0057). Omitted = the jobs are not registered. */
   holderBulk?: Omit<HolderBulkDeps, 'logger'>;
   /**
@@ -561,6 +569,32 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     logger.info({ queue: IMPORT_BATCH_QUEUE }, 'import batch job registered');
   }
 
+  if (opts.institutionExport) {
+    const deps: InstitutionExportDeps = { ...opts.institutionExport, logger };
+    await boss.createQueue(INSTITUTION_EXPORT_QUEUE, INSTITUTION_EXPORT_QUEUE_OPTIONS);
+    // One at a time: the ZIP is built in memory. Only ids, counts and fixed codes are logged (the export holds personal data).
+    await boss.work(INSTITUTION_EXPORT_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          const outcome = await runInstitutionExport(deps, job.data);
+          logger.info({ jobId: job.id, queue: INSTITUTION_EXPORT_QUEUE, outcome }, 'institution export job done');
+        } catch (err) {
+          if (err instanceof InvalidInstitutionExportJobError) {
+            logger.error({ jobId: job.id, queue: INSTITUTION_EXPORT_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          if (job.retryCount >= job.retryLimit) {
+            await failInstitutionExport(deps, job.data).catch(() => logger.error({ jobId: job.id, queue: INSTITUTION_EXPORT_QUEUE }, 'could not record export failure'));
+          }
+          logger.warn({ jobId: job.id, queue: INSTITUTION_EXPORT_QUEUE, retryCount: job.retryCount, errorClass: err instanceof Error ? err.name : 'UnknownError' }, 'institution export job failed');
+          await alertFailedJob(INSTITUTION_EXPORT_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: INSTITUTION_EXPORT_QUEUE }, 'institution export job registered');
+  }
+
   if (opts.holderBulk) {
     const deps: HolderBulkDeps = { ...opts.holderBulk, logger };
     const queues: [string, HolderBulkKind][] = [
@@ -657,6 +691,10 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
     ...(hd ? { holderDelivery: { pool: new pg.Pool({ connectionString: config.databaseUrl, max: 2 }), key: hd.key } } : {}),
     ...(ib
       ? { importBatch: { api: new HttpImportApi({ baseUrl: ib.apiUrl, token: ib.token }), storage: new S3WorkerStorage(ib.s3) } }
+      : {}),
+    // Same internal API and private bucket as import.batch.
+    ...(ib
+      ? { institutionExport: { api: new HttpInstitutionExportApi({ baseUrl: ib.apiUrl, token: ib.token }), storage: new S3WorkerStorage(ib.s3) } }
       : {}),
     ...(cr ? { erasureCleanup: { pool: new pg.Pool({ connectionString: config.databaseUrl, max: 2 }), storage: new S3WorkerStorage(cr.s3) } } : {}),
     ...(hb ? { holderBulk: { api: new HttpHolderBulkApi({ baseUrl: hb.apiUrl, token: hb.token }) } } : {}),

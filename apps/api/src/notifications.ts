@@ -162,6 +162,20 @@ export interface ErasureCleanupQueue {
 export class MemoryErasureCleanupQueue extends MemoryJobQueue<ErasureCleanupJob> implements ErasureCleanupQueue {}
 
 /**
+ * Full institution export (T-123, ADR 0075 D2, ADR 0080). Queue name (pg-boss): `institution.export`, ids only
+ * `{institutionId, exportId}`, singleton per export. The consumer is the worker: it builds the ZIP through the API's internal
+ * export routes and stores it privately. Enqueued after the request's audit entry commits. No personal data travels in it.
+ */
+export interface InstitutionExportJob {
+  institutionId: string;
+  exportId: string;
+}
+export interface InstitutionExportQueue {
+  enqueue(job: InstitutionExportJob): Promise<void>;
+}
+export class MemoryInstitutionExportQueue extends MemoryJobQueue<InstitutionExportJob> implements InstitutionExportQueue {}
+
+/**
  * Ops alert emails (T-065, ADR 0047). Ids only (institution, credential): never a token, salt, payload or IP.
  * Dedupe (one email per credential per hour) happens in the queue and the worker, not here.
  */

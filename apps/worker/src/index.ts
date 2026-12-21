@@ -43,6 +43,21 @@ export { qrSvg } from './card-template.js';
 export { composeCardHtml, type ComposeInput } from './card-compose.js';
 export * from './erasure-cleanup-job.js';
 export { PgBossErasureCleanupQueue } from './erasure-cleanup-producer.js';
+export * from './institution-export-job.js';
+export { PgBossInstitutionExportQueue } from './institution-export-producer.js';
+export {
+  buildInstitutionExport,
+  runInstitutionExport,
+  failInstitutionExport,
+  purgeExpiredExports,
+  HttpInstitutionExportApi,
+  ExportApiError,
+  ExportRefusedError,
+  EXPORT_SCHEMA_VERSION,
+  type InstitutionExportApi,
+  type InstitutionExportDeps,
+  type ExportSection,
+} from './institution-export.js';
 export {
   runErasureCleanup,
   cleanupErasedHolder,

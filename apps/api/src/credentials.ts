@@ -26,6 +26,7 @@ import type { CardRenderQueue } from './notifications.js';
 import type { AuthSession } from './auth.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError, holderErased } from './errors.js';
+import { assertInstitutionNotLeft } from './institution-guard.js';
 import { parseAttributes, type AttributeDef } from './credential-types.js';
 
 const MAX_VALUE = 500;
@@ -195,6 +196,7 @@ export async function issueInTransaction(
   const inst = await c.query<{ status: string }>(`SELECT status FROM institutions WHERE id = app_institution_id()`);
   if (!inst.rows[0]) throw new NotFoundError();
   if (inst.rows[0].status !== 'ACTIVE') throw new AppError(409, 'INSTITUTION_SUSPENDED', 'This institution cannot issue credentials');
+  await assertInstitutionNotLeft(c); // T-123 (ADR 0080): an institution that has left is frozen
 
   // FOR SHARE: a concurrent photo change (FOR UPDATE) or key rotation waits until this issuance commits.
   const holder = (

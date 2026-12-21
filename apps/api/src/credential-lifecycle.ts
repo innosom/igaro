@@ -22,6 +22,7 @@ import {
 } from './credentials.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError, holderErased } from './errors.js';
+import { assertInstitutionNotLeft } from './institution-guard.js';
 
 const MAX_REASON = 500;
 const MAX_ATTR_KEYS = 30;
@@ -195,6 +196,7 @@ export class CredentialLifecycleService {
   ): Promise<LifecycleResult> {
     const ctx = this.ctx(session, ip);
     return this.db.withTenant(session, async (c) => {
+      await assertInstitutionNotLeft(c); // T-123 (ADR 0080): frozen after exit. Erasure (ADR 0069) calls applyStatusChange directly.
       const cur = await lockCredential(c, id);
       return applyStatusChange(c, ctx, cur, action, body.reason);
     });

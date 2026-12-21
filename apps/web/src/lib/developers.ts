@@ -20,6 +20,7 @@ export const VERIFY_FIELDS: Row[] = [
   { name: 'warning', text: 'Only with VALID_WITH_WARNING: the fixed code INSTITUTION_SUSPENDED.' },
   { name: 'institution', text: 'name, slug, cardTitle, primaryColor, secondaryColor and the theme members accentColor, textColor, backgroundColor, headingFont, bodyFont. Null when nothing can be shown.' },
   { name: 'holder', text: 'fullName always; idNumber, attributes and photoUrl only if the institution makes them public. Null for NOT_FOUND, VERIFICATION_FAILED and erased credentials.' },
+  { name: 'institutionLeft', text: 'Null normally. Once the institution has left iGARO: notice (INSTITUTION_NO_LONGER_ON_IGARO), reason and statusFrozenAt; the status shown is then the frozen final status.' },
   { name: 'type', text: 'code, name and kind of the credential type.' },
   { name: 'status', text: 'The stored status, or EXPIRED once the signed expiry has passed.' },
   { name: 'issuedAt', text: 'Signed issue time, ISO 8601 UTC.' },

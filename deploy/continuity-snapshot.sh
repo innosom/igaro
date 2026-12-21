@@ -10,6 +10,8 @@
 #               every key is RETIRED or COMPROMISED. Public keys, kids and dates stay. Prints kids only. Afterwards fill in
 #               docs/templates/key-destruction-record.md (docs/continuity.md, "Destroying keys") and, for platform
 #               shutdown, destroy MASTER_KEY and the other secrets (ADR 0075 D12), which this script cannot do for you.
+#               It then calls the API command apps/api/dist/keys-destroyed-cli.js, which writes the audit entry
+#               `institution.keys_destroyed {kids}` in the institution's hash-chained log (T-123, ADR 0080); safe to repeat.
 # Nothing here prints a secret.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -62,6 +64,7 @@ case "$cmd" in
     [ -z "$reason" ] || die "destroy-keys takes no --reason"
     if [ "$dry" = 1 ]; then
       echo "[dry-run] SELECT igaro_destroy_institution_keys((SELECT id FROM institutions WHERE slug = '$slug')) as the database owner"
+      echo "[dry-run] dc exec -T api node apps/api/dist/keys-destroyed-cli.js --institution $slug --kids <printed kids> (or --all-destroyed)"
       exit 0
     fi
     require_tools
@@ -76,6 +79,15 @@ SQL
 )"
     [ -n "$out" ] || die "no institution with slug $slug: nothing was destroyed"
     echo "$out"
+    # ADR 0075 D12 / ADR 0078 M2 (T-123): put `institution.keys_destroyed {kids}` into the institution's audit chain. The API
+    # command re-checks the database (final snapshot, no ACTIVE key, envelope really NULL) and writes nothing twice.
+    # On a repeat run nothing new is destroyed, so no kids are printed: --all-destroyed then records any destroyed kid that has no
+    # entry yet (this is also how to recover when the first call failed).
+    kids="$(printf '%s\n' "$out" | sed -n 's/^destroyed kids: //p' | tr -d ' ')"
+    if [ -n "$kids" ]; then kidarg=(--kids "$kids"); else kidarg=(--all-destroyed); fi
+    info "recording institution.keys_destroyed in the audit log"
+    dc exec -T api node apps/api/dist/keys-destroyed-cli.js --institution "$slug" "${kidarg[@]}" \
+      || die "the audit entry was NOT written: run 'destroy-keys' again (safe to repeat) once the cause is fixed"
     info "done. Now write the key-destruction record and note the backup prune date (docs/continuity.md)."
     ;;
 esac
