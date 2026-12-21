@@ -19,7 +19,7 @@ import {
 } from '../../../packages/core/src/index';
 import { DEFAULT_VERIFY_LIMIT } from '../../api/src/config';
 import { NotFoundError, RateLimitedError } from '../../api/src/errors';
-import { EXIT } from '../../../tools/verify-cli/src/cli';
+import { EXIT, SNAPSHOT_EXIT } from '../../../tools/verify-cli/src/cli';
 import DevelopersPage from '@/app/developers/page';
 import { LEGAL_HREFS, LegalLinks } from '@/components/legal-links';
 import {
@@ -33,8 +33,11 @@ import {
   PAYLOAD_HOLDER_FIELDS,
   RATE_LIMITS_DOC,
   RESULTS_DOC,
+  PLATFORM_KEYS_PATH,
   SCHEMA_VERSION,
   SIGNATURE_PREFIX,
+  SNAPSHOT_OPTIONS,
+  SNAPSHOT_SCHEMA_VERSION,
   VERIFY_FIELDS,
 } from '@/lib/developers';
 import { RESULTS } from '@/lib/verify';
@@ -215,7 +218,8 @@ describe('drift: credential.json, payload and signing', () => {
 
 describe('drift: verify CLI', () => {
   it('documents every exit code, name and number', () => {
-    expect(EXIT_CODES_DOC.map((e) => [e.name, e.code])).toEqual(Object.entries(EXIT));
+    expect(EXIT_CODES_DOC.map((e) => [e.name, e.code])).toEqual(Object.entries({ ...EXIT, ...SNAPSHOT_EXIT }));
+    expect(EXIT_CODES_DOC.filter((e) => e.code >= 6).map((e) => e.name)).toEqual(['REVOKED', 'SUSPENDED', 'SUPERSEDED']);
     expect(EXIT_CODES_DOC.find((e) => e.name === 'ERASED')!.code).toBe(5);
   });
 
@@ -227,6 +231,13 @@ describe('drift: verify CLI', () => {
     expect(docs).toContain(`node ${bin}`);
     const cli = src('tools/verify-cli/src/cli.ts');
     for (const o of ['--keys', '--keys-url', '--json', '--now']) expect(cli).toContain(o);
+  });
+
+  it('documents the status snapshot: options, schema version and platform keys path match the real code', () => {
+    const cli = src('tools/verify-cli/src/cli.ts');
+    for (const o of SNAPSHOT_OPTIONS) expect(cli, o.name).toContain(o.name.split(' ')[0]!);
+    expect(src('packages/core/src/index.ts') + src('packages/core/src/status-snapshot.ts')).toContain(SNAPSHOT_SCHEMA_VERSION);
+    expect(src('apps/api/src/public-lookups.ts') + src('apps/api/src/app.ts')).toContain(PLATFORM_KEYS_PATH);
   });
 });
 
@@ -264,8 +275,12 @@ describe('/developers render', () => {
     const withLink = renderToStaticMarkup(<LegalLinks withDevelopers />);
     expect(withLink).toContain('href="/developers"');
     expect(withLink).toMatch(/min-h-11[^>]*>\s*Developers/);
+    expect(LEGAL_HREFS.continuity).toBe('/continuity');
+    expect(withLink).toContain('href="/continuity"');
+    expect(withLink).toMatch(/min-h-11[^>]*>\s*Continuity/);
     expect(renderToStaticMarkup(<LegalLinks />)).not.toContain('/developers');
-    for (const f of ['components/ui.tsx', 'components/legal-page.tsx', 'app/i/[slug]/page.tsx', 'app/developers/page.tsx']) {
+    expect(renderToStaticMarkup(<LegalLinks />)).not.toContain('/continuity');
+    for (const f of ['components/ui.tsx', 'components/legal-page.tsx', 'app/i/[slug]/page.tsx', 'app/developers/page.tsx', 'app/continuity/page.tsx']) {
       expect(readFileSync(join(__dirname, f), 'utf8'), f).toContain('<LegalLinks withDevelopers');
     }
     expect(readFileSync(join(__dirname, 'components/dashboard-shell.tsx'), 'utf8')).not.toContain('withDevelopers');

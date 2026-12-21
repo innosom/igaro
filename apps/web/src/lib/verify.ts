@@ -45,6 +45,30 @@ export interface VerifyData {
   /** True when the holder's data was erased at the institution's request (ADR 0069). Then `holder` is null, always. */
   erased: boolean;
   proof: { signedBy: string; kid: string; anchorStatus: string; payloadErased: boolean } | null;
+  /** Set once the institution has left iGARO (ADR 0075, ADR 0080). Null while it is on iGARO and for NOT_FOUND / VERIFICATION_FAILED. */
+  institutionLeft: InstitutionLeft | null;
+}
+
+export const LEFT_REASONS = ['INSTITUTION_EXIT', 'PLATFORM_SHUTDOWN'] as const;
+export interface InstitutionLeft {
+  reason: (typeof LEFT_REASONS)[number];
+  /** Whole-second UTC ISO time of the final status list. */
+  statusFrozenAt: string;
+}
+
+/** Strict: the fixed notice code, a known reason and a real UTC time, else null (no notice). Never throws. */
+export function parseInstitutionLeft(v: unknown): InstitutionLeft | null {
+  if (!isObj(v) || v.notice !== 'INSTITUTION_NO_LONGER_ON_IGARO') return null;
+  const reason = v.reason;
+  if (typeof reason !== 'string' || !(LEFT_REASONS as readonly string[]).includes(reason)) return null;
+  const at = v.statusFrozenAt;
+  if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(at) || Number.isNaN(Date.parse(at))) return null;
+  return { reason: reason as InstitutionLeft['reason'], statusFrozenAt: at };
+}
+
+/** The notice on the verification page for a left institution. The date is the frozen date; the status cannot change. */
+export function leftNoticeText(left: InstitutionLeft): string {
+  return `This institution no longer uses iGARO. The status shown was frozen on ${formatDate(left.statusFrozenAt) ?? left.statusFrozenAt} and cannot change.`;
 }
 
 /** The line shown on the verification page for an erased credential (ADR 0069 D4). */
@@ -79,6 +103,7 @@ export function blankData(result: 'NOT_FOUND' | 'VERIFICATION_FAILED'): VerifyDa
     supersededBy: null,
     erased: false,
     proof: null,
+    institutionLeft: null,
   };
 }
 
@@ -164,6 +189,7 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
           payloadErased: erased,
         }
       : null,
+    institutionLeft: parseInstitutionLeft(body.institutionLeft),
   };
 }
 

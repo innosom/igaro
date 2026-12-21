@@ -116,14 +116,32 @@ export interface ExitRow {
   text: string;
 }
 
-/** verify-cli exit codes (tools/verify-cli/src/cli.ts, EXIT). */
+/** verify-cli exit codes (tools/verify-cli/src/cli.ts: EXIT 0-5, SNAPSHOT_EXIT 6-8). */
 export const EXIT_CODES_DOC: ExitRow[] = [
-  { code: 0, name: 'VALID', text: 'Authentic, unaltered, signed by an ACTIVE or RETIRED published key, not expired.' },
-  { code: 1, name: 'VERIFICATION_FAILED', text: 'Tampered, bad signature, unknown or COMPROMISED key, or not a credential file.' },
+  { code: 0, name: 'VALID', text: 'Authentic and unaltered. With a keys file: signed by an ACTIVE or RETIRED published key and not expired. With a status snapshot: also valid in the final list, possibly with a warning that the institution was suspended.' },
+  { code: 1, name: 'VERIFICATION_FAILED', text: 'Tampered, bad signature, unknown or COMPROMISED key, or not a credential file. With a status snapshot also: a fake, altered, wrong-fingerprint or practice list, a key mismatch or a key marked compromised.' },
   { code: 2, name: 'EXPIRED', text: 'Authentic but past its signed expiry.' },
   { code: 3, name: 'INPUT_ERROR', text: 'Bad arguments, unreadable file, malformed keys document or network error.' },
-  { code: 4, name: 'NOT_FOUND', text: 'A credential.json address answered 404.' },
-  { code: 5, name: 'ERASED', text: 'The holder’s details were erased at the institution’s request. The signature over the data hash is genuine, but the details cannot be checked.' },
+  { code: 4, name: 'NOT_FOUND', text: 'A credential.json address answered 404, or (with a status snapshot) the credential is not in the list.' },
+  { code: 5, name: 'ERASED', text: 'The holder’s details were erased at the institution’s request. The signature over the data hash is genuine, but the details cannot be checked. Only without a status snapshot.' },
+  { code: 6, name: 'REVOKED', text: 'Only with --status-snapshot: the final list shows the credential as revoked. Do not accept it.' },
+  { code: 7, name: 'SUSPENDED', text: 'Only with --status-snapshot: the final list shows the credential as suspended. Do not accept it.' },
+  { code: 8, name: 'SUPERSEDED', text: 'Only with --status-snapshot: the credential was replaced by a corrected one. Do not accept it.' },
+];
+
+/** Final status list (T-120 to T-123, ADR 0075, ADR 0080). */
+export const SNAPSHOT_SCHEMA_VERSION = 'igaro.status-snapshot.v1';
+export const PLATFORM_KEYS_PATH = '/.well-known/igaro-platform-keys.json';
+export const SNAPSHOT_CLI_COMMAND = `node tools/verify-cli/dist/bin.js credential.json \\
+  --status-snapshot igaro-status-SLUG-TIME.json \\
+  --platform-keys platform-keys.json \\
+  --expect-sha256 SHA256_FROM_THE_README`;
+/** CLI options added with the status snapshot (tools/verify-cli/src/cli.ts). */
+export const SNAPSHOT_OPTIONS: Row[] = [
+  { name: '--status-snapshot FILE', text: 'The final status list, igaro-status-<slug>-<time>.json. Its signature file (same name ending .sig.json) must sit beside it; a .json.ots timestamp proof beside it is read if present. The credential must be a local file.' },
+  { name: '--platform-keys FILE', text: 'platform-keys.json: the platform’s public signing keys. Required with --status-snapshot.' },
+  { name: '--expect-sha256 HEX', text: 'The list’s SHA-256, 64 hex characters, from the continuity README or the export manifest. Any other list is refused.' },
+  { name: '--allow-non-final', text: 'Accept a practice (not final) list. The result is labelled not final.' },
 ];
 
 export const CLI_INSTALL = `git clone ${REPO_URL}.git
