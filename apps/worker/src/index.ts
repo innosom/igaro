@@ -21,6 +21,9 @@ export {
   type AuditHeadSummary,
   type HeadSigner,
 } from './audit-head.js';
+export * from './continuity-snapshot-job.js';
+export { runContinuitySnapshot, type ContinuitySnapshotDeps, type ContinuitySnapshotResult } from './continuity-snapshot.js';
+export { enqueueSnapshots, parseEnqueueArgs, type EnqueueArgs, type EnqueueResult } from './continuity-snapshot-enqueue.js';
 export {
   CalendarTimestamper,
   NoopTimestamper,

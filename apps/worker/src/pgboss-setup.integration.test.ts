@@ -110,6 +110,123 @@ describe.skipIf(!hasDatabase)('pre-created pg-boss schema, enqueue-only API role
     await setupPgbossSchema({ ownerUrl: url, schema });
   }, 60000);
 
+  it('H1 (T-122): the API role cannot enqueue continuity.snapshot, on the job table or on a partition; the worker and owner can', async () => {
+    const { assertContinuityEnqueueGuard } = await import('./continuity-snapshot.js');
+    await assertContinuityEnqueueGuard(apiClient, schema);
+    const ins = (c: pg.Client, table: string, name: string) =>
+      c.query(`INSERT INTO ${table} (name, data) VALUES ($1, '{}')`, [name]);
+    const parts = (
+      await admin.query<{ t: string }>(
+        `SELECT c.oid::regclass::text AS t FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = to_regclass($1)`,
+        [`"${schema}".job`],
+      )
+    ).rows.map((r) => r.t);
+    expect(parts.length).toBeGreaterThan(0);
+    const queuePart = parts.find((p) => p.includes('continuity')) ?? parts[0];
+    for (const table of [`"${schema}".job`, queuePart as string]) {
+      expect(await sqlState(ins(apiClient, table, 'continuity.snapshot'))).toBe('42501');
+    }
+    // The refusal comes from the guard, not from a missing grant.
+    await expect(ins(apiClient, `"${schema}".job`, 'continuity.snapshot')).rejects.toThrow(/only be enqueued by the operator command/);
+    // Any other queue is unchanged for the API role (the producers in this file already prove it); the guard is only for ours.
+    const w = new pg.Client({ connectionString: urlFor(wLogin, pw) });
+    await w.connect();
+    try {
+      expect(await sqlState(ins(w, `"${schema}".job`, 'continuity.snapshot'))).toBeUndefined();
+    } finally {
+      await w.end();
+    }
+    expect(await sqlState(ins(admin, `"${schema}".job`, 'continuity.snapshot'))).toBeUndefined();
+    await admin.query(`DELETE FROM "${schema}".job WHERE name = 'continuity.snapshot'`);
+    // The API role cannot remove the guard.
+    expect(await sqlState(apiClient.query(`DROP TRIGGER igaro_guard_continuity_enqueue_trg ON "${schema}".job`))).toBeDefined();
+    expect(await sqlState(apiClient.query(`ALTER TABLE "${schema}".job DISABLE TRIGGER igaro_guard_continuity_enqueue_trg`))).toBeDefined();
+  }, 60000);
+
+  it('re-review H-1: the dead-letter route to continuity.snapshot is closed (API role cannot set it; no dead-letter copy may exist)', async () => {
+    const s = `"${schema}".job`;
+    const sendAs = (c: pg.Client, cols: string, vals: unknown[]) =>
+      c.query(`INSERT INTO ${s} (name, data, ${cols}) VALUES ($1, '{"institutionId":"x"}', ${vals.map((_v, i) => `$${i + 2}`).join(', ')})`, [ACCOUNT_MAIL_QUEUE, ...vals]);
+    // The exact attack: a job in an allowed queue whose dead-letter queue is continuity.snapshot, with attacker data.
+    await expect(sendAs(apiClient, 'dead_letter', ['continuity.snapshot'])).rejects.toThrow(/only be enqueued by the operator command/);
+    expect(await sqlState(sendAs(apiClient, 'dead_letter', ['continuity.snapshot']))).toBe('42501');
+    // Any row claiming to be a dead-letter copy is the supervisor's alone.
+    expect(await sqlState(sendAs(apiClient, 'source_name', [ACCOUNT_MAIL_QUEUE]))).toBe('42501');
+    // The supervisor (worker login) must never be able to write a continuity.snapshot dead-letter copy either.
+    const w = new pg.Client({ connectionString: urlFor(wLogin, pw) });
+    await w.connect();
+    try {
+      await expect(
+        w.query(`INSERT INTO ${s} (name, data, source_name) VALUES ('continuity.snapshot', '{}', $1)`, [ACCOUNT_MAIL_QUEUE]),
+      ).rejects.toThrow(/cannot be dead-letter copies/);
+      // Legitimate supervisor behaviour is unchanged: a dead-letter copy for another queue, and a plain send.
+      expect(await sqlState(w.query(`INSERT INTO ${s} (name, data, source_name) VALUES ($1, '{}', 'other.queue')`, [ACCOUNT_MAIL_QUEUE]))).toBeUndefined();
+    } finally {
+      await w.end();
+    }
+    await admin.query(`DELETE FROM ${s} WHERE source_name IS NOT NULL OR dead_letter = 'continuity.snapshot'`);
+    // A plain API send to its own queue still works (the producer test above proves the full path).
+    expect(await sqlState(sendAs(apiClient, 'priority', [0]))).toBeUndefined();
+    await admin.query(`DELETE FROM ${s} WHERE name = $1 AND data = '{"institutionId":"x"}'::jsonb`, [ACCOUNT_MAIL_QUEUE]);
+  }, 60000);
+
+  it('re-review H-2/M-1: external-mode worker with the igaro_continuity login starts when the guard exists and refuses when it is missing', async () => {
+    const cLogin = `t122_c_${tag}`;
+    await admin.query(`CREATE ROLE "${cLogin}" LOGIN PASSWORD '${pw}' IN ROLE igaro_continuity`);
+    const { headSignerFromEnvelope } = await import('./audit-head.js');
+    const { NoopTimestamper } = await import('./ots.js');
+    const { MemoryWorkerStorage } = await import('./card-storage.js');
+    const { generateSigningKey, parseMasterKey } = await import('@igaro/core');
+    const wrap = randomBytes(32).toString('base64');
+    const hk = generateSigningKey(parseMasterKey(wrap));
+    const pools: pg.Pool[] = [];
+    const start = (over: { schemaMode?: 'external' | 'auto'; requireEnqueueGuard?: boolean } = {}) => {
+      const pool = new pg.Pool({ connectionString: urlFor(cLogin, pw), max: 1 });
+      pools.push(pool);
+      return startWorker({
+        databaseUrl: urlFor(wLogin, pw),
+        schema,
+        schemaMode: over.schemaMode ?? 'external',
+        logger: createLogger('silent'),
+        pollingIntervalSeconds: 0.5,
+        mail: { transport: createTransport({ host: '127.0.0.1', port: smtpPort, secure: false, ignoreTLS: true }), from: 'x@igaro.test', webBaseUrl: 'https://app.igaro.test' },
+        continuity: {
+          pool,
+          signer: headSignerFromEnvelope(hk.encryptedPrivateKey, wrap, hk.kid),
+          timestamper: new NoopTimestamper(),
+          storage: new MemoryWorkerStorage(),
+          ...(over.requireEnqueueGuard !== undefined ? { requireEnqueueGuard: over.requireEnqueueGuard } : {}),
+        },
+      });
+    };
+    try {
+      // The continuity login really has no USAGE on the pgboss schema (the reason a name lookup there would crash).
+      const probe = new pg.Client({ connectionString: urlFor(cLogin, pw) });
+      await probe.connect();
+      expect(await sqlState(probe.query(`SELECT 1 FROM "${schema}".job LIMIT 1`))).toBe('42501');
+      await probe.end();
+
+      const ok = await start();
+      await ok.stop();
+
+      await admin.query(`ALTER TABLE "${schema}".job DISABLE TRIGGER igaro_guard_continuity_enqueue_trg`);
+      await expect(start()).rejects.toThrow(/enqueue guard trigger is missing/);
+      // M-1: with the continuity login configured, the guard is required in any mode (here: auto).
+      await expect(start({ schemaMode: 'auto', requireEnqueueGuard: true })).rejects.toThrow(/enqueue guard trigger is missing/);
+      // Without it, auto mode (development, DRILL only) starts and only logs.
+      await (await start({ schemaMode: 'auto' })).stop();
+      await admin.query(`ALTER TABLE "${schema}".job ENABLE TRIGGER igaro_guard_continuity_enqueue_trg`);
+      // An older guard that does not know the dead-letter rule is refused too.
+      await admin.query(`CREATE OR REPLACE FUNCTION "${schema}".igaro_guard_continuity_enqueue() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RETURN NEW; END $f$`);
+      await expect(start()).rejects.toThrow(/enqueue guard trigger is missing/);
+      await setupPgbossSchema({ ownerUrl: url, schema });
+      await (await start()).stop();
+    } finally {
+      await Promise.all(pools.map((p) => p.end().catch(() => undefined)));
+      await admin.query(`DROP ROLE IF EXISTS "${cLogin}"`);
+    }
+  }, 120000);
+
   it('T-053: setup refuses a schema pre-created by the API role, and one with an API-owned table', async () => {
     const evil = `pgboss_t053_${tag}`;
     await admin.query(`GRANT CREATE ON DATABASE "${new URL(url).pathname.slice(1)}" TO igaro_app`);

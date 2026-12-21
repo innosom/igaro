@@ -17,6 +17,7 @@
   },
   "scripts": {
     "start": "node dist/main.js",
+    "continuity-snapshot": "tsc -p tsconfig.json && node dist/continuity-snapshot-cli.js",
     "pgboss:setup": "tsc -p tsconfig.json && node dist/pgboss-setup-cli.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -37,6 +38,7 @@
   },
   "devDependencies": {
     "@igaro/db": "workspace:^",
+    "@igaro/verify-cli": "workspace:^",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/smtp-server": "^3.5.13",

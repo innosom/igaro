@@ -75,6 +75,13 @@ import {
 } from './erasure-cleanup-job.js';
 import { runErasureCleanup, sweepErasedHolders, type ErasureCleanupDeps } from './erasure-cleanup.js';
 import { sweepImportSources } from './import-source-cleanup.js';
+import {
+  CONTINUITY_SNAPSHOT_QUEUE,
+  CONTINUITY_SNAPSHOT_QUEUE_OPTIONS,
+  ContinuitySnapshotRefusedError,
+  InvalidContinuitySnapshotJobError,
+} from './continuity-snapshot-job.js';
+import { assertContinuityEnqueueGuard, runContinuitySnapshot, type ContinuitySnapshotDeps } from './continuity-snapshot.js';
 import { failImportBatch, HttpImportApi, runImportBatch, type ImportBatchDeps } from './import-batch.js';
 
 export interface WorkerHandle {
@@ -114,6 +121,18 @@ export interface StartWorkerOptions {
    * dedupe. Omitted = no alert email: failures are only logged (as before).
    */
   opsAlert?: { to: string; pool: pg.Pool };
+  /**
+   * continuity.snapshot (T-122, ADR 0075 D8). `pool` should log in as igaro_continuity (CONTINUITY_DATABASE_URL), the only
+   * role the database lets write a FINAL snapshot. Omitted = the job is not registered.
+   */
+  continuity?: Omit<ContinuitySnapshotDeps, 'logger'> & {
+    /**
+     * Refuse to register the job unless the enqueue guard trigger exists on the pg-boss job table (re-review M-1). Always on
+     * in `external` mode. startWorkerFromConfig also sets it whenever CONTINUITY_DATABASE_URL is set, in any mode, because
+     * that login can write a FINAL snapshot. Without it (development, DRILL only) a missing guard is only logged.
+     */
+    requireEnqueueGuard?: boolean;
+  };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -125,6 +144,19 @@ function idField(data: unknown, field: 'institutionId' | 'credentialId' | 'holde
 
 export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandle> {
   const { logger } = opts;
+  if (opts.continuity) {
+    // The API role can insert into the job table: refuse to start the job (and the worker) unless it is blocked from enqueueing
+    // continuity jobs. Checked first, before pg-boss starts, so a refusal leaves nothing running. Catalog reads only, so it
+    // works on the igaro_continuity pool, which has no USAGE on the pgboss schema.
+    const schema = opts.schema ?? 'pgboss';
+    if ((opts.schemaMode ?? 'auto') === 'external' || opts.continuity.requireEnqueueGuard) {
+      await assertContinuityEnqueueGuard(opts.continuity.pool, schema);
+    } else {
+      await assertContinuityEnqueueGuard(opts.continuity.pool, schema).catch(() =>
+        logger.warn('continuity.snapshot enqueue guard missing on the pg-boss job table (run pnpm db:pgboss); DRILL only, fine in development'),
+      );
+    }
+  }
   const boss = new PgBoss({
     connectionString: opts.databaseUrl,
     ...(opts.schema ? { schema: opts.schema } : {}),
@@ -256,6 +288,46 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       }
     });
     logger.info({ queue: AUDIT_DAILY_HEAD_QUEUE }, 'audit head job registered');
+  }
+
+  if (opts.continuity) {
+    const continuityDeps: Omit<ContinuitySnapshotDeps, 'logger'> = {
+      pool: opts.continuity.pool,
+      signer: opts.continuity.signer,
+      timestamper: opts.continuity.timestamper,
+      storage: opts.continuity.storage,
+      ...(opts.continuity.assumeRole ? { assumeRole: opts.continuity.assumeRole } : {}),
+    };
+    const deps: ContinuitySnapshotDeps = { ...continuityDeps, logger };
+    await boss.createQueue(CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS);
+    // One at a time. Ids, outcome, counts and the snapshot SHA-256 are logged: never keys, signatures or file contents.
+    await boss.work(CONTINUITY_SNAPSHOT_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        try {
+          const r = await runContinuitySnapshot(deps, job.data);
+          logger.info({ jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE, outcome: r.outcome, snapshotId: r.snapshotId }, 'continuity snapshot job done');
+        } catch (err) {
+          if (err instanceof InvalidContinuitySnapshotJobError) {
+            logger.error({ jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE }, 'invalid job dropped');
+            continue;
+          }
+          if (err instanceof ContinuitySnapshotRefusedError) {
+            // A retry cannot fix a refusal (second final, wrong login, timestamping off): drop it and tell ops now.
+            logger.error({ jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE, refusal: err.code }, 'continuity snapshot refused, job dropped');
+            await alertFailedJob(CONTINUITY_SNAPSHOT_QUEUE, { ...job, retryCount: job.retryLimit });
+            continue;
+          }
+          // The error class only: database and storage errors can carry hosts or object keys.
+          logger.warn(
+            { jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE, retryCount: job.retryCount, errorClass: err instanceof Error ? err.name : 'UnknownError' },
+            'continuity snapshot job failed, will retry',
+          );
+          await alertFailedJob(CONTINUITY_SNAPSHOT_QUEUE, job);
+          throw err;
+        }
+      }
+    });
+    logger.info({ queue: CONTINUITY_SNAPSHOT_QUEUE }, 'continuity snapshot job registered');
   }
 
   if (opts.cardRender) {
@@ -534,6 +606,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       await opts.holderDelivery?.pool.end();
       await opts.opsAlert?.pool.end();
       await opts.erasureCleanup?.pool.end();
+      await opts.continuity?.pool.end();
       logger.info('worker stopped');
     },
   };
@@ -551,6 +624,9 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
   });
   const ah = config.auditHead;
   if (!ah) logger.warn('AUDIT_HEAD_SIGNING_KEY not set: audit.dailyHead is not registered');
+  if (!config.continuity) logger.warn('AUDIT_HEAD_SIGNING_KEY or S3_* not set: continuity.snapshot is not registered');
+  else if (!config.continuity.databaseUrl) logger.warn('CONTINUITY_DATABASE_URL not set: continuity.snapshot can make DRILL snapshots only (a final one needs the igaro_continuity login)');
+  const timestamper = config.otsCalendars.length > 0 ? new CalendarTimestamper({ calendars: config.otsCalendars }) : new NoopTimestamper();
   const cr = config.cardRender;
   if (!cr) logger.warn('S3_* or CHROME_PATH not set: card.render is not registered');
   const hd = config.holderDelivery;
@@ -610,11 +686,21 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
           auditHead: {
             pool: new pg.Pool({ connectionString: config.databaseUrl, max: 2 }),
             signer: headSignerFromEnvelope(ah.keyEnvelope, ah.wrapKey, ah.kid),
-            timestamper:
-              config.otsCalendars.length > 0
-                ? new CalendarTimestamper({ calendars: config.otsCalendars })
-                : new NoopTimestamper(),
+            timestamper,
             cron: ah.cron,
+            // T-122: the daily run also upgrades pending snapshot proofs, which live in private storage.
+            ...(config.continuity ? { storage: new S3WorkerStorage(config.continuity.s3) } : {}),
+          },
+        }
+      : {}),
+    ...(ah && config.continuity
+      ? {
+          continuity: {
+            pool: new pg.Pool({ connectionString: config.continuity.databaseUrl ?? config.databaseUrl, max: 2 }),
+            signer: headSignerFromEnvelope(ah.keyEnvelope, ah.wrapKey, ah.kid),
+            timestamper,
+            storage: new S3WorkerStorage(config.continuity.s3),
+            requireEnqueueGuard: config.pgbossSchemaMode === 'external' || Boolean(config.continuity.databaseUrl),
           },
         }
       : {}),

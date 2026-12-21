@@ -89,6 +89,13 @@ export interface WorkerConfig {
    * a job failing repeatedly). Unset = alerts are logged only.
    */
   opsAlertEmail: string | undefined;
+  /**
+   * continuity.snapshot and the snapshot proof upgrade in the daily head run (T-122, ADR 0075 D8, ADR 0079). `undefined` = not
+   * registered. Needs the platform head key (AUDIT_HEAD_SIGNING_KEY: the snapshot is signed with it) and private storage (S3_*).
+   * `databaseUrl` is CONTINUITY_DATABASE_URL, the igaro_continuity login: only that role may write a FINAL snapshot row
+   * (ADR 0078 M1). Without it the job runs as the worker login and can make DRILL snapshots only.
+   */
+  continuity: { s3: S3Config; databaseUrl: string | undefined } | undefined;
 }
 
 type Env = Record<string, string | undefined>;
@@ -176,6 +183,7 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
     throw new ConfigError('PGBOSS_SCHEMA must be a simple lower-case identifier');
   }
 
+  const auditHead = parseAuditHead(env, nodeEnv);
   return {
     nodeEnv,
     logLevel: env.LOG_LEVEL ?? 'info',
@@ -191,7 +199,8 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
       pass: env.SMTP_PASS || undefined,
     },
     webBaseUrl: parseWebBaseUrl(env.WEB_BASE_URL || env.PUBLIC_WEB_URL, nodeEnv),
-    auditHead: parseAuditHead(env, nodeEnv),
+    auditHead,
+    continuity: parseContinuity(env, nodeEnv, auditHead),
     otsCalendars: parseOtsCalendars(env, nodeEnv),
     cardRender: parseCardRender(env, nodeEnv),
     holderDelivery: parseHolderDelivery(env, nodeEnv),
@@ -199,6 +208,19 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
     holderBulk: parseInternalApi(env, nodeEnv),
     opsAlertEmail: parseOpsAlertEmail(env),
   };
+}
+
+function parseContinuity(env: Env, nodeEnv: string, auditHead: WorkerConfig['auditHead']): WorkerConfig['continuity'] {
+  const s3 = parseS3(env, nodeEnv);
+  const raw = env.CONTINUITY_DATABASE_URL;
+  if (raw && !auditHead) throw new ConfigError('CONTINUITY_DATABASE_URL needs AUDIT_HEAD_SIGNING_KEY (snapshots are signed with the platform head key)');
+  // Not configured = job not registered (startup warning), like card.render without storage.
+  if (!auditHead || !s3) return undefined;
+  const databaseUrl = raw ? parseDbUrl(raw, 'CONTINUITY_DATABASE_URL', env) : undefined;
+  if (databaseUrl && databaseUrl === (env.WORKER_DATABASE_URL || env.APP_DATABASE_URL)) {
+    throw new ConfigError('CONTINUITY_DATABASE_URL must be the igaro_continuity login, not the worker login');
+  }
+  return { s3, databaseUrl };
 }
 
 export function parseOpsAlertEmail(env: Env): string | undefined {
