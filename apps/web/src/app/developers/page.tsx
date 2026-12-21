@@ -17,8 +17,12 @@ import {
   PAYLOAD_HOLDER_FIELDS,
   RATE_LIMITS_DOC,
   RESULTS_DOC,
+  PLATFORM_KEYS_PATH,
   SCHEMA_VERSION,
   SIGNATURE_PREFIX,
+  SNAPSHOT_CLI_COMMAND,
+  SNAPSHOT_OPTIONS,
+  SNAPSHOT_SCHEMA_VERSION,
   VERIFY_CLI_HREF,
   VERIFY_FIELDS,
   type Row,
@@ -103,6 +107,7 @@ export default async function DevelopersPage() {
               ['keys', 'keys.json'],
               ['limits', 'Rate limits'],
               ['cli', 'Offline CLI'],
+              ['snapshot', 'Final status list'],
             ].map(([id, text]) => (
               <a key={id} href={`#${id}`} className={`${linkClass} inline-flex min-h-11 items-center`}>
                 {text}
@@ -251,8 +256,9 @@ export default async function DevelopersPage() {
             <h3 className="mt-3 text-lg font-bold">Run</h3>
             <Block label="Verify command">{CLI_COMMAND}</Block>
             <p className="mt-2 text-sm">
-              Options: <Code>--keys FILE</Code>, <Code>--keys-url URL</Code>, <Code>--json</Code>, <Code>--now ISO</Code>. It
-              cannot see suspension or revocation: use the verify endpoint for current status.
+              Options: <Code>--keys FILE</Code>, <Code>--keys-url URL</Code>, <Code>--json</Code>, <Code>--now ISO</Code>.
+              Without a status list it cannot see suspension or revocation: use the verify endpoint for current status, or the
+              final status list below.
             </p>
             <h3 className="mt-3 text-lg font-bold">Exit codes</h3>
             <ul aria-label="Exit codes" className="mt-2 space-y-2">
@@ -265,6 +271,53 @@ export default async function DevelopersPage() {
                 </li>
               ))}
             </ul>
+          </Section>
+
+          <Section id="snapshot" title="Final status list (after iGARO)">
+            <p className="mt-2 text-base">
+              When an institution leaves, or iGARO shuts down, one final status list is published per institution. It is a
+              canonical (RFC 8785) JSON file with <Code>schemaVersion</Code> <Code>{SNAPSHOT_SCHEMA_VERSION}</Code>, signed by
+              a platform key, never by an institution. It holds credential numbers, statuses, dates and data hashes, and no
+              personal data. See the{' '}
+              <a className={`${linkClass} inline-flex min-h-11 items-center`} href="/continuity">
+                continuity page
+              </a>{' '}
+              for the plain-English promise.
+            </p>
+            <h3 className="mt-3 text-lg font-bold">Files</h3>
+            <ul className="mt-2 list-disc space-y-2 pl-6 text-base">
+              <li>
+                <Code>igaro-status-SLUG-TIME.json</Code>: the list.
+              </li>
+              <li>
+                <Code>igaro-status-SLUG-TIME.sig.json</Code>: the signature file, with the key id of the platform key.
+              </li>
+              <li>
+                <Code>igaro-status-SLUG-TIME.json.ots</Code>: an OpenTimestamps proof. Check it with the standard{' '}
+                <Code>ots verify</Code> tool; the CLI does not check Bitcoin itself.
+              </li>
+            </ul>
+            <h3 className="mt-3 text-lg font-bold">
+              GET <Code>{PLATFORM_KEYS_PATH}</Code>
+            </h3>
+            <p className="mt-1 text-base" data-platform-keys>
+              At the site root, not under <Code>/api/v1</Code>. The platform&apos;s public signing keys, in the same shape as
+              keys.json: <Code>{'{"keys":[...]}'}</Code> sorted by <Code>kid</Code>, each with the members listed under keys.json
+              above. Never cached. 404 when no key is configured; rate limited per visitor address like keys.json. Save it as{' '}
+              <Code>platform-keys.json</Code>. A copy will be committed to the source repository (folder continuity/) before any final status list is published, so it can be read after iGARO is gone.
+            </p>
+            <h3 className="mt-3 text-lg font-bold">Check with the CLI</h3>
+            <Block label="Status list command">{SNAPSHOT_CLI_COMMAND}</Block>
+            <RowList rows={SNAPSHOT_OPTIONS} label="Status list options" />
+            <p className="mt-2 text-sm">
+              Also <Code>--snapshot-sig FILE</Code> if the signature file is not beside the list. Add <Code>--keys keys.json</Code>{' '}
+              to notice a key marked compromised after the list was made. The tool stops at the first problem; exit codes 6 to
+              8 (listed under Exit codes above) are only used with a status list.
+            </p>
+            <p className="mt-2 text-sm">
+              In <Code>GET /api/v1/verify/:token</Code>, once an institution has left, <Code>institutionLeft</Code> is set and
+              the status shown is its frozen final status.
+            </p>
           </Section>
         </main>
         <footer className="mx-auto w-full max-w-2xl border-t border-line px-4 py-4 text-sm">

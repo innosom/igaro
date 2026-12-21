@@ -11,6 +11,7 @@ import {
   formatDate,
   isPlausibleToken,
   isSafeSlug,
+  leftNoticeText,
   visitorIp,
   warningText,
   type VerifyData,
@@ -71,6 +72,14 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
       {d.erased && (
         <p role="note" data-erased-line className="mt-4 rounded-md border-2 border-igaro-ink bg-white p-3 text-base font-semibold text-igaro-ink">
           {ERASED_LINE}
+        </p>
+      )}
+      {d.institutionLeft && (
+        <p role="note" data-institution-left className="mt-4 rounded-md border-2 border-igaro-ink bg-white p-3 text-base text-igaro-ink">
+          {leftNoticeText(d.institutionLeft)}{' '}
+          <a className="inline-flex min-h-11 items-center font-medium text-blue-900 underline underline-offset-2" href="/continuity">
+            What this means
+          </a>
         </p>
       )}
       {warningText(d.warning) && (
