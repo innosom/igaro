@@ -145,6 +145,7 @@ model Institution {
   auditLogs           AuditLog[]
   auditHeadHashes     AuditHeadHash[]
   auditHeadTimestamps AuditHeadTimestamp[]
+  continuitySnapshots ContinuitySnapshot[]
   importBatches       ImportBatch[]
   designAssets        DesignAsset[]
   holderGroups        HolderGroup[]
@@ -163,7 +164,8 @@ model InstitutionKey {
   algorithm           String    @default("Ed25519")
   publicKey           String    @map("public_key")
   // AES-256-GCM (master key held outside the DB) envelope; never stored or logged in plaintext.
-  encryptedPrivateKey String    @map("encrypted_private_key")
+  // NULL only after the continuity key-destruction procedure (T-121, ADR 0075 D12).
+  encryptedPrivateKey String?   @map("encrypted_private_key")
   status              KeyStatus @default(ACTIVE)
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   retiredAt           DateTime? @map("retired_at") @db.Timestamptz(6)
@@ -470,6 +472,26 @@ model AuditHeadTimestamp {
   @@unique([headId, state])
   @@index([institutionId])
   @@map("audit_head_timestamps")
+}
+
+// Continuity status snapshots (T-121, ADR 0075 D8). Append-only; the partial unique index
+// continuity_snapshots_one_final_key (one final snapshot per institution) exists only in the migration SQL.
+model ContinuitySnapshot {
+  id              String   @id @default(uuid()) @db.Uuid
+  institutionId   String   @map("institution_id") @db.Uuid
+  reason          String
+  final           Boolean
+  asOf            DateTime @map("as_of") @db.Timestamptz(6)
+  snapshotSha256  String   @map("snapshot_sha256")
+  signerKid       String   @map("signer_kid")
+  credentialCount Int      @map("credential_count")
+  storagePrefix   String   @map("storage_prefix")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([institutionId, createdAt])
+  @@map("continuity_snapshots")
 }
 
 model ImportBatch {
