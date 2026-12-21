@@ -275,7 +275,11 @@ describe.skipIf(!url)('init migration (needs Postgres at DATABASE_URL)', () => {
         expect(byName.get(t), t).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true });
       }
       // rate_limit_counters (ADR 0040) is deliberately not tenant data and has no RLS.
-      expect(r.rows.filter((x) => x.relname !== 'rate_limit_counters').length).toBe(TENANT_TABLES.length);
+      // continuity_snapshots (T-121) is tenant data with RLS; continuity.test.ts covers it directly.
+      expect(byName.get('continuity_snapshots')).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true });
+      expect(
+        r.rows.filter((x) => x.relname !== 'rate_limit_counters' && x.relname !== 'continuity_snapshots').length,
+      ).toBe(TENANT_TABLES.length);
     });
   });
 

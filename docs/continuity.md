@@ -140,6 +140,23 @@ There is **only ever one final list per institution**; the system refuses to mak
 Before any final list is published, the data protection impact assessment (`docs/dpia.md`) must cover it; that is a
 requirement for switching this feature on.
 
+### Destroying keys (operator procedure, T-121)
+1. Confirm: the institution's final snapshot exists in `continuity_snapshots`, its `.ots` proof is complete, and every key of
+   the institution is RETIRED (or COMPROMISED). The database refuses the next step otherwise.
+2. `deploy/continuity-snapshot.sh destroy-keys --institution <slug>` (add `--dry-run` first). It runs
+   `igaro_destroy_institution_keys(institution_id)` as the database owner and prints the kids. The function sets
+   `institution_keys.encrypted_private_key` to NULL and nothing else; public key, kid, status and dates stay, so `keys.json`
+   still publishes them. It is not executable by the API, worker or `igaro_continuity` roles, and key material cannot
+   change in any other way (trigger `igaro_guard_institution_key`).
+3. Older database backups still hold the envelope until they are pruned (about 8 weeks); they are useless without
+   `MASTER_KEY`. Write the prune date in the record.
+4. Fill in `docs/templates/key-destruction-record.md`. For a platform shutdown, after every institution is done, also destroy
+   `MASTER_KEY`, `AUDIT_HEAD_SIGNING_KEY`, `AUDIT_HEAD_WRAP_KEY`, `IP_HASH_KEY` and `DELIVERY_PAYLOAD_KEY` in every place
+   (including every backup copy) and publish the record.
+
+`CONTINUITY_KEY_YEARS` (default 10, minimum 5; read by `continuityKeyYears()` in `@igaro/db`) is the number of years the
+promise holds; a smaller value is refused at startup.
+
 ## 4. Checking a credential after iGARO is gone
 
 You need three files: the credential file (`credential.json`, which the holder has or the institution exported), the

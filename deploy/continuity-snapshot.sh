@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Continuity status snapshot and key destruction (T-121, ADR 0075 D8 and D12). Operator tool; run on the server.
+#   deploy/continuity-snapshot.sh snapshot --institution <slug> --reason INSTITUTION_EXIT|PLATFORM_SHUTDOWN|DRILL [--dry-run]
+#   deploy/continuity-snapshot.sh snapshot --all --reason PLATFORM_SHUTDOWN [--dry-run]     (shutdown: stack must be up)
+#   deploy/continuity-snapshot.sh destroy-keys --institution <slug> [--dry-run]
+# snapshot      enqueues the worker job continuity.snapshot through the worker's ops command (built in T-122). It never
+#               reads or prints snapshot contents. A DRILL is not published. Only one FINAL snapshot per institution exists.
+# destroy-keys  sets every private-key envelope of the institution to NULL by calling igaro_destroy_institution_keys()
+#               as the database owner. The database refuses unless the institution's FINAL snapshot row exists and
+#               every key is RETIRED or COMPROMISED. Public keys, kids and dates stay. Prints kids only. Afterwards fill in
+#               docs/templates/key-destruction-record.md (docs/continuity.md, "Destroying keys") and, for platform
+#               shutdown, destroy MASTER_KEY and the other secrets (ADR 0075 D12), which this script cannot do for you.
+# Nothing here prints a secret.
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+[ $# -ge 1 ] || { usage; exit 2; }
+cmd="$1"; shift
+case "$cmd" in -h|--help) usage; exit 0 ;; snapshot|destroy-keys) ;; *) die "unknown command: $cmd (see --help)" ;; esac
+
+slug="" all=0 reason="" dry=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --institution) [ $# -ge 2 ] || die "--institution needs a slug"; slug="$2"; shift 2 ;;
+    --all) all=1; shift ;;
+    --reason) [ $# -ge 2 ] || die "--reason needs a value"; reason="$2"; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option: $1 (see --help)" ;;
+  esac
+done
+
+if [ -n "$slug" ]; then
+  [[ "$slug" =~ ^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$ ]] || die "--institution must be a slug (lowercase letters, digits, hyphens)"
+fi
+
+run() { # print the command; run it unless --dry-run
+  if [ "$dry" = 1 ]; then echo "[dry-run] $*"; else "$@"; fi
+}
+
+case "$cmd" in
+  snapshot)
+    [ -n "$reason" ] || die "--reason is required"
+    case "$reason" in INSTITUTION_EXIT|PLATFORM_SHUTDOWN|DRILL) ;; *) die "--reason must be INSTITUTION_EXIT, PLATFORM_SHUTDOWN or DRILL" ;; esac
+    if [ "$all" = 1 ]; then
+      [ -z "$slug" ] || die "use either --all or --institution, not both"
+      [ "$reason" = "PLATFORM_SHUTDOWN" ] || die "--all is for PLATFORM_SHUTDOWN only"
+      target=(--all)
+    else
+      [ -n "$slug" ] || die "give --institution <slug> or --all"
+      [ "$reason" != "PLATFORM_SHUTDOWN" ] || die "PLATFORM_SHUTDOWN is taken with --all, while every institution is still on the stack"
+      target=(--institution "$slug")
+    fi
+    [ "$dry" = 1 ] || { require_tools; preflight_env; }
+    info "enqueueing continuity.snapshot ($reason)"
+    run dc exec -T worker node apps/worker/dist/continuity-snapshot-cli.js "${target[@]}" --reason "$reason"
+    ;;
+  destroy-keys)
+    [ -n "$slug" ] || die "--institution <slug> is required"
+    [ "$all" = 0 ] || die "destroy-keys works on one institution at a time"
+    [ -z "$reason" ] || die "destroy-keys takes no --reason"
+    if [ "$dry" = 1 ]; then
+      echo "[dry-run] SELECT igaro_destroy_institution_keys((SELECT id FROM institutions WHERE slug = '$slug')) as the database owner"
+      exit 0
+    fi
+    require_tools
+    preflight_env
+    owner="$(get_var POSTGRES_USER)"; owner="${owner:-igaro_owner}"
+    db="$(get_var POSTGRES_DB)"; db="${db:-igaro}"
+    info "destroying private-key envelopes of $slug (refused unless its final snapshot exists)"
+    out="$(dc exec -T postgres psql -v ON_ERROR_STOP=1 -q -tA -U "$owner" -d "$db" -v slug="$slug" <<'SQL'
+SELECT 'destroyed kids: ' || array_to_string(igaro_destroy_institution_keys(i.id), ', ')
+  FROM institutions i WHERE i.slug = :'slug';
+SQL
+)"
+    [ -n "$out" ] || die "no institution with slug $slug: nothing was destroyed"
+    echo "$out"
+    info "done. Now write the key-destruction record and note the backup prune date (docs/continuity.md)."
+    ;;
+esac
