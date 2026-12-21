@@ -37,6 +37,12 @@ or visitors' (hashed) IP addresses. Signing keys are retired when an institution
 When: on written request at any time, and automatically for every institution at shutdown. The export holds personal data,
 so it goes only to the institution's named contact, as the Data Processing Agreement says.
 
+How (operator, T-123, ADR 0080): a platform admin calls `POST /institutions/:id/export`, polls
+`GET /institutions/:id/export/:exportId` until it says READY, then calls `GET .../download` for a 5-minute link and passes the
+file to the named contact. Each request and each download is written to the institution's audit log. The file is kept 7 days and
+then deleted. The worker needs `INTERNAL_API_URL`, `INTERNAL_API_TOKEN` and the `S3_*` settings (the same as the CSV import); the
+queue is `institution.export` (created by `pnpm db:pgboss`).
+
 ## 2. Public keys stay published
 
 Each institution's public keys are at `https://<iGARO address>/i/<institution>/keys.json`. We keep that address answering for
@@ -148,6 +154,11 @@ requirement for switching this feature on.
    `institution_keys.encrypted_private_key` to NULL and nothing else; public key, kid, status and dates stay, so `keys.json`
    still publishes them. It is not executable by the API, worker or `igaro_continuity` roles, and key material cannot
    change in any other way (trigger `igaro_guard_institution_key`).
+   The script then calls the API command `apps/api/dist/keys-destroyed-cli.js` (T-123, ADR 0080), which writes the audit entry
+   `institution.keys_destroyed {kids}` into the institution's audit log; it re-checks the database first and is safe to repeat. If
+   that call fails, fix the cause and run `destroy-keys` again (it then uses `--all-destroyed`).
+   Before an exit, give the snapshot job its least-privilege login: the FINAL snapshot is only written by `igaro_continuity`
+   (`CONTINUITY_DATABASE_URL`, ADR 0078 M1 and ADR 0079); without it only DRILL snapshots work.
 3. Older database backups still hold the envelope until they are pruned (about 8 weeks); they are useless without
    `MASTER_KEY`. Write the prune date in the record.
 4. Fill in `docs/templates/key-destruction-record.md`. For a platform shutdown, after every institution is done, also destroy

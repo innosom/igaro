@@ -292,6 +292,13 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production logs
   (`alert: "ops"` lines in `logs api worker`).
 - The queue schema must be provisioned by the current release before the api or worker start (`pnpm db:pgboss`, which
   `update.sh` runs): the new `ops.alert` queue is created there, and `/ready` reports `queue: fail` on an unprovisioned schema.
+- Continuity (T-123, ADR 0075 and 0080): the platform's public audit-head keys are served at
+  `https://DOMAIN/.well-known/igaro-platform-keys.json` (route it to the API like `/i/*/keys.json`). Their status and dates come
+  from the optional `AUDIT_HEAD_KEYS_META` JSON in the API environment (a key without an entry is ACTIVE); mark a key RETIRED or
+  COMPROMISED there and restart the api. Institution exports are Platform Admin requests (`POST /institutions/:id/export`); the
+  ZIP is stored under `exports/` in the private bucket and the API stops serving it after 7 days. Add a bucket lifecycle rule
+  that deletes `exports/` objects after 8 days as a second guard. After an exit, `destroy-keys` also records
+  `institution.keys_destroyed` in the audit log through `apps/api/dist/keys-destroyed-cli.js`.
 - Certificates renew automatically; keep ports 80 and 443 open. State is in the `caddy_data` volume.
 - Data lives in the volumes `pgdata` and `s3data` (and `caddy_data`). `docker compose down` keeps them; `down -v` **deletes them**.
 - Add a second institution admin or reset the platform admin password through the dashboard, not the seed (the seed never
