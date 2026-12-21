@@ -143,6 +143,9 @@ importers:
       '@igaro/db':
         specifier: workspace:^
         version: link:../../packages/db
+      '@igaro/verify-cli':
+        specifier: workspace:^
+        version: link:../../tools/verify-cli
       '@types/nodemailer':
         specifier: ^8.0.2
         version: 8.0.2

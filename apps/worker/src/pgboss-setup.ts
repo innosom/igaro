@@ -21,6 +21,7 @@ import { HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS } from './holder-d
 import { IMPORT_BATCH_QUEUE, IMPORT_BATCH_QUEUE_OPTIONS } from './import-batch-job.js';
 import { HOLDER_BULK_ISSUE_QUEUE, HOLDER_BULK_NEW_LINKS_QUEUE, HOLDER_BULK_QUEUE_OPTIONS } from './holder-bulk-job.js';
 import { ERASURE_CLEANUP_QUEUE, ERASURE_CLEANUP_QUEUE_OPTIONS } from './erasure-cleanup-job.js';
+import { CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS } from './continuity-snapshot-job.js';
 import { OPS_ALERT_QUEUE, OPS_ALERT_QUEUE_OPTIONS } from './ops-alert-job.js';
 import { DESIGN_ASSET_QUEUE, DESIGN_ASSET_QUEUE_OPTIONS } from './design-asset-job.js';
 import { CARD_PREVIEW_QUEUE, CARD_PREVIEW_QUEUE_OPTIONS, CARD_RERENDER_QUEUE, CARD_RERENDER_QUEUE_OPTIONS } from './card-design-job.js';
@@ -41,6 +42,7 @@ export const PGBOSS_QUEUES: readonly { name: string; options: object }[] = [
   { name: CARD_RERENDER_QUEUE, options: CARD_RERENDER_QUEUE_OPTIONS },
   { name: CARD_PREVIEW_QUEUE, options: CARD_PREVIEW_QUEUE_OPTIONS },
   { name: ERASURE_CLEANUP_QUEUE, options: ERASURE_CLEANUP_QUEUE_OPTIONS },
+  { name: CONTINUITY_SNAPSHOT_QUEUE, options: CONTINUITY_SNAPSHOT_QUEUE_OPTIONS },
 ];
 
 export interface PgbossSetupOptions {
@@ -83,6 +85,42 @@ export function grantSql(schema: string, workerRole: string, apiRole: string): s
     // output, singleton_key or any other column).
     `GRANT INSERT, SELECT (id, start_after) ON ${s}.job TO ${a}`,
     `GRANT EXECUTE ON FUNCTION ${s}.job_now() TO ${a}`,
+  ];
+}
+
+/**
+ * Security review H1 (T-122, ADR 0079): the API role may INSERT into the job table for any queue, so without a guard it could
+ * enqueue a continuity.snapshot job. Only an operator command, which runs as the worker login, may. A BEFORE INSERT row trigger
+ * (cloned to every partition, present and future) refuses the queue unless the connected role is a member of the worker role,
+ * a superuser, or the table owner. The API role owns nothing and cannot alter or drop the trigger or function. Idempotent;
+ * runs as the owner after the grants.
+ */
+export function continuityGuardSql(schema: string, workerRole: string): string[] {
+  const s = q(schema);
+  return [
+    `CREATE OR REPLACE FUNCTION ${s}.igaro_guard_continuity_enqueue() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
+BEGIN
+  -- A dead-letter copy of a continuity.snapshot job would be written by the supervisor (the worker login) and so pass the
+  -- role check: nobody may create a continuity.snapshot row that claims a source queue (re-review H-1).
+  IF NEW.name = 'continuity.snapshot' AND NEW.source_name IS NOT NULL THEN
+    RAISE EXCEPTION 'continuity.snapshot jobs cannot be dead-letter copies' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF (NEW.name = 'continuity.snapshot' OR NEW.dead_letter = 'continuity.snapshot' OR NEW.source_name IS NOT NULL)
+     AND NOT pg_has_role(current_user, '${workerRole}', 'member')
+     AND NOT EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname = current_user AND r.rolsuper)
+     AND current_user::text <> (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
+    -- Not only the queue itself: also a job in another queue that would fail into continuity.snapshot as its dead-letter
+    -- queue, and any row claiming to be a dead-letter copy (only the supervisor writes those).
+    RAISE EXCEPTION 'continuity.snapshot jobs can only be enqueued by the operator command' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END
+$f$`,
+    `REVOKE ALL ON FUNCTION ${s}.igaro_guard_continuity_enqueue() FROM PUBLIC`,
+    `DROP TRIGGER IF EXISTS igaro_guard_continuity_enqueue_trg ON ${s}.job`,
+    `CREATE TRIGGER igaro_guard_continuity_enqueue_trg BEFORE INSERT ON ${s}.job
+       FOR EACH ROW EXECUTE FUNCTION ${s}.igaro_guard_continuity_enqueue()`,
   ];
 }
 
@@ -168,6 +206,7 @@ export async function setupPgbossSchema(opts: PgbossSetupOptions): Promise<void>
     await assertOwnedByMigrator(after, schema, [workerRole]);
     for (const stmt of grantSql(schema, workerRole, apiRole)) await after.query(stmt);
     await after.query(PARTITION_GRANT(schema, apiRole));
+    for (const stmt of continuityGuardSql(schema, workerRole)) await after.query(stmt);
   } finally {
     await after.end();
   }

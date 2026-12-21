@@ -1,0 +1,73 @@
+// `pnpm --filter @igaro/worker continuity-snapshot ...` and `node apps/worker/dist/continuity-snapshot-cli.js ...`
+// (called by deploy/continuity-snapshot.sh). Enqueues continuity.snapshot jobs (T-122, ADR 0075 D8); the running worker makes
+// the snapshots. Reads WORKER_DATABASE_URL (required), PGBOSS_SCHEMA, PGBOSS_SCHEMA_MODE. Prints no URLs, no keys.
+import { PgBoss } from 'pg-boss';
+import pg from 'pg';
+import { CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS } from './continuity-snapshot-job.js';
+import { enqueueSnapshots, parseEnqueueArgs, UsageError, USAGE } from './continuity-snapshot-enqueue.js';
+import { externalSchemaOptions, parsePgbossSchemaMode } from './pgboss-mode.js';
+
+let args;
+try {
+  args = parseEnqueueArgs(process.argv.slice(2));
+} catch (err) {
+  console.error(`continuity-snapshot: ${err instanceof UsageError ? err.message : 'invalid arguments'}\n\n${USAGE}`);
+  process.exit(2);
+}
+
+// Only the worker login: it is the one the job-table guard lets enqueue continuity.snapshot (the API login is refused).
+const url = process.env.WORKER_DATABASE_URL;
+if (!url) {
+  console.error('continuity-snapshot: WORKER_DATABASE_URL (the igaro_worker login) is required');
+  process.exit(1);
+}
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+const schema = process.env.PGBOSS_SCHEMA || 'pgboss';
+if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) {
+  console.error('continuity-snapshot: PGBOSS_SCHEMA must be a simple lower-case identifier');
+  process.exit(1);
+}
+let mode;
+try {
+  mode = parsePgbossSchemaMode(process.env.PGBOSS_SCHEMA_MODE, nodeEnv);
+} catch {
+  console.error('continuity-snapshot: PGBOSS_SCHEMA_MODE must be auto or external');
+  process.exit(1);
+}
+
+const pool = new pg.Pool({ connectionString: url, max: 1 });
+// Producer only: no maintenance, no scheduling (the worker owns those).
+const boss = new PgBoss({
+  connectionString: url,
+  schema,
+  ...externalSchemaOptions(mode),
+  supervise: false,
+  schedule: false,
+  ...(mode === 'external' ? { registerInstance: false } : {}),
+  max: 2,
+});
+boss.on('error', (err: Error & { code?: string }) => console.error(JSON.stringify({ msg: 'pg-boss error', code: err.code })));
+
+let exitCode = 0;
+try {
+  await boss.start();
+  if (mode === 'auto') await boss.createQueue(CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS);
+  const results = await enqueueSnapshots({ pool, sender: boss }, args);
+  for (const r of results) {
+    console.log(`${r.slug}: ${r.outcome}${r.snapshotId ? ` snapshot=${r.snapshotId}` : ''}${r.jobId ? ` job=${r.jobId}` : ''}`);
+    if (r.outcome === 'not_found' || r.outcome === 'refused_final_exists') exitCode = 1;
+  }
+  if (results.length === 0) {
+    console.error('continuity-snapshot: no institutions');
+    exitCode = 1;
+  }
+} catch (err) {
+  // Error text could echo connection details: print the class and code only.
+  const e = err as { name?: string; code?: string };
+  console.error(`continuity-snapshot failed (${e.name ?? 'Error'}${e.code ? ` ${e.code}` : ''})`);
+  exitCode = 1;
+} finally {
+  await boss.stop({ graceful: true, timeout: 5000 }).catch(() => undefined);
+  await pool.end().catch(() => undefined);
+}
+process.exit(exitCode);
