@@ -11,6 +11,7 @@ import { runCardRender, CardRenderNotFoundError, ChromeCardRenderer, type CardRe
 import { cardStorageKeys } from './card-render-job.js';
 import { MemoryWorkerStorage } from './card-storage.js';
 import { findChrome } from './config.js';
+import { TEST_CHROME_TIMEOUT_MS, withLaunchRetry } from './chrome-test-util.js';
 import { createLogger } from './logger.js';
 import { createFontLoader } from './card-fonts.js';
 import { composeCardHtml } from './card-compose.js';
@@ -176,11 +177,12 @@ describe.skipIf(!hasDatabase)('card.render against Postgres', () => {
   });
 
   describe.skipIf(!chrome)('with headless Chrome', () => {
-    const renderer = new ChromeCardRenderer({
+    const renderer = withLaunchRetry(new ChromeCardRenderer({
       executablePath: chrome ?? '/nonexistent',
+      timeoutMs: TEST_CHROME_TIMEOUT_MS,
       // CI containers often lack user namespaces. Only the test's own trusted HTML is loaded, so this is safe here.
       noSandbox: process.env.CHROME_NO_SANDBOX !== 'false',
-    });
+    }));
     const doc = (kind: 'ID_CARD' | 'CERTIFICATE', bleedMm?: number) => {
       const template = cloneTemplate(BUILT_INS.find((b) => b.id === (kind === 'ID_CARD' ? 'id-classic' : 'cert-classic'))!.template);
       return {

@@ -15,6 +15,7 @@ import { createFontLoader } from './card-fonts.js';
 import { MemoryWorkerStorage } from './card-storage.js';
 import { CANVAS_OUTPUT } from './design-asset-render.js';
 import { findChrome } from './config.js';
+import { TEST_CHROME_TIMEOUT_MS, withLaunchRetry } from './chrome-test-util.js';
 import { createLogger } from './logger.js';
 import { decodeQrFromPng } from './test-qr.js';
 import { encodePng, solid } from './test-png.js';
@@ -354,11 +355,12 @@ describe.skipIf(!hasDatabase)('published designs, re-render and previews against
   });
 
   describe.skipIf(!chrome)('with headless Chrome', () => {
-    const renderer = new ChromeCardRenderer({
+    const renderer = withLaunchRetry(new ChromeCardRenderer({
       executablePath: chrome ?? '/nonexistent',
+      timeoutMs: TEST_CHROME_TIMEOUT_MS,
       // CI containers often lack user namespaces; only this test's own trusted documents are loaded.
       noSandbox: process.env.CHROME_NO_SANDBOX !== 'false',
-    });
+    }));
 
     it('re-rendering a card with a published custom design keeps the QR scannable and the token unchanged', async () => {
       const assetId = h.uid();
