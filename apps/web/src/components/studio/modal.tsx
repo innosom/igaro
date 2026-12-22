@@ -70,7 +70,7 @@ export function ConfirmDialog(props: {
         <div id={`${id}-d`} className="mb-4 text-base text-ink">
           {props.children}
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2 [&>button]:min-h-11">
           <button
             ref={cancelRef}
             type="button"

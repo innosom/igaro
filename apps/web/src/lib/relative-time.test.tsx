@@ -28,8 +28,23 @@ describe('formatRelative thresholds', () => {
   });
   it('adds the year for another year, and treats the future and bad input safely', () => {
     expect(formatShortDate('2025-12-06T10:00:00Z', now, utc)).toBe('6 Dec 2025');
-    expect(formatRelative(new Date(now.getTime() + HOUR).toISOString(), now, utc)).toBe('Now');
+    expect(formatRelative(new Date(now.getTime() + 20_000).toISOString(), now, utc)).toBe('Now');
     expect(formatRelative('nope', now, utc)).toBe('Unknown');
+  });
+});
+
+describe('formatRelative future', () => {
+  const ahead = (ms: number) => new Date(now.getTime() + ms).toISOString();
+  it('mirrors the past: minutes, hours, tomorrow, days, then the short date', () => {
+    expect(formatRelative(ahead(5 * MIN), now, utc)).toBe('In 5 minutes');
+    expect(formatRelative(ahead(3 * HOUR), now, utc)).toBe('In 3 hours');
+    expect(formatRelative(ahead(30 * HOUR), now, utc)).toBe('Tomorrow');
+    expect(formatRelative(ahead(3 * DAY), now, utc)).toBe('In 3 days');
+    expect(formatRelative(ahead(7 * DAY), now, utc)).toBe('In 7 days');
+    expect(formatRelative(ahead(30 * DAY), now, utc)).toMatch(/^\d+ \w{3}( \d{4})?$/);
+  });
+  it('keeps the exact time for the title', () => {
+    expect(formatExact(ahead(7 * DAY), utc)).toMatch(/\d{2}:\d{2}/);
   });
 });
 

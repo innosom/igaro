@@ -114,7 +114,7 @@ export function InstitutionDetailView() {
       <KeyCard keys={data.keys} activeKid={data.activeKid} />
       <HistoryCard detail={data} />
       <ExportCard institutionId={data.id} name={data.name} />
-      <div className="mb-6 flex flex-wrap gap-3">
+      <div className="mb-6 flex flex-wrap gap-3 [&>button]:min-h-11">
         <Btn
           kind="secondary"
           onClick={() => {
