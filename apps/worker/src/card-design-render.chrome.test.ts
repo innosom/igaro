@@ -7,6 +7,7 @@ import { BUILT_INS, cloneTemplate, type CardTheme, type Template } from '@igaro/
 import { composeCardHtml } from './card-compose.js';
 import type { DesignImages } from './card-design-html.js';
 import { findChrome } from './config.js';
+import { TEST_CHROME_TIMEOUT_MS, withLaunchRetry } from './chrome-test-util.js';
 import { ChromeCardRenderer } from './card-render.js';
 import { createFontLoader } from './card-fonts.js';
 import { decodePng } from './design-asset-image.js';
@@ -48,8 +49,8 @@ const NO_IMAGES: DesignImages = { logo: null, logoDark: null, photo, frontBg: nu
 
 describe.skipIf(!chrome)('card renderer with headless Chrome', () => {
   // CI containers often lack user namespaces; only this test's own trusted HTML is loaded, so this is safe here.
-  const opts = { executablePath: chrome ?? '/nonexistent', noSandbox: process.env.CHROME_NO_SANDBOX !== 'false' };
-  const renderer = new ChromeCardRenderer(opts);
+  const opts = { executablePath: chrome ?? '/nonexistent', noSandbox: process.env.CHROME_NO_SANDBOX !== 'false', timeoutMs: TEST_CHROME_TIMEOUT_MS };
+  const renderer = withLaunchRetry(new ChromeCardRenderer(opts));
   const rasteriser = new ChromeDesignAssetRenderer(opts);
 
   const draw = async (template: Template, over: { images?: DesignImages; bleedMm?: number; data?: Partial<typeof data> } = {}) => {
