@@ -8,6 +8,7 @@ import type { InstitutionAdmin, InstitutionDetail } from '@/lib/platform';
 import { Btn, Loading, useLoad } from '@/components/dash';
 import { Alert, linkClass } from '@/components/ui';
 import { ReactivateDialog, RenameDialog, SuspendDialog } from '../../status-dialogs';
+import { ExportCard } from './export-card';
 import { AdminsCard, HistoryCard, KeyCard, Toast, TitleRow } from './detail-parts';
 
 export function InstitutionDetailView() {
@@ -112,6 +113,7 @@ export function InstitutionDetailView() {
       <AdminsCard admins={data.admins} busyId={resendBusy} onResend={(a) => void resend(a)} />
       <KeyCard keys={data.keys} activeKid={data.activeKid} />
       <HistoryCard detail={data} />
+      <ExportCard institutionId={data.id} name={data.name} />
       <div className="mb-6 flex flex-wrap gap-3">
         <Btn
           kind="secondary"

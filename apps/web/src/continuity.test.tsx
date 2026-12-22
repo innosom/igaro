@@ -103,9 +103,14 @@ describe('/continuity at 375 px', () => {
   it('has no table, no fixed widths, wrapping code, 44 px links and a bounded column', async () => {
     const html = await render();
     expect(html).not.toContain('<table');
-    expect(html).not.toMatch(/\bw-\[\d+px\]|\bmin-w-\[|\boverflow-x-scroll|whitespace-nowrap|whitespace-pre(?!-wrap)/);
+    expect(html).not.toMatch(/\bw-\[\d+px\]|\bmin-w-\[|\boverflow-x-scroll|whitespace-nowrap/);
     expect(html).toContain('max-w-2xl');
-    expect(html).toContain('whitespace-pre-wrap break-all');
+    // T-127: the command scrolls sideways inside its own box and never breaks inside a word.
+    const pre = html.match(/<pre [^>]*>/)?.[0] ?? '';
+    expect(pre).toContain('overflow-x-auto');
+    expect(pre).toContain('max-w-full');
+    expect(pre).toMatch(/\bwhitespace-pre\b/);
+    expect(pre).not.toMatch(/break-all|break-words|whitespace-pre-wrap/);
     expect(html).toContain('break-words');
     const anchors = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]);
     expect(anchors.length).toBeGreaterThan(6);

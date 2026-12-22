@@ -74,7 +74,7 @@ export default async function ContinuityPage() {
             <pre
               aria-label="Check command"
               tabIndex={0}
-              className="mt-2 whitespace-pre-wrap break-all rounded-lg border border-line bg-panel p-3 font-mono text-sm text-ink"
+              className="mt-2 max-w-full overflow-x-auto whitespace-pre rounded-lg border border-line bg-panel p-3 font-mono text-sm text-ink"
             >
               {CHECK_COMMAND}
             </pre>
@@ -108,7 +108,7 @@ export default async function ContinuityPage() {
                 </a>
               </li>
               <li>
-                <a className={link} href="/developers#cli">
+                <a className={link} href="/developers#snapshot">
                   For developers: options and exit codes
                 </a>
               </li>
