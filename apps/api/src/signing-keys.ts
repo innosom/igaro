@@ -12,7 +12,7 @@ import type { Db, TenantSession } from './db.js';
 import { appendAudit } from './audit.js';
 import { verifyPassword } from './auth.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
-import { assertInstitutionActive } from './institution-guard.js';
+import { assertInstitutionActive, assertInstitutionNotLeft, institutionLeft } from './institution-guard.js';
 import { PgRateLimiter } from './rate-limit.js';
 
 const MAX_REASON = 500;
@@ -157,6 +157,14 @@ export class SigningKeyService {
     await this.authorise(session, password);
     return this.db.withTenant(session, async (c) => {
       await this.lockInstitution(c);
+      // M1 (ADR 0081): after exit (FINAL snapshot) or once any key's private material is destroyed this must never run: it would
+      // create a new ACTIVE key (with a master key that may be gone) for an institution that has left. Checked under the same
+      // row lock as rotate, so it cannot race the exit. Not even an idempotent repeat answers: the institution is frozen.
+      await assertInstitutionNotLeft(c);
+      const destroyed = await c.query(
+        `SELECT 1 FROM institution_keys WHERE institution_id = app_institution_id() AND encrypted_private_key IS NULL LIMIT 1`,
+      );
+      if (destroyed.rowCount) throw institutionLeft();
       const cur = await c.query<KeyRow>(
         `SELECT ${COLS} FROM institution_keys
           WHERE institution_id = app_institution_id() AND kid = $1 FOR UPDATE`,

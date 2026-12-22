@@ -38,7 +38,7 @@ When: on written request at any time, and automatically for every institution at
 so it goes only to the institution's named contact, as the Data Processing Agreement says.
 
 How (operator, T-123, ADR 0080): a platform admin calls `POST /institutions/:id/export`, polls
-`GET /institutions/:id/export/:exportId` until it says READY, then calls `GET .../download` for a 5-minute link and passes the
+`GET /institutions/:id/export/:exportId` until it says READY, then calls `POST .../download` (a POST because it writes the audit entry) for a 5-minute link and passes the
 file to the named contact. Each request and each download is written to the institution's audit log. The file is kept 7 days and
 then deleted. The worker needs `INTERNAL_API_URL`, `INTERNAL_API_TOKEN` and the `S3_*` settings (the same as the CSV import); the
 queue is `institution.export` (created by `pnpm db:pgboss`).
@@ -149,7 +149,10 @@ requirement for switching this feature on.
 ### Destroying keys (operator procedure, T-121)
 1. Confirm: the institution's final snapshot exists in `continuity_snapshots`, its `.ots` proof is complete, and every key of
    the institution is RETIRED (or COMPROMISED). The database refuses the next step otherwise.
-2. `deploy/continuity-snapshot.sh destroy-keys --institution <slug>` (add `--dry-run` first). It runs
+2. `deploy/continuity-snapshot.sh destroy-keys --institution <slug>` (add `--dry-run` first). It first retires the institution's
+   ACTIVE signing key with `keys-destroyed-cli.js --retire-active` (T-126, ADR 0081: needs the final snapshot, writes
+   `institution.keys_retired_at_exit {kids}`, repeat writes nothing), so the institution ends with no ACTIVE key. Do not use
+   "mark compromised" for this: after exit the API refuses it (409). Then it runs
    `igaro_destroy_institution_keys(institution_id)` as the database owner and prints the kids. The function sets
    `institution_keys.encrypted_private_key` to NULL and nothing else; public key, kid, status and dates stay, so `keys.json`
    still publishes them. It is not executable by the API, worker or `igaro_continuity` roles, and key material cannot

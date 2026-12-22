@@ -2,7 +2,7 @@
 //
 //   POST /institutions/:id/export                        202 {exportId, status: QUEUED, queued}
 //   GET  /institutions/:id/export/:exportId              {status: QUEUED|READY|FAILED|EXPIRED, ...}
-//   GET  /institutions/:id/export/:exportId/download     {url, fileName, expiresInSeconds} (short-lived signed URL)
+//   POST /institutions/:id/export/:exportId/download     {url, fileName, expiresInSeconds} (short-lived signed URL)
 //   POST /internal/export/start | /internal/export/page  service-authenticated (shared secret + peer CIDR), used by the worker
 //
 // The request writes the audit entry `institution.export_requested {exportId}` in the institution's chain (same transaction)
@@ -351,6 +351,7 @@ export class InstitutionExportService {
 
   async internalStart(scope: TenantSession, exportId: string): Promise<Record<string, unknown>> {
     return this.db.withTenant(scope, async (c) => {
+      await c.query(`SELECT set_config('statement_timeout', $1, true)`, [String(INTERNAL_EXPORT_STATEMENT_MS)]);
       await this.assertRequested(c, scope.institutionId, exportId);
       const inst = (
         await c.query<{ id: string; slug: string; name: string }>(
@@ -374,6 +375,7 @@ export class InstitutionExportService {
   async internalPage(scope: TenantSession, exportId: string, section: ExportSection, after: string | null, limit: number): Promise<{ rows: Record<string, unknown>[]; next: string | null }> {
     const def = SECTIONS[section];
     return this.db.withTenant(scope, async (c) => {
+      await c.query(`SELECT set_config('statement_timeout', $1, true)`, [String(INTERNAL_EXPORT_STATEMENT_MS)]);
       await this.assertRequested(c, scope.institutionId, exportId);
       const slug = (await c.query<{ slug: string }>(`SELECT slug FROM institutions WHERE id = app_institution_id()`)).rows[0]?.slug;
       if (!slug) throw new NotFoundError();
@@ -387,6 +389,24 @@ export class InstitutionExportService {
 }
 
 const bad = (code: string, message: string) => new AppError(400, code, message);
+
+/** Ids are stored and keyed in lower case (randomUUID, storage keys, audit target ids); isUuid accepts any case. */
+const lower = (v: string): string => (typeof v === 'string' ? v.toLowerCase() : v);
+
+/** Server-side statement limit and a wall-clock limit for the worker's routes (ADR 0081). */
+export const INTERNAL_EXPORT_STATEMENT_MS = 20_000;
+export const INTERNAL_EXPORT_ROUTE_MS = 30_000;
+export async function withRouteTimeout<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, rej) => {
+    timer = setTimeout(() => rej(new AppError(503, 'EXPORT_TIMEOUT', 'Export read timed out')), ms);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function bodyObject(body: unknown, allowed: string[]): Record<string, unknown> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad('BAD_REQUEST', 'Invalid request');
@@ -403,7 +423,7 @@ export function registerInstitutionExport(app: FastifyInstance, svc: Institution
     noStore(reply);
     if (req.body !== undefined && req.body !== null && Object.keys(bodyObject(req.body, [])).length > 0) throw bad('BAD_REQUEST', 'Invalid request');
     const scope = platformScope(req);
-    const { id } = req.params as { id: string };
+    const id = lower((req.params as { id: string }).id);
     const out = await svc.request(scope, id, req.ip);
     log.info({ event: 'institution.export_requested', actorId: scope.userId, institutionId: id, exportId: out.exportId, queued: out.queued }, 'institution export requested');
     return reply.status(202).send(out);
@@ -411,15 +431,20 @@ export function registerInstitutionExport(app: FastifyInstance, svc: Institution
 
   app.get('/institutions/:id/export/:exportId', pa, async (req, reply) => {
     noStore(reply);
-    const { id, exportId } = req.params as { id: string; exportId: string };
-    return svc.status(platformScope(req), id, exportId);
+    const p = req.params as { id: string; exportId: string };
+    return svc.status(platformScope(req), lower(p.id), lower(p.exportId));
   });
 
-  app.get('/institutions/:id/export/:exportId/download', pa, async (req, reply) => {
+  // POST, not GET (ADR 0081): it writes the audit entry, and a GET with a side effect can be fired by a prefetch or a link.
+  // A plain GET on this path is 404 (no route) and writes nothing.
+  app.post('/institutions/:id/export/:exportId/download', pa, async (req, reply) => {
     noStore(reply);
     void reply.header('Referrer-Policy', 'no-referrer');
+    if (req.body !== undefined && req.body !== null && Object.keys(bodyObject(req.body, [])).length > 0) throw bad('BAD_REQUEST', 'Invalid request');
     const scope = platformScope(req);
-    const { id, exportId } = req.params as { id: string; exportId: string };
+    const p = req.params as { id: string; exportId: string };
+    const id = lower(p.id);
+    const exportId = lower(p.exportId);
     const out = await svc.download(scope, id, exportId, req.ip);
     log.info({ event: 'institution.export_downloaded', actorId: scope.userId, institutionId: id, exportId }, 'institution export download link issued');
     return out;
@@ -437,8 +462,8 @@ export function registerInternalExport(app: FastifyInstance, svc: InstitutionExp
   const scopeOf = (b: Record<string, unknown>): { scope: TenantSession; exportId: string } => {
     if (!isUuid(b.institutionId) || !isUuid(b.exportId)) throw new NotFoundError();
     return {
-      scope: { kind: 'tenant', userId: '00000000-0000-4000-8000-000000000000', institutionId: b.institutionId },
-      exportId: b.exportId,
+      scope: { kind: 'tenant', userId: '00000000-0000-4000-8000-000000000000', institutionId: lower(b.institutionId) },
+      exportId: lower(b.exportId),
     };
   };
   void app.register(async (sub) => {
@@ -447,7 +472,7 @@ export function registerInternalExport(app: FastifyInstance, svc: InstitutionExp
     sub.post('/internal/export/start', async (req, reply) => {
       void reply.header('Cache-Control', 'no-store');
       const { scope, exportId } = scopeOf(bodyObject(req.body, ['institutionId', 'exportId']));
-      return svc.internalStart(scope, exportId);
+      return withRouteTimeout(INTERNAL_EXPORT_ROUTE_MS, svc.internalStart(scope, exportId));
     });
 
     sub.post('/internal/export/page', async (req, reply) => {
@@ -467,7 +492,7 @@ export function registerInternalExport(app: FastifyInstance, svc: InstitutionExp
         if (typeof b.limit !== 'number' || !Number.isInteger(b.limit) || b.limit < 1 || b.limit > EXPORT_PAGE_MAX) throw bad('INVALID_LIMIT', 'Invalid limit');
         limit = b.limit;
       }
-      return svc.internalPage(scope, exportId, sec, after, limit);
+      return withRouteTimeout(INTERNAL_EXPORT_ROUTE_MS, svc.internalPage(scope, exportId, sec, after, limit));
     });
   });
 }

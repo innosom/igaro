@@ -260,7 +260,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           });
         }
         registerCardEndpoints(api, { db: opts.db, storage: opts.storage, log: app.log, opsAlerts: opts.opsAlerts });
-        registerCredentialQueries(api, new CredentialQueryService(opts.db, opts.config.auditHeadPublicKeys ?? {}));
+        registerCredentialQueries(api, new CredentialQueryService(opts.db, opts.config.auditHeadPublicKeys ?? {}, opts.config.auditHeadKeyMeta ?? {}));
         registerOverview(api, {
           svc: new OverviewService(opts.db, { cacheMs: opts.overviewCacheMs, hashIp: (ip) => hashIp(ip, ipHashKey) }),
           log: app.log,

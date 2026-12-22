@@ -7,6 +7,7 @@ import type { Logger } from 'pino';
 import { MemoryWorkerStorage } from './card-storage.js';
 import {
   buildInstitutionExport,
+  EXPORT_MAX_BYTES,
   ExportApiError,
   failInstitutionExport,
   purgeExpiredExports,
@@ -183,6 +184,14 @@ describe('buildInstitutionExport', () => {
       const f = fake({}, { finalSnapshot: bad });
       await expect(buildInstitutionExport(deps(f, storage), job, new Date())).rejects.toMatchObject({ code: 'EXPORT_INVALID_DATA' });
     }
+  });
+
+  it('the memory cap is 256 MiB and rows read count against it before any file is built (ADR 0081)', async () => {
+    expect(EXPORT_MAX_BYTES).toBe(256 * 1024 * 1024);
+    // Rows alone larger than the cap are refused at the read, as a permanent refusal (no retry), before any file is built.
+    const f = fake({ auditLog: [{ seq: '1', actorId: null, action: 'x'.repeat(5000), targetType: null, targetId: null, metadata: {}, createdAt: 't', prevHash: 'p', entryHash: 'e' }] });
+    const storage = new MemoryWorkerStorage();
+    await expect(buildInstitutionExport(deps(f, storage, { maxBytes: 3000 }), job, new Date())).rejects.toMatchObject({ code: 'EXPORT_TOO_LARGE' });
   });
 
   it('refuses an export above the size cap', async () => {

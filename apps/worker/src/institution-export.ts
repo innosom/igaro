@@ -22,12 +22,16 @@ import {
   type ExportStatusFile,
   type InstitutionExportJob,
 } from './institution-export-job.js';
-import { writeZip, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES, type ZipFileInput } from './zip-writer.js';
+import { writeZip, ZIP_MAX_ENTRIES, type ZipFileInput } from './zip-writer.js';
 
 export const EXPORT_SCHEMA_VERSION = 'igaro.institution-export.v1';
 export const EXPORT_PAGE_SIZE = 500;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const MAX_SNAPSHOT_FILE_BYTES = 512 * 1024 * 1024;
+/**
+ * Memory cap (ADR 0081). Rows read and files added both count (rows are held while the file is built, so the count is a
+ * deliberately pessimistic estimate of peak memory); the job refuses with EXPORT_TOO_LARGE as soon as it is passed.
+ */
+export const EXPORT_MAX_BYTES = 256 * 1024 * 1024;
 const MAX_PAGES = 100_000;
 
 export type ExportSection = 'holders' | 'credentials' | 'credentialEvents' | 'auditLog' | 'auditHeads' | 'credentialTypes' | 'keys';
@@ -109,7 +113,7 @@ export interface InstitutionExportDeps {
   storage: WorkerObjectStorage;
   logger: Logger;
   now?: () => Date;
-  /** Largest ZIP built (default 1 GiB). Tests lower it. */
+  /** Largest export built, by the budget above (default EXPORT_MAX_BYTES = 256 MiB). Tests lower it. */
   maxBytes?: number;
 }
 
@@ -129,12 +133,22 @@ function pick(row: Record<string, unknown>, keys: readonly string[]): Record<str
 
 const jsonl = (rows: readonly object[]): Buffer => Buffer.from(rows.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8');
 
-async function collect(deps: InstitutionExportDeps, job: InstitutionExportJob, section: ExportSection): Promise<Record<string, unknown>[]> {
+interface Budget {
+  used: number;
+  readonly max: number;
+}
+function spend(b: Budget, bytes: number): void {
+  b.used += bytes;
+  if (b.used > b.max) throw new ExportRefusedError('EXPORT_TOO_LARGE');
+}
+
+async function collect(deps: InstitutionExportDeps, job: InstitutionExportJob, section: ExportSection, budget: Budget): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const res: ExportPageResponse = await deps.api.page(job, section, after, EXPORT_PAGE_SIZE);
     if (!Array.isArray(res.rows)) throw new ExportRefusedError('EXPORT_INVALID_DATA');
+    spend(budget, Buffer.byteLength(JSON.stringify(res.rows), 'utf8'));
     out.push(...res.rows);
     if (res.next === null || res.next === undefined) return out;
     if (typeof res.next !== 'string' || res.next === after) throw new ExportRefusedError('EXPORT_INVALID_DATA');
@@ -165,7 +179,8 @@ export async function buildInstitutionExport(
   job: InstitutionExportJob,
   generatedAt: Date,
 ): Promise<{ zip: Buffer; fileName: string; counts: Record<string, number> }> {
-  const maxBytes = deps.maxBytes ?? ZIP_MAX_BYTES;
+  const maxBytes = deps.maxBytes ?? EXPORT_MAX_BYTES;
+  const budget: Budget = { used: 0, max: maxBytes };
   const start = await deps.api.start(job);
   const inst = start.institution;
   if (!inst || inst.id !== job.institutionId || typeof inst.slug !== 'string' || typeof inst.name !== 'string') {
@@ -176,12 +191,13 @@ export async function buildInstitutionExport(
   const add = (path: string, data: Buffer, store = false): void => {
     total += data.length;
     if (files.length + 2 > ZIP_MAX_ENTRIES || total > maxBytes) throw new ExportRefusedError('EXPORT_TOO_LARGE');
+    spend(budget, data.length);
     files.push({ path, data, ...(store ? { store: true } : {}) });
   };
   const counts: Record<string, number> = {};
 
   // holders and photos
-  const holderRows = await collect(deps, job, 'holders');
+  const holderRows = await collect(deps, job, 'holders', budget);
   const holderLines: Record<string, unknown>[] = [];
   let photos = 0;
   let photosMissing = 0;
@@ -212,30 +228,30 @@ export async function buildInstitutionExport(
   counts.photos = photos;
   counts.photosMissing = photosMissing;
 
-  const creds = (await collect(deps, job, 'credentials')).map((r) => {
+  const creds = (await collect(deps, job, 'credentials', budget)).map((r) => {
     const cj = typeof r.credentialJson === 'object' && r.credentialJson !== null ? (r.credentialJson as Record<string, unknown>) : {};
     return { ...pick(r, CREDENTIAL_FIELDS), credentialJson: pick(cj, CREDENTIAL_JSON_FIELDS) };
   });
   add('credentials.jsonl', jsonl(creds));
   counts.credentials = creds.length;
 
-  const events = (await collect(deps, job, 'credentialEvents')).map((r) => pick(r, EVENT_FIELDS));
+  const events = (await collect(deps, job, 'credentialEvents', budget)).map((r) => pick(r, EVENT_FIELDS));
   add('credential-events.jsonl', jsonl(events));
   counts.credentialEvents = events.length;
 
-  const audit = (await collect(deps, job, 'auditLog')).map((r) => pick(r, AUDIT_FIELDS));
+  const audit = (await collect(deps, job, 'auditLog', budget)).map((r) => pick(r, AUDIT_FIELDS));
   add('audit-log.jsonl', jsonl(audit));
   counts.auditEntries = audit.length;
 
-  const heads = (await collect(deps, job, 'auditHeads')).map((r) => pick(r, HEAD_FIELDS));
+  const heads = (await collect(deps, job, 'auditHeads', budget)).map((r) => pick(r, HEAD_FIELDS));
   add('audit-heads.jsonl', jsonl(heads));
   counts.auditHeads = heads.length;
 
-  const types = (await collect(deps, job, 'credentialTypes')).map((r) => pick(r, TYPE_FIELDS));
+  const types = (await collect(deps, job, 'credentialTypes', budget)).map((r) => pick(r, TYPE_FIELDS));
   add('credential-types.json', Buffer.from(JSON.stringify(types, null, 2) + '\n', 'utf8'));
   counts.credentialTypes = types.length;
 
-  const keys = (await collect(deps, job, 'keys')).map((r) => pick(r, KEY_FIELDS));
+  const keys = (await collect(deps, job, 'keys', budget)).map((r) => pick(r, KEY_FIELDS));
   add('keys.json', Buffer.from(JSON.stringify({ keys }, null, 2) + '\n', 'utf8'));
   counts.keys = keys.length;
 
@@ -250,7 +266,10 @@ export async function buildInstitutionExport(
     for (const key of await deps.storage.list(prefix)) {
       const name = key.slice(prefix.length);
       if (!key.startsWith(prefix) || !/^igaro-status-[a-z0-9-]+-\d{8}T\d{6}Z\.(json|sig\.json|json\.ots)$/.test(name)) continue;
-      const bytes = await deps.storage.get(key, MAX_SNAPSHOT_FILE_BYTES);
+      // A file larger than what is left of the budget is a permanent refusal, not a transient storage error to retry.
+      const bytes = await deps.storage.get(key, Math.max(1, maxBytes - budget.used)).catch((e: unknown) => {
+        throw e instanceof Error && e.message === 'object too large' ? new ExportRefusedError('EXPORT_TOO_LARGE') : e;
+      });
       if (!bytes) throw new ExportRefusedError('EXPORT_INVALID_DATA');
       // The register row names the snapshot's SHA-256: a different file under that prefix is refused, not exported.
       if (name.endsWith('.json') && !name.endsWith('.sig.json') && sha256(bytes) !== snap.snapshotSha256) throw new ExportRefusedError('EXPORT_INVALID_DATA');
