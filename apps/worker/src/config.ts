@@ -297,7 +297,7 @@ function parseHolderDelivery(env: Env, nodeEnv: string): WorkerConfig['holderDel
   return { key };
 }
 
-function parseS3(env: Env, nodeEnv: string): S3Config | undefined {
+export function parseS3(env: Env, nodeEnv: string): S3Config | undefined {
   const { S3_BUCKET: bucket, S3_ACCESS_KEY: accessKey, S3_SECRET_KEY: secretKey } = env;
   if (!bucket && !accessKey && !secretKey) return undefined;
   if (!bucket || !accessKey || !secretKey) {
@@ -383,7 +383,7 @@ function parseOtsCalendars(env: Env, nodeEnv: string): string[] {
   }
 }
 
-function parseAuditHead(env: Env, nodeEnv: string): WorkerConfig['auditHead'] {
+export function parseAuditHead(env: Env, nodeEnv: string): WorkerConfig['auditHead'] {
   const keyEnvelope = env.AUDIT_HEAD_SIGNING_KEY;
   if (!keyEnvelope) {
     if (nodeEnv === 'production') throw new ConfigError('AUDIT_HEAD_SIGNING_KEY is required in production');
