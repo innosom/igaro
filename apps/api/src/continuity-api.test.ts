@@ -24,7 +24,7 @@ import { csrfTokenFor, hashPassword } from './auth.js';
 import { parseAuditHeadKeyMeta } from './config.js';
 import { Db } from './db.js';
 import { INTERNAL_EXPORT_ROUTE_MS, INTERNAL_EXPORT_STATEMENT_MS, withRouteTimeout } from './institution-export.js';
-import { KeysDestroyedRefusedError, parseKids, recordKeysDestroyed, retireKeysAtExit } from './keys-destroyed.js';
+import { KeysDestroyedRefusedError, markCompromisedAfterExit, parseKids, recordKeysDestroyed, retireKeysAtExit } from './keys-destroyed.js';
 import { MemoryInstitutionExportQueue } from './notifications.js';
 import { platformKeyEntries } from './public-lookups.js';
 import { MemoryObjectStorage } from './storage.js';
@@ -965,6 +965,136 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
         payload: JSON.stringify({ institutionId: INST_G, exportId, section: 'auditLog', after: null, limit: 10 }),
       });
       expect(r.statusCode).toBe(200);
+    });
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------
+  describe('T-131: mark a RETIRED key COMPROMISED after exit (ADR 0085 decision 2)', () => {
+    const INST_K = 'abababab-abab-4bab-8bab-abababababab';
+    const INST_L = 'bcbcbcbc-bcbc-4cbc-8cbc-bcbcbcbcbcbc'; // another institution: its kid must be KEY_NOT_FOUND for K
+    const U_K = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+    const REASON = 'reason-sentinel-5521 backup copy found';
+    let k: Client;
+    let kid1 = '';
+    let kid2 = '';
+    let kidL = '';
+    let cred1: Issued;
+    let cred2: Issued;
+
+    const keys = async (inst: string) =>
+      (await ownerQuery(`SELECT kid, status::text AS status, retired_at, (encrypted_private_key IS NULL) AS destroyed FROM institution_keys WHERE institution_id = $1 ORDER BY kid`, [inst])).rows as {
+        kid: string;
+        status: string;
+        retired_at: Date | null;
+        destroyed: boolean;
+      }[];
+    const entries = async () => (await auditActions(INST_K)).filter((e) => e.action === 'key.compromised_after_exit');
+    const input = (over: Partial<{ slug: string; kid: string; reason: string; incident: string }> = {}) => ({ slug: 'inst-k', kid: kid1, reason: REASON, incident: 'INC-2026-001', ...over });
+
+    beforeAll(async () => {
+      await ownerQuery(`INSERT INTO institutions (id, name, slug, updated_at) VALUES ($1,'Inst k','inst-k',now()), ($2,'Inst l','inst-l',now())`, [INST_K, INST_L]);
+      const k1 = generateSigningKey(master);
+      const kl = generateSigningKey(master);
+      kid1 = k1.kid;
+      kidL = kl.kid;
+      for (const [inst, key] of [[INST_K, k1], [INST_L, kl]] as const) {
+        await ownerQuery(
+          `INSERT INTO institution_keys (id, institution_id, kid, algorithm, public_key, encrypted_private_key, status) VALUES (gen_random_uuid(), $1, $2, 'Ed25519', $3, $4, 'ACTIVE')`,
+          [inst, key.kid, key.publicKey, key.encryptedPrivateKey],
+        );
+      }
+      await ownerQuery(
+        `INSERT INTO credential_types (id, institution_id, code, name, kind, attribute_schema, validity_days, updated_at)
+         VALUES (gen_random_uuid(), $1, 'STUDENT_ID', 'Student ID', 'ID_CARD', $2::jsonb, 365, now())`,
+        [INST_K, JSON.stringify([{ key: 'program', label: 'Programme', type: 'string', required: true }])],
+      );
+      await ownerQuery(
+        `INSERT INTO users (id, institution_id, email, name, password_hash, role, status, updated_at) VALUES ($1,$2,'k@example.test','Name',$3,'INSTITUTION_ADMIN','ACTIVE',now())`,
+        [U_K, INST_K, await hashPassword(PW)],
+      );
+      k = await loginAs('k@example.test');
+      cred1 = await issue(k, await mkHolder(INST_K, 'Key One Holder'));
+      expect((await call(k, 'POST', '/institution/keys/rotate', { password: PW })).statusCode).toBe(201);
+      cred2 = await issue(k, await mkHolder(INST_K, 'Key Two Holder'));
+      kid2 = (await keys(INST_K)).find((r) => r.status === 'ACTIVE')!.kid;
+      expect(kid2).not.toBe(kid1);
+    });
+
+    it('refuses with fixed codes and writes nothing: format, reason, incident, unknown institution, before exit, unknown kid, ACTIVE key', async () => {
+      const before = (await auditActions(INST_K)).length;
+      const refusals: [Partial<{ slug: string; kid: string; reason: string; incident: string }>, string][] = [
+        [{ slug: 'Bad Slug' }, 'INVALID_SLUG'],
+        [{ kid: 'has space' }, 'INVALID_KIDS'],
+        [{ reason: '   ' }, 'INVALID_REASON'],
+        [{ reason: 'x'.repeat(501) }, 'INVALID_REASON'],
+        [{ incident: 'has space' }, 'INVALID_INCIDENT'],
+        [{ incident: '' }, 'INVALID_INCIDENT'],
+        [{ incident: 'x'.repeat(65) }, 'INVALID_INCIDENT'],
+        [{ slug: 'no-such-institution' }, 'INSTITUTION_NOT_FOUND'],
+        [{}, 'NO_FINAL_SNAPSHOT'], // before exit the institution admin uses the normal route
+      ];
+      for (const [over, code] of refusals) await expect(markCompromisedAfterExit(db, input(over))).rejects.toMatchObject({ code });
+      expect((await keys(INST_K)).map((r) => r.status).sort()).toEqual(['ACTIVE', 'RETIRED']);
+
+      await insertSnapshot(INST_K, 'INSTITUTION_EXIT', `continuity/${INST_K}/${randomUUID()}/${'a'.repeat(64)}/`, 'a'.repeat(64));
+      await expect(markCompromisedAfterExit(db, input({ kid: 'kid_unknown' }))).rejects.toMatchObject({ code: 'KEY_NOT_FOUND' });
+      await expect(markCompromisedAfterExit(db, input({ kid: kidL }))).rejects.toMatchObject({ code: 'KEY_NOT_FOUND' }); // another institution's key
+      await expect(markCompromisedAfterExit(db, input({ kid: kid2 }))).rejects.toMatchObject({ code: 'KEY_ACTIVE' });
+      expect((await auditActions(INST_K)).length).toBe(before);
+      expect((await keys(INST_L)).map((r) => r.status)).toEqual(['ACTIVE']);
+    });
+
+    it('after exit and destruction: RETIRED to COMPROMISED, one chained entry, no new key, repeat and concurrent calls write one', async () => {
+      await retireKeysAtExit(db, { slug: 'inst-k' });
+      const destroyed = (await ownerQuery(`SELECT igaro_destroy_institution_keys($1::uuid) AS kids`, [INST_K])).rows[0].kids as string[];
+      expect(destroyed.sort()).toEqual([kid1, kid2].sort());
+      const before = await keys(INST_K);
+      const retiredAt = before.find((r) => r.kid === kid1)!.retired_at;
+      expect(before.every((r) => r.destroyed)).toBe(true);
+
+      const results = await Promise.all([1, 2, 3].map(() => markCompromisedAfterExit(db, input())));
+      expect(results.filter((r) => r.changed)).toHaveLength(1);
+      const after = await keys(INST_K);
+      expect(after).toHaveLength(2); // no replacement key
+      expect(after.find((r) => r.kid === kid1)).toMatchObject({ status: 'COMPROMISED', destroyed: true });
+      expect(after.find((r) => r.kid === kid1)!.retired_at).toEqual(retiredAt);
+      expect(after.find((r) => r.kid === kid2)).toMatchObject({ status: 'RETIRED' });
+      expect(await entries()).toEqual([
+        { action: 'key.compromised_after_exit', metadata: { kid: kid1, previousStatus: 'RETIRED', reason: REASON, incident: 'INC-2026-001' } },
+      ]);
+      const row = (await ownerQuery(`SELECT actor_id, target_type, target_id FROM audit_logs WHERE institution_id = $1 AND action = 'key.compromised_after_exit'`, [INST_K])).rows[0];
+      expect(row).toEqual({ actor_id: null, target_type: 'institution_key', target_id: kid1 });
+      expect(await chainOk(INST_K)).toBe(true);
+
+      // A repeat is a no-op (already COMPROMISED, exit 0 in the CLI).
+      expect(await markCompromisedAfterExit(db, input({ reason: 'another reason' }))).toMatchObject({ changed: false });
+      expect(await entries()).toHaveLength(1);
+    });
+
+    it('keys.json shows COMPROMISED; that kid fails verification (no left notice, logged KEY_COMPROMISED); the other kid keeps its frozen status', async () => {
+      const kj = (await app.inject({ method: 'GET', url: '/i/inst-k/keys.json' })).json() as { keys: { kid: string; status: string }[] };
+      expect(kj.keys.find((x) => x.kid === kid1)!.status).toBe('COMPROMISED');
+      expect(kj.keys.find((x) => x.kid === kid2)!.status).toBe('RETIRED');
+
+      const bad = await verify(cred1.verificationToken);
+      expect(bad.json()).toMatchObject({ result: 'VERIFICATION_FAILED', institution: null, institutionLeft: null });
+      expect(bad.body).not.toContain('COMPROMISED');
+      const logged = (await ownerQuery(`SELECT result FROM verification_logs WHERE credential_id = $1 ORDER BY created_at DESC LIMIT 1`, [cred1.id])).rows[0];
+      expect(logged.result).toBe('KEY_COMPROMISED');
+
+      expect((await verify(cred2.verificationToken)).json()).toMatchObject({ result: 'VERIFIED', institutionLeft: { notice: 'INSTITUTION_NO_LONGER_ON_IGARO' } });
+    });
+
+    it('the dashboard route still answers 409 INSTITUTION_LEFT, and the CLI output holds no reason text', async () => {
+      const r = await call(k, 'POST', `/institution/keys/${kid2}/compromise`, { reason: 'late', password: PW });
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toMatchObject({ error: { code: 'INSTITUTION_LEFT' } });
+      expect(await keys(INST_K)).toHaveLength(2);
+
+      // Run the real CLI (built to dist is not available in tests: run the source through tsx-less node import is not possible),
+      // so pin the printed text through the same code path: the result carries no reason field.
+      const res = await markCompromisedAfterExit(db, input());
+      expect(JSON.stringify(res)).not.toContain('sentinel');
     });
   });
 });

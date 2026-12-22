@@ -3,35 +3,51 @@
 // `deploy/continuity-snapshot.sh destroy-keys` right after the database function has destroyed the envelopes; it can also be run
 // by hand. Reads APP_DATABASE_URL only (the API's own igaro_app login: RLS and the append-only audit grants apply); it never
 // loads MASTER_KEY or any other secret. Prints the outcome and kids (public identifiers), never a URL or key material.
+// `--compromised <kid> --reason "<text>" --incident <ref>` marks a RETIRED key COMPROMISED after exit (T-131, ADR 0085 decision 2):
+// no replacement key, one audit entry; it prints slug, kid, outcome and audit seq only, never the reason.
 // Exit codes: 0 recorded or already recorded, 1 refused or failed, 2 usage.
 import { Db } from './db.js';
-import { KeysDestroyedRefusedError, parseKids, recordKeysDestroyed, retireKeysAtExit } from './keys-destroyed.js';
+import { KeysDestroyedRefusedError, markCompromisedAfterExit, parseKids, recordKeysDestroyed, retireKeysAtExit } from './keys-destroyed.js';
 
-const USAGE = 'Usage: keys-destroyed-cli --institution <slug> (--retire-active | --kids <kid>[,<kid>...] | --all-destroyed)';
+const USAGE =
+  'Usage: keys-destroyed-cli --institution <slug> (--retire-active | --kids <kid>[,<kid>...] | --all-destroyed | --compromised <kid> --reason "<text>" --incident <ref>)';
 
 type Args =
-  | { retire: true; slug: string }
-  | { retire: false; slug: string; kids: string[]; allDestroyed: false }
-  | { retire: false; slug: string; allDestroyed: true };
+  | { mode: 'compromised'; slug: string; kid: string; reason: string; incident: string }
+  | { mode?: undefined; retire: true; slug: string }
+  | { mode?: undefined; retire: false; slug: string; kids: string[]; allDestroyed: false }
+  | { mode?: undefined; retire: false; slug: string; allDestroyed: true };
 
 function parseArgs(argv: readonly string[]): Args {
   let slug: string | undefined;
   let kids: string | undefined;
   let allDestroyed = false;
   let retire = false;
+  let compromised: string | undefined;
+  let reason: string | undefined;
+  let incident: string | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--all-destroyed') allDestroyed = true;
     else if (a === '--retire-active') retire = true;
-    else if (a === '--institution' || a === '--kids') {
+    else if (a === '--institution' || a === '--kids' || a === '--compromised' || a === '--reason' || a === '--incident') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
       i += 1;
       if (a === '--institution') slug = v;
+      else if (a === '--compromised') compromised = v;
+      else if (a === '--reason') reason = v;
+      else if (a === '--incident') incident = v;
       else kids = v;
     } else throw new Error('unknown option');
   }
   if (slug === undefined) throw new Error('--institution is required');
+  if (compromised !== undefined) {
+    if (retire || allDestroyed || kids !== undefined) throw new Error('--compromised takes only --reason and --incident');
+    if (reason === undefined || incident === undefined) throw new Error('--compromised needs --reason and --incident');
+    return { mode: 'compromised', slug, kid: compromised, reason, incident };
+  }
+  if (reason !== undefined || incident !== undefined) throw new Error('--reason and --incident only go with --compromised');
   if (retire) {
     if (allDestroyed || kids !== undefined) throw new Error('--retire-active takes no other option');
     return { retire: true, slug };
@@ -57,7 +73,14 @@ if (!url) {
 const db = new Db({ connectionString: url, max: 1 });
 let code = 0;
 try {
-  if (args.retire) {
+  if (args.mode === 'compromised') {
+    const r = await markCompromisedAfterExit(db, args);
+    console.log(
+      r.changed
+        ? `${args.slug}: key ${r.kid} marked COMPROMISED (audit seq ${r.auditSeq})`
+        : `${args.slug}: key ${r.kid} already COMPROMISED, nothing written`,
+    );
+  } else if (args.retire) {
     const r = await retireKeysAtExit(db, { slug: args.slug });
     console.log(
       r.retired

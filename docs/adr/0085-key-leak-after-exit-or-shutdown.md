@@ -125,3 +125,9 @@ so a forger's site vouches for itself; such a check is never trustworthy, before
 - A credential URL checked without `--keys` stays untrustworthy by design (keys from the same site); the runbook and notices
   say to always pass `--keys`.
 - `docs/threat-model.md` row 28 points to this ADR.
+
+## Implementation note (T-131)
+Decision 2 is built as `markCompromisedAfterExit` in `apps/api/src/keys-destroyed.ts` and the `--compromised <kid> --reason --incident`
+mode of `keys-destroyed-cli.ts`, as specified. Details taken under the owner's standing permission: the institution row lock
+already serialises every key change, so concurrent calls write one entry; a repeat with a different reason writes nothing (the
+first reason stays the record); the reason is stored trimmed, in the audit entry only.
