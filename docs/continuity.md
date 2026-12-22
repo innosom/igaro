@@ -162,6 +162,9 @@ requirement for switching this feature on.
    that call fails, fix the cause and run `destroy-keys` again (it then uses `--all-destroyed`).
    Before an exit, give the snapshot job its least-privilege login: the FINAL snapshot is only written by `igaro_continuity`
    (`CONTINUITY_DATABASE_URL`, ADR 0078 M1 and ADR 0079); without it only DRILL snapshots work.
+   If a destroyed key later leaks, mark it COMPROMISED with `keys-destroyed-cli.js --institution <slug> --compromised <kid>
+   --reason "<text>" --incident <ref>` (T-131; runbook `docs/deploy/incident-response.md` section 6). It is the only supported way
+   after exit.
 3. Older database backups still hold the envelope until they are pruned (about 8 weeks); they are useless without
    `MASTER_KEY`. Write the prune date in the record.
 4. Fill in `docs/templates/key-destruction-record.md`. For a platform shutdown, after every institution is done, also destroy

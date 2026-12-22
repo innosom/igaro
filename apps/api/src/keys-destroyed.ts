@@ -19,6 +19,8 @@ export const MAX_KIDS = 100;
 export type KeysDestroyedRefusal =
   | 'INVALID_SLUG'
   | 'INVALID_KIDS'
+  | 'INVALID_REASON'
+  | 'INVALID_INCIDENT'
   | 'INSTITUTION_NOT_FOUND'
   | 'NO_FINAL_SNAPSHOT'
   | 'KEY_NOT_FOUND'
@@ -90,6 +92,61 @@ export async function retireKeysAtExit(db: Db, input: { slug: string }): Promise
       metadata: { kids },
     });
     return { retired: true, institutionId: inst.id, kids, auditSeq: String(entry.seq) };
+  });
+}
+
+export const INCIDENT_RE = /^[A-Za-z0-9._-]{1,64}$/;
+export const MAX_REASON = 500;
+
+export interface CompromisedAfterExitResult {
+  /** False when the key was already COMPROMISED (nothing written). */
+  changed: boolean;
+  institutionId: string;
+  kid: string;
+  auditSeq?: string;
+}
+
+/**
+ * Mark a RETIRED key COMPROMISED after an institution has left (T-131, ADR 0085 decision 2). The institution admin cannot do this
+ * (`markCompromised` answers 409 INSTITUTION_LEFT); this is the audited operator path. It never touches key material (works with
+ * destroyed envelopes), creates NO replacement key, and writes ONE entry `key.compromised_after_exit` (actor null) in the same
+ * transaction, under the institution row lock and the audit lock. Already COMPROMISED: nothing written.
+ */
+export async function markCompromisedAfterExit(
+  db: Db,
+  input: { slug: string; kid: string; reason: string; incident: string },
+): Promise<CompromisedAfterExitResult> {
+  if (!SLUG_RE.test(input.slug)) throw new KeysDestroyedRefusedError('INVALID_SLUG');
+  if (!KID_RE.test(input.kid)) throw new KeysDestroyedRefusedError('INVALID_KIDS');
+  const reason = input.reason.trim();
+  if (reason.length < 1 || reason.length > MAX_REASON) throw new KeysDestroyedRefusedError('INVALID_REASON');
+  if (!INCIDENT_RE.test(input.incident)) throw new KeysDestroyedRefusedError('INVALID_INCIDENT');
+  return db.withLookup({ 'app.institution_slug': input.slug }, async (c: PoolClient) => {
+    const inst = (await c.query<{ id: string }>(`SELECT id FROM institutions WHERE slug = $1`, [input.slug])).rows[0];
+    if (!inst) throw new KeysDestroyedRefusedError('INSTITUTION_NOT_FOUND');
+    await c.query(`SELECT set_config('app.institution_id', $1, true)`, [inst.id]);
+    await c.query(`SELECT 1 FROM institutions WHERE id = $1 FOR UPDATE`, [inst.id]);
+    const fin = await c.query(`SELECT 1 FROM continuity_snapshots WHERE institution_id = $1 AND final`, [inst.id]);
+    if (!fin.rowCount) throw new KeysDestroyedRefusedError('NO_FINAL_SNAPSHOT');
+    const key = (
+      await c.query<{ status: string }>(`SELECT status::text AS status FROM institution_keys WHERE institution_id = $1 AND kid = $2`, [inst.id, input.kid])
+    ).rows[0];
+    if (!key) throw new KeysDestroyedRefusedError('KEY_NOT_FOUND');
+    if (key.status === 'COMPROMISED') return { changed: false, institutionId: inst.id, kid: input.kid };
+    if (key.status === 'ACTIVE') throw new KeysDestroyedRefusedError('KEY_ACTIVE');
+    await c.query(
+      `UPDATE institution_keys SET status = 'COMPROMISED', retired_at = COALESCE(retired_at, now()) WHERE institution_id = $1 AND kid = $2`,
+      [inst.id, input.kid],
+    );
+    const entry = await appendAudit(c, {
+      institutionId: inst.id,
+      actorId: null,
+      action: 'key.compromised_after_exit',
+      targetType: 'institution_key',
+      targetId: input.kid,
+      metadata: { kid: input.kid, previousStatus: key.status, reason, incident: input.incident },
+    });
+    return { changed: true, institutionId: inst.id, kid: input.kid, auditSeq: String(entry.seq) };
   });
 }
 
