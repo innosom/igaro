@@ -168,6 +168,15 @@ requirement for switching this feature on.
    `MASTER_KEY`, `AUDIT_HEAD_SIGNING_KEY`, `AUDIT_HEAD_WRAP_KEY`, `IP_HASH_KEY` and `DELIVERY_PAYLOAD_KEY` in every place
    (including every backup copy) and publish the record.
 
+If a key leaks after this point (an institution key after its exit, or the platform key that signs status lists, before or
+after shutdown), follow `docs/deploy/incident-response.md` section 6, "A signing key leaks after an institution has left, or
+after iGARO has shut down" (ADR 0085). In short: with the final list and `--expect-sha256` a forged credential is not found
+(exit 4) and a forged list fails (exit 1). A check without the list cannot catch a credential forged with a leaked institution
+key until that key is marked COMPROMISED in the keys file used. A list check without `--expect-sha256` can be fooled by a
+leaked platform key alone, even with a genuine `--keys` (which ties the keys, not the statuses: a forged list can show a revoked
+credential as valid), so always pass the fingerprint. Never rely on a credential given only as a web address: without `--keys`
+the tool takes the keys from the same site, so always pass `--keys`.
+
 `CONTINUITY_KEY_YEARS` (default 10, minimum 5; read by `continuityKeyYears()` in `@igaro/db`) is the number of years the
 promise holds; a smaller value is refused at startup.
 
