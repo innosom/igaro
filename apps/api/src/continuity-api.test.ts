@@ -1014,7 +1014,7 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       );
       k = await loginAs('k@example.test');
       cred1 = await issue(k, await mkHolder(INST_K, 'Key One Holder'));
-      expect((await call(k, 'POST', '/institution/keys/rotate', { password: PW })).statusCode).toBe(200);
+      expect((await call(k, 'POST', '/institution/keys/rotate', { password: PW })).statusCode).toBe(201);
       cred2 = await issue(k, await mkHolder(INST_K, 'Key Two Holder'));
       kid2 = (await keys(INST_K)).find((r) => r.status === 'ACTIVE')!.kid;
       expect(kid2).not.toBe(kid1);
