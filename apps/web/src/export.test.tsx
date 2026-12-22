@@ -7,8 +7,10 @@ import { describe, expect, it, vi } from 'vitest';
 import ContinuityPage from '@/app/continuity/page';
 import { ExportConfirm, ExportPanel } from '@/app/dashboard/platform/institutions/[id]/export-card';
 import { ApiError } from '@/lib/api';
+import { formatRelative } from '@/lib/relative-time';
 import {
   EXPORT_FAIL_CODES,
+  countsText,
   EXPORT_NOTE_FOR_INSTITUTIONS,
   downloadExport,
   exportProblem,
@@ -91,6 +93,35 @@ describe('export card states', () => {
   });
 });
 
+describe('T-129 expiry, counts and tap targets', () => {
+  it('Expires reads "In 7 days" for a file made 0 days ago (fixed now)', () => {
+    // RelativeTime fills its label in the browser (effect); this is the exact call it makes, with a fixed now.
+    const now = new Date('2026-12-22T10:00:00Z');
+    expect(formatRelative(READY.expiresAt!, now, { locale: 'en-GB', timeZone: 'UTC' })).toBe('In 7 days');
+    expect(formatRelative(READY.generatedAt!, now, { locale: 'en-GB', timeZone: 'UTC' })).toBe('Now');
+    const h = panel(READY);
+    expect(h).toMatch(/Expires: <\/dt><dd class="inline"><time dateTime="2026-12-29T10:00:00Z" title="[^"]+"/);
+  });
+  it('singular and plural count labels', () => {
+    expect(countsText({ credentialTypes: 1, keys: 1, holders: 1, photosMissing: 0 })).toBe('1 credential type, 1 key, 1 holder, 0 photos missing');
+    expect(countsText({ credentialTypes: 2, keys: 0, holders: 12, photosMissing: 1 })).toBe('2 credential types, 0 keys, 12 holders, 1 photo missing');
+    expect(countsText({ auditEntries: 1, categories: 1, batches: 1 })).toBe('1 audit entry, 1 category, 1 batch');
+    expect(countsText({ auditEntries: 2, category: 3 })).toBe('2 audit entries, 3 categories');
+    expect(panel({ ...READY, counts: { holders: 1, keys: 1, credentialTypes: 1, photosMissing: 0 } })).toContain('1 holder, 1 key, 1 credential type, 0 photos missing');
+  });
+  it('every button on the platform institution page is 44 px (min-h-11) at all widths', () => {
+    const dir = join(__dirname, 'app/dashboard/platform/institutions/[id]');
+    expect(readFileSync(join(dir, 'detail-view.tsx'), 'utf8')).toContain('flex flex-wrap gap-3 [&>button]:min-h-11');
+    expect(readFileSync(join(__dirname, 'components/studio/modal.tsx'), 'utf8')).toContain('[&>button]:min-h-11');
+    const parts = readFileSync(join(dir, 'detail-parts.tsx'), 'utf8');
+    expect(parts.match(/<button/g)?.length).toBe(parts.match(/min-h-11/g)?.length);
+    const h = panel(READY);
+    expect(h.match(/<button/g)?.length).toBe(2);
+    expect(h).not.toContain('max-sm:min-h-11');
+    expect(h).not.toMatch(/overflow-x|w-\[\d+px\]/);
+  });
+});
+
 describe('confirm dialog', () => {
   it('explains personal data, the named contact and the DPA; closed renders nothing', () => {
     const h = renderToStaticMarkup(<ExportConfirm open name="Alpha University" onConfirm={noop} onCancel={noop} />);
@@ -145,7 +176,7 @@ describe('375 px: platform institution page card', () => {
   it('stacks, wraps long values, full-width 44 px buttons, no fixed widths or page scroll', () => {
     const h = panel(READY);
     expect(h).toContain('flex-wrap');
-    expect(h).toContain('[&amp;&gt;button]:max-sm:min-h-11');
+    expect(h).toContain('[&amp;&gt;button]:min-h-11');
     expect(h).toContain('[&amp;&gt;button]:max-sm:w-full');
     expect(h).toContain('break-all');
     expect(h).not.toMatch(/\bw-\[\d+px\]|\bmin-w-\[|whitespace-nowrap|<table/);

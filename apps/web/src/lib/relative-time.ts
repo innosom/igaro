@@ -51,18 +51,23 @@ export function formatExact(iso: string, { locale, timeZone }: TimeOptions = {})
 
 /**
  * "Just now", "5 minutes ago", "2 hours ago", "Yesterday", "3 days ago", then "6 Dec" after 7 days.
- * Day counts are calendar days in the viewer's time zone. A time in the future (clock skew) reads as "now".
+ * The future mirrors the past: "In 5 minutes", "In 3 hours", "Tomorrow", "In 7 days", then the short date.
+ * Day counts are calendar days in the viewer's time zone. Less than a minute either way (including clock skew) reads "Now".
  */
 export function formatRelative(iso: string, now: Date, { locale, timeZone }: TimeOptions = {}): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Unknown';
   const diff = now.getTime() - d.getTime();
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-  if (diff < MINUTE) return capitalise(rtf.format(0, 'second'), locale);
-  if (diff < HOUR) return capitalise(rtf.format(-Math.floor(diff / MINUTE), 'minute'), locale);
-  if (diff < 24 * HOUR) return capitalise(rtf.format(-Math.floor(diff / HOUR), 'hour'), locale);
-  const days = dayNumber(now, timeZone).day - dayNumber(d, timeZone).day;
-  if (days <= RELATIVE_MAX_DAYS) return capitalise(rtf.format(-Math.max(days, 1), 'day'), locale);
+  const span = Math.abs(diff);
+  if (span < MINUTE) return capitalise(rtf.format(0, 'second'), locale);
+  const sign = diff < 0 ? 1 : -1; // +1 future, -1 past
+  if (span < HOUR) return capitalise(rtf.format(sign * Math.floor(span / MINUTE), 'minute'), locale);
+  if (span < 24 * HOUR) return capitalise(rtf.format(sign * Math.floor(span / HOUR), 'hour'), locale);
+  const nowDay = dayNumber(now, timeZone).day;
+  const thenDay = dayNumber(d, timeZone).day;
+  const days = sign === 1 ? thenDay - nowDay : nowDay - thenDay;
+  if (days <= RELATIVE_MAX_DAYS) return capitalise(rtf.format(sign * Math.max(days, 1), 'day'), locale);
   return formatShortDate(iso, now, { locale, timeZone });
 }
 

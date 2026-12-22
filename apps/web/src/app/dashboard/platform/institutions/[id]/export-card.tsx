@@ -102,7 +102,7 @@ export function ExportPanel(props: {
         )}
         {!s && <p className="text-muted">No export has been requested from this browser.</p>}
       </div>
-      <div className="flex flex-wrap gap-3 [&>button]:max-sm:min-h-11 [&>button]:max-sm:w-full">
+      <div className="flex flex-wrap gap-3 [&>button]:min-h-11 [&>button]:max-sm:w-full">
         <Btn kind="primary" onClick={props.onExport} disabled={waiting}>
           {busy ? 'Requesting...' : 'Export all data'}
         </Btn>

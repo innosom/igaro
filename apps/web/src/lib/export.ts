@@ -70,9 +70,34 @@ export function formatBytes(n: number): string {
   return `${v >= 10 ? Math.round(v) : Math.round(v * 10) / 10} ${units[i]}`;
 }
 
+const TRAILING_MODIFIERS = new Set(['missing', 'pending', 'failed', 'skipped']);
+
+function singular(w: string): string {
+  if (/[^aeiou]ies$/.test(w)) return `${w.slice(0, -3)}y`;
+  if (/(ss|us|is)$/.test(w)) return w;
+  if (/(sses|xes|ches|shes|zes)$/.test(w)) return w.slice(0, -2);
+  return w.endsWith('s') ? w.slice(0, -1) : w;
+}
+
+function plural(w: string): string {
+  if (/[^aeiou]y$/.test(w)) return `${w.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/.test(w)) return w;
+  return `${w}s`;
+}
+
+/** "credentialTypes" with 1 gives "1 credential type"; "photosMissing" with 0 gives "0 photos missing" (plain English plural rules). */
+export function countLabel(key: string, n: number): string {
+  const words = key.replace(/([A-Z])/g, ' $1').toLowerCase().trim().split(/\s+/);
+  let i = words.length - 1;
+  while (i > 0 && TRAILING_MODIFIERS.has(words[i]!)) i -= 1;
+  words[i] = n === 1 ? singular(words[i]!) : plural(words[i]!);
+  return `${n.toLocaleString('en-GB')} ${words.join(' ')}`;
+}
+
 export function countsText(counts: Record<string, number> | undefined): string {
-  const e = Object.entries(counts ?? {});
-  return e.map(([k, n]) => `${n.toLocaleString('en-GB')} ${k.replace(/([A-Z])/g, ' $1').toLowerCase()}`).join(', ');
+  return Object.entries(counts ?? {})
+    .map(([k, n]) => countLabel(k, n))
+    .join(', ');
 }
 
 export type ExportProblem = { kind: 'rate-limited' | 'unavailable' | 'not-queued' | 'error'; text: string };
