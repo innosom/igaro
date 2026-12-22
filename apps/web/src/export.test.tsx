@@ -107,7 +107,7 @@ describe('T-129 expiry, counts and tap targets', () => {
     expect(countsText({ credentialTypes: 2, keys: 0, holders: 12, photosMissing: 1 })).toBe('2 credential types, 0 keys, 12 holders, 1 photo missing');
     expect(countsText({ auditEntries: 1, categories: 1, batches: 1 })).toBe('1 audit entry, 1 category, 1 batch');
     expect(countsText({ auditEntries: 2, category: 3 })).toBe('2 audit entries, 3 categories');
-    expect(panel({ ...READY, counts: { holders: 1, keys: 1, credentialTypes: 1, photosMissing: 0 } })).toContain('1 credential type, 1 key');
+    expect(panel({ ...READY, counts: { holders: 1, keys: 1, credentialTypes: 1, photosMissing: 0 } })).toContain('1 holder, 1 key, 1 credential type, 0 photos missing');
   });
   it('every button on the platform institution page is 44 px (min-h-11) at all widths', () => {
     const dir = join(__dirname, 'app/dashboard/platform/institutions/[id]');
