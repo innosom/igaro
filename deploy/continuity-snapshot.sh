@@ -5,7 +5,7 @@
 #   deploy/continuity-snapshot.sh destroy-keys --institution <slug> [--dry-run]
 # snapshot      enqueues the worker job continuity.snapshot through the worker's ops command (built in T-122). It never
 #               reads or prints snapshot contents. A DRILL is not published. Only one FINAL snapshot per institution exists.
-# destroy-keys  sets every private-key envelope of the institution to NULL by calling igaro_destroy_institution_keys()
+# destroy-keys  first retires the institution's ACTIVE key (audited, needs the final snapshot), then sets every private-key envelope of the institution to NULL by calling igaro_destroy_institution_keys()
 #               as the database owner. The database refuses unless the institution's FINAL snapshot row exists and
 #               every key is RETIRED or COMPROMISED. Public keys, kids and dates stay. Prints kids only. Afterwards fill in
 #               docs/templates/key-destruction-record.md (docs/continuity.md, "Destroying keys") and, for platform
@@ -63,6 +63,7 @@ case "$cmd" in
     [ "$all" = 0 ] || die "destroy-keys works on one institution at a time"
     [ -z "$reason" ] || die "destroy-keys takes no --reason"
     if [ "$dry" = 1 ]; then
+      echo "[dry-run] dc exec -T api node apps/api/dist/keys-destroyed-cli.js --institution $slug --retire-active"
       echo "[dry-run] SELECT igaro_destroy_institution_keys((SELECT id FROM institutions WHERE slug = '$slug')) as the database owner"
       echo "[dry-run] dc exec -T api node apps/api/dist/keys-destroyed-cli.js --institution $slug --kids <printed kids> (or --all-destroyed)"
       exit 0
@@ -71,6 +72,11 @@ case "$cmd" in
     preflight_env
     owner="$(get_var POSTGRES_USER)"; owner="${owner:-igaro_owner}"
     db="$(get_var POSTGRES_DB)"; db="${db:-igaro}"
+    # T-126 M1 (ADR 0081): the last ACTIVE key must be retired first (audited `institution.keys_retired_at_exit`; refused unless the
+    # final snapshot exists; a repeat writes nothing). The database function below refuses while any key is ACTIVE.
+    info "retiring the ACTIVE signing key of $slug (needs its final snapshot)"
+    dc exec -T api node apps/api/dist/keys-destroyed-cli.js --institution "$slug" --retire-active \
+      || die "the ACTIVE key was NOT retired: nothing was destroyed. Fix the cause and run 'destroy-keys' again"
     info "destroying private-key envelopes of $slug (refused unless its final snapshot exists)"
     out="$(dc exec -T postgres psql -v ON_ERROR_STOP=1 -q -tA -U "$owner" -d "$db" -v slug="$slug" <<'SQL'
 SELECT 'destroyed kids: ' || array_to_string(igaro_destroy_institution_keys(i.id), ', ')

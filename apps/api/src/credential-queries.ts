@@ -164,9 +164,14 @@ const SELECT_SUMMARY = `
 
 export class CredentialQueryService {
   /** `headKeys`: platform audit-head public keys by kid (config AUDIT_HEAD_PUBLIC_KEYS). */
+  /**
+   * `headKeyMeta`: AUDIT_HEAD_KEYS_META statuses (ADR 0081 M2). A head signed under a key listed COMPROMISED there is not
+   * trusted, whatever the signature says, exactly as the verify CLI treats a COMPROMISED platform key. RETIRED still verifies.
+   */
   constructor(
     private readonly db: Db,
     private readonly headKeys: Readonly<Record<string, string>> = {},
+    private readonly headKeyMeta: Readonly<Record<string, { status: string }>> = {},
   ) {}
 
   async list(s: TenantSession, q: CredentialListQuery): Promise<{ items: CredentialSummary[]; nextCursor: string | null }> {
@@ -287,9 +292,11 @@ export class CredentialQueryService {
       // A kid we hold no key for is "unverified" (not proof of tampering); a wrong signature is invalid.
       const signatureInvalidDays: string[] = [];
       const unverifiedDays: string[] = [];
+      const compromisedKeyDays: string[] = [];
       for (const h of heads) {
         const pub = this.headKeys[h.signer_kid];
-        if (!pub) unverifiedDays.push(h.day);
+        if (pub && this.headKeyMeta[h.signer_kid]?.status === 'COMPROMISED') compromisedKeyDays.push(h.day);
+        else if (!pub) unverifiedDays.push(h.day);
         else if (
           !verifyAuditHeadSignature({ institutionId: s.institutionId, day: h.day, headHash: h.head_hash }, h.signature, pub)
         ) {
@@ -310,17 +317,19 @@ export class CredentialQueryService {
       // M1: once public keys are configured, a head signed under an unknown kid (forged or injected) is a failure.
       const keysConfigured = Object.keys(this.headKeys).length > 0;
       const unknownKid = keysConfigured && unverifiedDays.length > 0;
+      const compromised = compromisedKeyDays.length > 0;
       return {
-        valid: chain.ok && mismatchedDays.length === 0 && signatureInvalidDays.length === 0 && !unknownKid,
+        valid: chain.ok && mismatchedDays.length === 0 && signatureInvalidDays.length === 0 && !unknownKid && !compromised,
         entries: chain.count,
         ...(chain.ok ? { head: chain.head } : { brokenAtSeq: chain.brokenAtSeq, reason: chain.reason }),
-        headsRecorded: headsRecorded && signatureInvalidDays.length === 0 && !unknownKid,
+        headsRecorded: headsRecorded && signatureInvalidDays.length === 0 && !unknownKid && !compromised,
         signedHeads: {
           checked: heads.length,
           matched: heads.length - mismatchedDays.length,
           mismatchedDays,
-          signaturesVerified: heads.length - unverifiedDays.length - signatureInvalidDays.length,
+          signaturesVerified: heads.length - unverifiedDays.length - signatureInvalidDays.length - compromisedKeyDays.length,
           signatureInvalidDays,
+          compromisedKeyDays,
           signatureUnverifiedDays: unverifiedDays,
         },
       };

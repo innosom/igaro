@@ -49,6 +49,50 @@ export function parseKids(raw: string | readonly string[]): string[] {
   return [...new Set(list)].sort();
 }
 
+export interface RetireAtExitResult {
+  /** False when no key was ACTIVE (nothing written): the institution already has zero ACTIVE keys. */
+  retired: boolean;
+  institutionId: string;
+  kids: string[];
+  auditSeq?: string;
+}
+
+/**
+ * The supported, audited way to retire an institution's last ACTIVE key at exit (T-126 M1, ADR 0081). `markCompromised` must not
+ * be used for this: it creates a replacement ACTIVE key and, after exit, is refused. This needs the institution's FINAL snapshot
+ * (so a live institution can never lose its signing key this way), sets every ACTIVE key to RETIRED and writes ONE entry
+ * `institution.keys_retired_at_exit {kids}` (actor null: an operator command) in the same transaction, under the audit lock.
+ * Repeating it with no ACTIVE key left writes nothing. It does not touch key material; `destroy-keys` does that afterwards.
+ */
+export async function retireKeysAtExit(db: Db, input: { slug: string }): Promise<RetireAtExitResult> {
+  if (!SLUG_RE.test(input.slug)) throw new KeysDestroyedRefusedError('INVALID_SLUG');
+  return db.withLookup({ 'app.institution_slug': input.slug }, async (c: PoolClient) => {
+    const inst = (await c.query<{ id: string }>(`SELECT id FROM institutions WHERE slug = $1`, [input.slug])).rows[0];
+    if (!inst) throw new KeysDestroyedRefusedError('INSTITUTION_NOT_FOUND');
+    await c.query(`SELECT set_config('app.institution_id', $1, true)`, [inst.id]);
+    // Same lock as every key change (rotate, markCompromised), then the audit lock inside appendAudit.
+    await c.query(`SELECT 1 FROM institutions WHERE id = $1 FOR UPDATE`, [inst.id]);
+    const fin = await c.query(`SELECT 1 FROM continuity_snapshots WHERE institution_id = $1 AND final`, [inst.id]);
+    if (!fin.rowCount) throw new KeysDestroyedRefusedError('NO_FINAL_SNAPSHOT');
+    const upd = await c.query<{ kid: string }>(
+      `UPDATE institution_keys SET status = 'RETIRED', retired_at = now()
+        WHERE institution_id = $1 AND status = 'ACTIVE' RETURNING kid`,
+      [inst.id],
+    );
+    const kids = upd.rows.map((r) => r.kid).sort();
+    if (kids.length === 0) return { retired: false, institutionId: inst.id, kids };
+    const entry = await appendAudit(c, {
+      institutionId: inst.id,
+      actorId: null,
+      action: 'institution.keys_retired_at_exit',
+      targetType: 'institution',
+      targetId: inst.id,
+      metadata: { kids },
+    });
+    return { retired: true, institutionId: inst.id, kids, auditSeq: String(entry.seq) };
+  });
+}
+
 export async function recordKeysDestroyed(
   db: Db,
   /** `kids`: the kids the destruction printed. `allDestroyed`: instead, every kid of the institution whose envelope is NULL. */

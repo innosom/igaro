@@ -296,14 +296,28 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.production logs
   `https://DOMAIN/.well-known/igaro-platform-keys.json` (route it to the API like `/i/*/keys.json`). Their status and dates come
   from the optional `AUDIT_HEAD_KEYS_META` JSON in the API environment (a key without an entry is ACTIVE); mark a key RETIRED or
   COMPROMISED there and restart the api. Institution exports are Platform Admin requests (`POST /institutions/:id/export`); the
-  ZIP is stored under `exports/` in the private bucket and the API stops serving it after 7 days. Add a bucket lifecycle rule
-  that deletes `exports/` objects after 8 days as a second guard. After an exit, `destroy-keys` also records
-  `institution.keys_destroyed` in the audit log through `apps/api/dist/keys-destroyed-cli.js`.
+  ZIP is stored under `exports/` in the private bucket and the API stops serving it after 7 days. The bucket lifecycle rule that
+  deletes `exports/` objects after 8 days is a go-live gate (see "Go-live gates"). After an exit, `destroy-keys` first retires the
+  institution's ACTIVE key (`institution.keys_retired_at_exit`, T-126) and then records `institution.keys_destroyed` in the audit log,
+  both through `apps/api/dist/keys-destroyed-cli.js`.
 - Certificates renew automatically; keep ports 80 and 443 open. State is in the `caddy_data` volume.
 - Data lives in the volumes `pgdata` and `s3data` (and `caddy_data`). `docker compose down` keeps them; `down -v` **deletes them**.
 - Add a second institution admin or reset the platform admin password through the dashboard, not the seed (the seed never
   changes an existing user).
 - Disk: Postgres and the bundled S3 grow with holders and cards. Alert on free space of the Docker data directory.
+
+## Go-live gates
+
+Do not take real institutions until each of these is done and ticked in your own records.
+
+- [ ] **Bucket lifecycle rule on `exports/` (T-126, ADR 0081).** In the private bucket, add a lifecycle rule that deletes objects
+  under the prefix `exports/` 8 days after creation (the API stops serving an export after 7 days; this is the second guard,
+  because the ZIP holds personal data). Check it with your provider's console or `aws s3api get-bucket-lifecycle-configuration`
+  (use `--endpoint-url` for the bundled gateway or another S3-compatible store; if the gateway has no lifecycle support, run a
+  daily job that deletes `exports/` objects older than 8 days). Do not put the rule on the whole bucket: `continuity/`,
+  `institutions/` and card files must never expire.
+- [ ] **Audit-head key status.** `AUDIT_HEAD_KEYS_META` is how a COMPROMISED or RETIRED platform head key is declared. Since T-126
+  the dashboard "verify chain" treats a head signed by a COMPROMISED key as not valid, like the verify CLI. Test it once on staging.
 
 ## Incidents
 

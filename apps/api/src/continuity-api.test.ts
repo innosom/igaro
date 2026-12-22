@@ -3,14 +3,14 @@
 // igaro_app (RLS on) in a scratch schema and are skipped when DATABASE_URL is unset. The export is built by the REAL worker
 // code, which reads the API's internal routes through inject exactly like HttpInstitutionExportApi does over HTTP.
 // Every value below is a generated test value; the sentinels are unique strings searched for in the whole export.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { Writable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { generateSigningKey } from '@igaro/core';
+import { generateSigningKey, signAuditHead } from '@igaro/core';
 import {
   ExportApiError,
   exportStorageKeys,
@@ -19,11 +19,12 @@ import {
   type InstitutionExportDeps,
 } from '@igaro/worker';
 import { buildApp } from './app.js';
-import { verifyAuditChain } from './audit.js';
+import { appendAudit, verifyAuditChain } from './audit.js';
 import { csrfTokenFor, hashPassword } from './auth.js';
 import { parseAuditHeadKeyMeta } from './config.js';
 import { Db } from './db.js';
-import { KeysDestroyedRefusedError, parseKids, recordKeysDestroyed } from './keys-destroyed.js';
+import { INTERNAL_EXPORT_ROUTE_MS, INTERNAL_EXPORT_STATEMENT_MS, withRouteTimeout } from './institution-export.js';
+import { KeysDestroyedRefusedError, parseKids, recordKeysDestroyed, retireKeysAtExit } from './keys-destroyed.js';
 import { MemoryInstitutionExportQueue } from './notifications.js';
 import { platformKeyEntries } from './public-lookups.js';
 import { MemoryObjectStorage } from './storage.js';
@@ -386,11 +387,11 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
     it('cross-tenant: another institution id or another tenant admin cannot see or fetch this export (404 / 403)', async () => {
       // The export id belongs to A's chain: under B it does not exist.
       expect((await call(pa, 'GET', `/institutions/${INST_B}/export/${exportA}`)).statusCode).toBe(404);
-      expect((await call(pa, 'GET', `/institutions/${INST_B}/export/${exportA}/download`)).statusCode).toBe(404);
+      expect((await call(pa, 'POST', `/institutions/${INST_B}/export/${exportA}/download`)).statusCode).toBe(404);
       expect((await call(pa, 'GET', `/institutions/${INST_A}/export/${randomUUID()}`)).statusCode).toBe(404);
       expect((await call(pa, 'GET', `/institutions/${INST_A}/export/nope`)).statusCode).toBe(404);
       expect((await call(a, 'GET', `/institutions/${INST_A}/export/${exportA}`)).statusCode).toBe(403);
-      expect((await call(b, 'GET', `/institutions/${INST_A}/export/${exportA}/download`)).statusCode).toBe(403);
+      expect((await call(b, 'POST', `/institutions/${INST_A}/export/${exportA}/download`)).statusCode).toBe(403);
       // The worker's internal routes answer only for an (institution, export) pair that has its audit entry.
       for (const route of ['start', 'page']) {
         const r = await app.inject({
@@ -490,7 +491,7 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       expect(st).toMatchObject({ exportId, status: 'READY' });
       expect(String(st.fileName)).toMatch(/^igaro-export-inst-a-\d{8}T\d{6}Z\.zip$/);
 
-      const dl = await call(pa, 'GET', `/institutions/${INST_A}/export/${exportId}/download`);
+      const dl = await call(pa, 'POST', `/institutions/${INST_A}/export/${exportId}/download`);
       expect(dl.statusCode).toBe(200);
       expect(dl.headers['cache-control']).toBe('no-store');
       const dlBody = dl.json() as { url: string; fileName: string; expiresInSeconds: number };
@@ -499,6 +500,24 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       const actions = (await auditActions(INST_A)).map((e) => e.action);
       expect(actions).toContain('institution.export_downloaded');
       expect(await chainOk(INST_A)).toBe(true);
+
+      // T-126 (ADR 0081): a plain GET on the download path has no route and writes nothing; the download is a POST.
+      const downloads = () => auditActions(INST_A).then((l) => l.filter((e) => e.action === 'institution.export_downloaded').length);
+      const n0 = await downloads();
+      expect((await call(pa, 'GET', `/institutions/${INST_A}/export/${exportId}/download`)).statusCode).toBe(404);
+      expect(await downloads()).toBe(n0);
+      // Upper-case ids resolve to the same export (ids are stored lower case) and are audited under the lower-case id.
+      expect((await call(pa, 'GET', `/institutions/${INST_A.toUpperCase()}/export/${exportId.toUpperCase()}`)).json()).toMatchObject({ exportId, status: 'READY' });
+      const upper = await call(pa, 'POST', `/institutions/${INST_A.toUpperCase()}/export/${exportId.toUpperCase()}/download`);
+      expect(upper.statusCode).toBe(200);
+      expect(await downloads()).toBe(n0 + 1);
+      const up = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/export/start',
+        headers: { ...json, authorization: `Bearer ${TOKEN}` },
+        payload: JSON.stringify({ institutionId: INST_A.toUpperCase(), exportId: exportId.toUpperCase() }),
+      });
+      expect(up.statusCode).toBe(200);
 
       const zip = unzip(storage.objects.get(exportStorageKeys(INST_A, exportId).zip)!.body);
       expect([...zip.keys()].sort()).toEqual(
@@ -612,7 +631,7 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       const { exportId } = req.json() as { exportId: string };
       expect(await runInstitutionExport({ ...workerDeps(), now: () => new Date(Date.now() - 8 * 24 * 3600 * 1000) }, { institutionId: INST_B, exportId })).toBe('ready');
       expect((await call(pa, 'GET', `/institutions/${INST_B}/export/${exportId}`)).json()).toEqual({ exportId, status: 'EXPIRED' });
-      expect((await call(pa, 'GET', `/institutions/${INST_B}/export/${exportId}/download`)).statusCode).toBe(404);
+      expect((await call(pa, 'POST', `/institutions/${INST_B}/export/${exportId}/download`)).statusCode).toBe(404);
       const next = (await call(pa, 'POST', `/institutions/${INST_B}/export`)).json() as { exportId: string };
       expect(await runInstitutionExport(workerDeps(), { institutionId: INST_B, exportId: next.exportId })).toBe('ready');
       expect(storage.objects.has(exportStorageKeys(INST_B, exportId).zip)).toBe(false);
@@ -768,6 +787,184 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       for (const path of ['/institutions/' + INST_C + '/keys-destroyed', '/institution/keys-destroyed']) {
         expect((await call(pa, 'POST', path, { kids: ['x'] })).statusCode).toBe(404);
       }
+    });
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------
+  describe('T-126 hardening (ADR 0081)', () => {
+    const INST_F = '66666666-6666-4666-8666-666666666666'; // exits: compromise refused, last ACTIVE key retired
+    const INST_G = '77777777-7777-4777-8777-777777777777'; // signed audit heads
+    const U_F = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const U_G = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    let f: Client;
+    let g: Client;
+    let kidF = '';
+
+    const seedInstitution = async (id: string, slug: string, user: string, email: string): Promise<string> => {
+      await ownerQuery(`INSERT INTO institutions (id, name, slug, updated_at) VALUES ($1,$2,$3,now())`, [id, `Inst ${slug}`, slug]);
+      const k = generateSigningKey(master);
+      await ownerQuery(
+        `INSERT INTO institution_keys (id, institution_id, kid, algorithm, public_key, encrypted_private_key, status)
+         VALUES (gen_random_uuid(), $1, $2, 'Ed25519', $3, $4, 'ACTIVE')`,
+        [id, k.kid, k.publicKey, k.encryptedPrivateKey],
+      );
+      await ownerQuery(
+        `INSERT INTO users (id, institution_id, email, name, password_hash, role, status, updated_at) VALUES ($1,$2,$3,'Name',$4,'INSTITUTION_ADMIN','ACTIVE',now())`,
+        [user, id, email, await hashPassword(PW)],
+      );
+      return k.kid;
+    };
+    const keyRows = async (inst: string) =>
+      (await ownerQuery(`SELECT kid, status::text AS status, (encrypted_private_key IS NULL) AS destroyed FROM institution_keys WHERE institution_id = $1 ORDER BY kid`, [inst])).rows as {
+        kid: string;
+        status: string;
+        destroyed: boolean;
+      }[];
+    const activeCount = async (inst: string) => (await keyRows(inst)).filter((k) => k.status === 'ACTIVE').length;
+
+    beforeAll(async () => {
+      kidF = await seedInstitution(INST_F, 'inst-f', U_F, 'f@example.test');
+      await seedInstitution(INST_G, 'inst-g', U_G, 'g@example.test');
+      f = await loginAs('f@example.test');
+      g = await loginAs('g@example.test');
+    });
+
+    it('M1: markCompromised after exit is refused (409) and creates no key; before exit it still works', async () => {
+      await insertSnapshot(INST_F, 'INSTITUTION_EXIT', `continuity/${INST_F}/${randomUUID()}/${'f'.repeat(64)}/`, 'f'.repeat(64));
+      const before = await auditActions(INST_F);
+      const r = await call(f, 'POST', `/institution/keys/${kidF}/compromise`, { reason: 'laptop stolen', password: PW });
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toMatchObject({ error: { code: 'INSTITUTION_LEFT' } });
+      const rows = await keyRows(INST_F);
+      expect(rows).toEqual([{ kid: kidF, status: 'ACTIVE', destroyed: false }]); // unchanged, no replacement
+      expect(await auditActions(INST_F)).toHaveLength(before.length);
+      // rotation is refused too (existing freeze), so the exit cannot be undone through the API
+      expect((await call(f, 'POST', '/institution/keys/rotate', { password: PW })).statusCode).toBe(409);
+      expect(await keyRows(INST_F)).toHaveLength(1);
+      // an institution that has NOT left can still declare a compromise (B has no final snapshot): replacement created
+      const live = await call(b, 'GET', '/institution/keys');
+      const liveKid = (live.json() as { items: { kid: string }[] }).items[0]!.kid;
+      const ok = await call(b, 'POST', `/institution/keys/${liveKid}/compromise`, { reason: 'drill', password: PW });
+      expect(ok.statusCode).toBe(200);
+      expect(await activeCount(INST_B)).toBe(1);
+    });
+
+    it('M1: retiring at exit leaves zero ACTIVE keys, is audited once, is refused before exit, and lets destroy-keys finish', async () => {
+      // Not left yet (INST_B): refused, and the key stays ACTIVE.
+      await expect(retireKeysAtExit(db, { slug: 'inst-b' })).rejects.toMatchObject({ code: 'NO_FINAL_SNAPSHOT' });
+      expect(await activeCount(INST_B)).toBe(1);
+      await expect(retireKeysAtExit(db, { slug: 'Bad Slug' })).rejects.toMatchObject({ code: 'INVALID_SLUG' });
+      await expect(retireKeysAtExit(db, { slug: 'no-such-institution' })).rejects.toMatchObject({ code: 'INSTITUTION_NOT_FOUND' });
+
+      // F has left but its key is still ACTIVE: the destruction function refuses (the gap M1 described).
+      await expect(ownerQuery(`SELECT igaro_destroy_institution_keys($1::uuid)`, [INST_F])).rejects.toThrow();
+      expect(await activeCount(INST_F)).toBe(1);
+
+      const r = await retireKeysAtExit(db, { slug: 'inst-f' });
+      expect(r).toMatchObject({ retired: true, institutionId: INST_F, kids: [kidF] });
+      expect(await activeCount(INST_F)).toBe(0);
+      expect((await keyRows(INST_F))[0]).toMatchObject({ kid: kidF, status: 'RETIRED', destroyed: false });
+      const entries = (await auditActions(INST_F)).filter((e) => e.action === 'institution.keys_retired_at_exit');
+      expect(entries).toEqual([{ action: 'institution.keys_retired_at_exit', metadata: { kids: [kidF] } }]);
+      const row = (await ownerQuery(`SELECT actor_id FROM audit_logs WHERE institution_id = $1 AND action = 'institution.keys_retired_at_exit'`, [INST_F])).rows[0];
+      expect(row.actor_id).toBeNull();
+      expect(await chainOk(INST_F)).toBe(true);
+
+      // Repeat: nothing written.
+      expect(await retireKeysAtExit(db, { slug: 'inst-f' })).toMatchObject({ retired: false, kids: [] });
+      expect((await auditActions(INST_F)).filter((e) => e.action === 'institution.keys_retired_at_exit')).toHaveLength(1);
+
+      // The operator flow now completes: destroy, record. No ACTIVE key and no key material left.
+      const destroyed = (await ownerQuery(`SELECT igaro_destroy_institution_keys($1::uuid) AS kids`, [INST_F])).rows[0].kids as string[];
+      expect(destroyed).toEqual([kidF]);
+      expect(await recordKeysDestroyed(db, { slug: 'inst-f', kids: destroyed })).toMatchObject({ recorded: true });
+      expect(await keyRows(INST_F)).toEqual([{ kid: kidF, status: 'RETIRED', destroyed: true }]);
+      expect(await chainOk(INST_F)).toBe(true);
+
+      // After destruction a compromise declaration is still refused and still creates nothing.
+      const after = await call(f, 'POST', `/institution/keys/${kidF}/compromise`, { reason: 'late', password: PW });
+      expect(after.statusCode).toBe(409);
+      expect(await keyRows(INST_F)).toHaveLength(1);
+      expect(await activeCount(INST_F)).toBe(0);
+    });
+
+    it('M1: concurrent retire calls write one entry', async () => {
+      const h = '88888888-8888-4888-8888-888888888888';
+      await ownerQuery(`INSERT INTO institutions (id, name, slug, updated_at) VALUES ($1,'Inst h','inst-h',now())`, [h]);
+      const k = generateSigningKey(master);
+      await ownerQuery(
+        `INSERT INTO institution_keys (id, institution_id, kid, algorithm, public_key, encrypted_private_key, status) VALUES (gen_random_uuid(), $1, $2, 'Ed25519', $3, $4, 'ACTIVE')`,
+        [h, k.kid, k.publicKey, k.encryptedPrivateKey],
+      );
+      await insertSnapshot(h, 'INSTITUTION_EXIT', `continuity/${h}/${randomUUID()}/${'9'.repeat(64)}/`, '9'.repeat(64));
+      const rs = await Promise.all([1, 2, 3].map(() => retireKeysAtExit(db, { slug: 'inst-h' })));
+      expect(rs.filter((x) => x.retired)).toHaveLength(1);
+      expect((await auditActions(h)).filter((e) => e.action === 'institution.keys_retired_at_exit')).toHaveLength(1);
+      expect(await activeCount(h)).toBe(0);
+      expect(await chainOk(h)).toBe(true);
+    });
+
+    it('M2: a head signed by a COMPROMISED platform key makes the dashboard verifyChain invalid; ACTIVE and RETIRED still pass', async () => {
+      const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+      const pub = String(publicKey.export({ format: 'jwk' }).x);
+      const KID = 'head-test-1';
+      // One audit entry in G's chain, then a signed head over it.
+      const head = await db.withTenant({ kind: 'tenant', userId: U_G, institutionId: INST_G }, async (c) => (await appendAudit(c, { institutionId: INST_G, actorId: U_G, action: 'test.event' })).entryHash);
+      const signature = signAuditHead({ institutionId: INST_G, day: '2026-12-01', headHash: head }, privateKey);
+      await ownerQuery(
+        `INSERT INTO audit_head_hashes (id, institution_id, day, head_hash, signature, signer_kid) VALUES (gen_random_uuid(), $1, '2026-12-01', $2, $3, $4)`,
+        [INST_G, head, signature, KID],
+      );
+      const appWith = (status: 'ACTIVE' | 'RETIRED' | 'COMPROMISED' | null) =>
+        buildApp({
+          config: {
+            logLevel: 'silent',
+            rateLimit,
+            masterKey: master,
+            auditHeadPublicKeys: { [KID]: pub },
+            auditHeadKeyMeta: status ? { [KID]: { status, createdAt: null, retiredAt: null } } : {},
+          },
+          db,
+          storage,
+        });
+      const verifyOn = async (target: FastifyInstance) => (await call(g, 'GET', '/audit-logs/verify-chain', undefined, target)).json() as Record<string, unknown>;
+      for (const status of [null, 'ACTIVE', 'RETIRED'] as const) {
+        const t = await appWith(status);
+        const v = await verifyOn(t);
+        expect(v).toMatchObject({ valid: true, headsRecorded: true, signedHeads: { signaturesVerified: 1, compromisedKeyDays: [] } });
+        await t.close();
+      }
+      const bad = await appWith('COMPROMISED');
+      const v = await verifyOn(bad);
+      await bad.close();
+      expect(v).toMatchObject({
+        valid: false,
+        headsRecorded: false,
+        signedHeads: { checked: 1, signaturesVerified: 0, signatureInvalidDays: [], compromisedKeyDays: ['2026-12-01'] },
+      });
+    });
+
+    it('M2: the verify CLI also refuses a snapshot whose platform signer key is COMPROMISED (same rule, see tools/verify-cli snapshot tests)', () => {
+      // The CLI side is exercised by tools/verify-cli/src/snapshot.test.ts ("the signer key: ... COMPROMISED ... is exit 1");
+      // this test only pins that the dashboard and the published keys document read the SAME metadata source.
+      const e = platformKeyEntries({ k1: PUB_K1 }, { k1: { status: 'COMPROMISED', createdAt: null, retiredAt: null } });
+      expect(e).toEqual([expect.objectContaining({ kid: 'k1', status: 'COMPROMISED' })]);
+    });
+
+    it('Low: the internal export routes have a wall-clock limit (503 EXPORT_TIMEOUT) and the database statement limit is set per read', async () => {
+      expect(INTERNAL_EXPORT_ROUTE_MS).toBeGreaterThan(INTERNAL_EXPORT_STATEMENT_MS);
+      await expect(withRouteTimeout(20, new Promise(() => undefined))).rejects.toMatchObject({ statusCode: 503, code: 'EXPORT_TIMEOUT' });
+      await expect(withRouteTimeout(1000, Promise.resolve('ok'))).resolves.toBe('ok');
+      // A normal read still works under the limit (the statement_timeout is transaction-local, so the pool is not affected).
+      const req = await call(pa, 'POST', `/institutions/${INST_G}/export`);
+      const { exportId } = req.json() as { exportId: string };
+      const r = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/export/page',
+        headers: { ...json, authorization: `Bearer ${TOKEN}` },
+        payload: JSON.stringify({ institutionId: INST_G, exportId, section: 'auditLog', after: null, limit: 10 }),
+      });
+      expect(r.statusCode).toBe(200);
     });
   });
 });
