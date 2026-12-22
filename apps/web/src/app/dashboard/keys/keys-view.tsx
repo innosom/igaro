@@ -7,6 +7,7 @@ import type { SigningKey } from '@/lib/dash-types';
 import { Btn, Card, Loading, PageTitle, StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
 import { Alert, Field } from '@/components/ui';
 import { REASON_HINT } from '@/lib/erasure';
+import { EXPORT_NOTE_FOR_INSTITUTIONS } from '@/lib/export';
 
 const load = () => api.get<{ items: SigningKey[] }>('/institution/keys');
 
@@ -150,6 +151,9 @@ export function KeysView() {
           </table>
         </div>
       )}
+      <p data-export-note className="mt-6 break-words text-sm">
+        {EXPORT_NOTE_FOR_INSTITUTIONS}
+      </p>
     </>
   );
 }
