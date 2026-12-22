@@ -652,12 +652,15 @@ describe.skipIf(!url)('continuity snapshot end to end (needs Postgres)', () => {
     it('a snapshot with one byte changed (a status flipped REVOKED -> ACTIVE style edit)', async () => {
       const edited = tamper(finalSnap, (b) => Buffer.from(b.toString('utf8').replace('"status":"REVOKED"', '"status":"ACTIVE"')), base());
       copySig(edited);
-      const r = await runCli('revoked', edited, [], { noExpect: true });
+      // No --expect-sha256 here (it would hash the edited file); since T-133 that needs --trust-platform-key-only.
+      const r = await runCli('revoked', edited, ['--trust-platform-key-only'], { noExpect: true });
       expect(r.code).toBe(1);
       expect(r.parsed.reason).toBe('SNAPSHOT_INVALID');
       const flipped = tamper(finalSnap, (b) => { const x = Buffer.from(b); x[x.length - 5] = (x[x.length - 5] as number) ^ 1; return x; }, base());
       copySig(flipped);
-      expect((await runCli('active', flipped, [], { noExpect: true })).code).toBe(1);
+      expect((await runCli('active', flipped, ['--trust-platform-key-only'], { noExpect: true })).code).toBe(1);
+      // Without the flag or the fingerprint the check is refused (exit 3, T-133).
+      expect((await runCli('revoked', edited, [], { noExpect: true })).code).toBe(3);
     });
 
     it('a tampered signature file, and a signature from another key (not the published platform key)', async () => {
@@ -693,7 +696,7 @@ describe.skipIf(!url)('continuity snapshot end to end (needs Postgres)', () => {
       expect(allowed.parsed.snapshot.practiceList).toBe(true);
       let human = '';
       await cliMain(
-        [join(filesDir, 'active.credential.json'), '--status-snapshot', drillSnap, '--platform-keys', join(filesDir, 'platform-keys.json'), '--allow-non-final'],
+        [join(filesDir, 'active.credential.json'), '--status-snapshot', drillSnap, '--platform-keys', join(filesDir, 'platform-keys.json'), '--expect-sha256', snapshotSha256(readFileSync(drillSnap)), '--allow-non-final'],
         { stdout: (s) => { human += s; }, stderr: () => undefined, fetch: (() => { throw new Error('network disabled'); }) as unknown as typeof fetch },
       );
       expect(human).toContain('practice list');

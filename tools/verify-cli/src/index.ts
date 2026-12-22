@@ -26,5 +26,16 @@ export {
   type SnapshotCheckLine,
   type SnapshotVerifyInput,
 } from './snapshot-verify.js';
-export { main, formatHuman, formatSnapshotHuman, defaultSignaturePath, EXIT, USAGE, type CliIo, type SnapshotSources } from './cli.js';
+export {
+  main,
+  formatHuman,
+  formatSnapshotHuman,
+  defaultSignaturePath,
+  EXIT,
+  USAGE,
+  NOT_TIED_LABEL,
+  EXPECT_SHA256_REQUIRED,
+  type CliIo,
+  type SnapshotSources,
+} from './cli.js';
 export { InputError, NotFoundError, MAX_DOCUMENT_BYTES, MAX_SNAPSHOT_BYTES } from './sources.js';
