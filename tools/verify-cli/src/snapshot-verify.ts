@@ -15,6 +15,10 @@
 // Step 8 is evaluated before steps 6 and 7 are reported: an erased file can only ever end in 1, 6 or 8, so a SUSPENDED or
 // ACTIVE entry for an erasure record is reported as inconsistent rather than as SUSPENDED or EXPIRED (fail closed).
 //
+// Only --expect-sha256 ties the statuses to the institution's real final list (ADR 0085 decision 7): the platform key alone
+// can sign a forged list, and a current keys document ties keys, not statuses. `tiedToInstitution` says whether the
+// expected SHA-256 was given and matched; the CLI refuses a check without it unless --trust-platform-key-only is passed.
+//
 // Output facts never include the snapshot signature, salts, tokens or holder data (the snapshot has none).
 import {
   isExpired,
@@ -119,6 +123,11 @@ export interface SnapshotOutcome {
   exitCode: number;
   /** True when the result includes the credential's status from a trusted snapshot. */
   statusChecked: boolean;
+  /**
+   * True only when `expectSha256` was given and equals the snapshot SHA-256 (ADR 0085 decision 7). False means nothing but
+   * the platform key vouches for the list's statuses and keys.
+   */
+  tiedToInstitution: boolean;
   checks: SnapshotCheckLine[];
   snapshot: SnapshotFacts;
   credential?: CredentialSummary;
@@ -152,12 +161,14 @@ export function verifyAgainstSnapshot(input: SnapshotVerifyInput): SnapshotOutco
   let credential: CredentialSummary | undefined;
   let key: { kid: string; status: string } | undefined;
   let erased = false;
+  let tiedToInstitution = false;
 
   const done = (result: SnapshotResult, reason: SnapshotReasonCode, statusChecked = false): SnapshotOutcome => ({
     result,
     reason,
     exitCode: SNAPSHOT_RESULT_EXIT[result],
     statusChecked,
+    tiedToInstitution,
     checks,
     snapshot: facts,
     ...(credential ? { credential } : {}),
@@ -197,6 +208,13 @@ export function verifyAgainstSnapshot(input: SnapshotVerifyInput): SnapshotOutco
       return failStep1('SNAPSHOT_EXPECTED_SHA256', 'SHA-256 of the snapshot file does not equal --expect-sha256');
     }
     pass('SNAPSHOT_EXPECTED_SHA256', 'SHA-256 of the snapshot file equals --expect-sha256');
+    tiedToInstitution = true;
+  } else {
+    checks.push({
+      check: 'SNAPSHOT_EXPECTED_SHA256',
+      outcome: 'NOT_CHECKED',
+      detail: 'no --expect-sha256: the statuses are not tied to the institution\'s final list',
+    });
   }
 
   const signers = input.platformKeys.filter((k) => k.kid === sig.signerKid);

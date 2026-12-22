@@ -14,10 +14,15 @@
 //
 // With a final status snapshot (ADR 0075 D10; all files local, nothing fetched except an explicit --keys-url):
 //   igaro-verify credential.json --status-snapshot igaro-status-<slug>-<asOf>.json --platform-keys platform-keys.json
-//                [--snapshot-sig <file>] [--expect-sha256 <hex>] [--allow-non-final] [--keys keys.json | --keys-url URL]
+//                --expect-sha256 <hex> [--snapshot-sig <file>] [--allow-non-final] [--keys keys.json | --keys-url URL]
 //   0 VALID / VALID_WITH_WARNING (institution suspended), 1 failed (incl. SNAPSHOT_INVALID, SNAPSHOT_NOT_FINAL, KEY_MISMATCH,
 //   KEY_COMPROMISED), 2 EXPIRED, 3 wrong snapshot file or input error, 4 NOT FOUND in the snapshot,
 //   6 REVOKED, 7 SUSPENDED, 8 SUPERSEDED (new, stable).
+//   --expect-sha256 is required (T-133, ADR 0085 decision 7): only it ties the statuses to the institution's real final list.
+//   A leaked platform key can sign a forged list, and --keys/--keys-url ties keys, not statuses. Without it the check is
+//   refused with exit 3, with or without --keys, unless --trust-platform-key-only is passed; then every result is labelled
+//   "status not tied to the institution: the platform key alone vouches for this list" and carries
+//   "tiedToInstitution": false in --json ("tiedToInstitution": true whenever --expect-sha256 matched).
 // Output never contains the salt, the signature, the verification/holder token or the credential URL.
 import { parseArgs } from 'node:util';
 import {
@@ -75,14 +80,19 @@ Status snapshot (after an institution has left iGARO, or iGARO has stopped; loca
                              (up to 512 MiB); keys then come from the snapshot
   --snapshot-sig <file>      its signature file (default: the same name ending .sig.json)
   --platform-keys <file>     platform-keys.json with the platform signing keys (required)
-  --expect-sha256 <hex>      the snapshot SHA-256 from the continuity README or export manifest
+  --expect-sha256 <hex>      the snapshot SHA-256 from the continuity README or export manifest (required:
+                             only it ties the statuses to the institution's real final list)
+  --trust-platform-key-only  run without --expect-sha256, trusting the platform key alone; every result is
+                             labelled "status not tied to the institution" (JSON: "tiedToInstitution": false)
   --allow-non-final          accept a DRILL (practice) list; the result is labelled not final
-  --keys / --keys-url        optional with a snapshot: compared with the snapshot's keys
+  --keys / --keys-url        optional with a snapshot: compared with the snapshot's keys (ties keys, not
+                             statuses; does not replace --expect-sha256)
 The .ots file beside the snapshot (same name + .ots), if present, must commit to its SHA-256;
 run \`ots verify <snapshot>.json.ots\` for the Bitcoin check.
 
 Exit codes: 0 VALID, 1 VERIFICATION FAILED, 2 EXPIRED, 3 input error, 4 NOT FOUND, 5 ERASED,
 with a status snapshot also 6 REVOKED, 7 SUSPENDED, 8 SUPERSEDED (VALID WITH WARNING is 0).
+A status snapshot check without --expect-sha256 (and without --trust-platform-key-only) is refused with 3.
 Without a snapshot, revocation and suspension are not part of the signed data and are not checked offline.
 ERASED: the holder's details were erased at the institution's request; only the signature over
 the data hash can be checked.
@@ -163,6 +173,15 @@ export interface SnapshotSources {
   keys: string | null;
 }
 
+/** The label on every result of a check that nothing but the platform key vouches for (ADR 0085 decision 7). */
+export const NOT_TIED_LABEL = 'status not tied to the institution: the platform key alone vouches for this list';
+
+/** The fixed exit-3 message for a status snapshot check without --expect-sha256 (ADR 0085 decision 7). */
+export const EXPECT_SHA256_REQUIRED =
+  'a status snapshot check needs --expect-sha256 <hex>: pass --expect-sha256 with the snapshot SHA-256 from the continuity ' +
+  'README (continuity/<slug>/README.md) or the export manifest. --keys/--keys-url tie keys, not statuses. To trust the ' +
+  'platform key alone, pass --trust-platform-key-only';
+
 /** Human output for a status-snapshot check. Prints asOf, final, reason and the snapshot SHA-256; never the signature. */
 export function formatSnapshotHuman(o: SnapshotOutcome, sources: SnapshotSources): string {
   const lines: string[] = [];
@@ -172,6 +191,7 @@ export function formatSnapshotHuman(o: SnapshotOutcome, sources: SnapshotSources
   if (o.result === 'SUPERSEDED' && s.entry?.supersededBy) head += ` (replaced by ${s.entry.supersededBy})`;
   else if (!plainReason) head += ` (${o.reason})`;
   lines.push(head);
+  if (!o.tiedToInstitution) lines.push(`Warning: ${NOT_TIED_LABEL}.`);
   if (s.practiceList) lines.push(`Practice list, not final: status as of ${s.asOf} only.`);
   if (o.result === 'VALID_WITH_WARNING') lines.push(`Warning: the institution was SUSPENDED as of ${s.asOf}.`);
   lines.push('');
@@ -199,6 +219,7 @@ export function formatSnapshotHuman(o: SnapshotOutcome, sources: SnapshotSources
   lines.push(`  File:              ${sources.snapshot}`);
   lines.push(`  SHA-256:           ${s.sha256}`);
   lines.push('                     compare with the README in continuity/<slug>/ or the export manifest');
+  lines.push(`  Tied to institution: ${o.tiedToInstitution ? 'yes (equals --expect-sha256)' : 'no (no matching --expect-sha256)'}`);
   if (s.asOf !== undefined) {
     lines.push(`  As of:             ${s.asOf}`);
     lines.push(`  Final:             ${s.final ? 'yes' : 'no (practice list)'}`);
@@ -233,6 +254,7 @@ interface SnapshotArgs {
   keys?: string;
   keysUrl?: string;
   expectSha256?: string;
+  trustPlatformKeyOnly: boolean;
   allowNonFinal: boolean;
   json: boolean;
   now: Date;
@@ -258,6 +280,9 @@ async function runSnapshot(a: SnapshotArgs, io: CliIo, usageError: (m: string) =
     io.stderr(`igaro-verify: ${msg}\n`);
     return EXIT.INPUT_ERROR;
   };
+  // ADR 0085 decision 7: without --expect-sha256 only the platform key vouches for the statuses (and, without --keys, the
+  // keys). Refuse before reading any file, whether or not --keys/--keys-url is given, unless the user opts in explicitly.
+  if (expect === undefined && !a.trustPlatformKeyOnly) return fail(EXPECT_SHA256_REQUIRED);
   try {
     const credentialText = (await loadLocalBytes(a.credentialSrc, 'credential', MAX_DOCUMENT_BYTES, io)).toString('utf8');
     const credentialDoc = tryParseJson(credentialText);
@@ -333,6 +358,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         'platform-keys': { type: 'string' },
         'expect-sha256': { type: 'string' },
         'allow-non-final': { type: 'boolean', default: false },
+        'trust-platform-key-only': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
     });
@@ -374,6 +400,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         ...(values.keys !== undefined ? { keys: values.keys } : {}),
         ...(values['keys-url'] !== undefined ? { keysUrl: values['keys-url'] } : {}),
         ...(values['expect-sha256'] !== undefined ? { expectSha256: values['expect-sha256'] } : {}),
+        trustPlatformKeyOnly: values['trust-platform-key-only'] === true,
         allowNonFinal: values['allow-non-final'] === true,
         json: values.json === true,
         now,
@@ -386,6 +413,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     if (values[o] !== undefined) return usageError(`--${o} needs --status-snapshot`);
   }
   if (values['allow-non-final']) return usageError('--allow-non-final needs --status-snapshot');
+  if (values['trust-platform-key-only']) return usageError('--trust-platform-key-only needs --status-snapshot');
 
   const fail = (code: number, msg: string): number => {
     if (values.json) io.stdout(JSON.stringify({ result: code === EXIT.NOT_FOUND ? 'NOT_FOUND' : 'INPUT_ERROR', error: msg, exitCode: code }) + '\n');

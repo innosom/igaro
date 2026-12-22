@@ -21,7 +21,7 @@ import {
   type StatusSnapshotCredentialInput,
   type StatusSnapshotInput,
 } from '@igaro/core';
-import { EXIT, main, MAX_SNAPSHOT_BYTES, SNAPSHOT_EXIT, USAGE, type CliIo } from './index.js';
+import { EXIT, EXPECT_SHA256_REQUIRED, main, MAX_SNAPSHOT_BYTES, NOT_TIED_LABEL, SNAPSHOT_EXIT, USAGE, type CliIo } from './index.js';
 
 // ---- Frozen fixtures: the igaro.status-snapshot.v1 golden set of packages/core/src/status-snapshot.test.ts.
 const FIX = new URL('../fixtures/', import.meta.url);
@@ -68,7 +68,10 @@ const goldenFiles = (): Files => ({
   [G_SIG]: fx(G_SIG),
   'platform-keys.json': fx('golden-platform-keys.json'),
 });
-const goldenArgs = ['cred.json', '--status-snapshot', G_SNAP, '--platform-keys', 'platform-keys.json', '--now', NOW];
+/** Without --expect-sha256: refused with exit 3 since T-133 unless --trust-platform-key-only is added. */
+const goldenBase = ['cred.json', '--status-snapshot', G_SNAP, '--platform-keys', 'platform-keys.json', '--now', NOW];
+/** T-133 (ADR 0085 decision 7): the README fingerprint is required, so the golden runs pass the genuine one. */
+const goldenArgs = [...goldenBase, '--expect-sha256', GOLDEN_SNAPSHOT_SHA256];
 
 const OTS_MAGIC = Buffer.from('004f70656e54696d657374616d7073000050726f6f6600bf89e2e884e89294', 'hex');
 const ots = (sha: string) => Buffer.concat([OTS_MAGIC, Buffer.from([0x01, 0x08]), Buffer.from(sha, 'hex'), Buffer.from([0x00, 0x83, 0xdf])]);
@@ -80,7 +83,7 @@ function noSecrets(r: Run, extra: string[] = []): void {
   }
 }
 
-describe('golden status snapshot (frozen fixtures)', () => {
+describe('golden status snapshot (frozen fixtures; with the genuine --expect-sha256, required since T-133)', () => {
   it('the fixture bytes hash to the golden value and have no trailing newline', () => {
     const b = fx(G_SNAP);
     expect(createHash('sha256').update(b).digest('hex')).toBe(GOLDEN_SNAPSHOT_SHA256);
@@ -99,6 +102,8 @@ describe('golden status snapshot (frozen fixtures)', () => {
     expect(r.out).toContain('Status:            ACTIVE since 2026-08-13T00:00:00Z');
     expect(r.out).toContain('platform key igaro-head-2026-01 (RETIRED)');
     expect(r.out).toContain('no .ots proof beside the snapshot');
+    expect(r.out).toContain('Tied to institution: yes (equals --expect-sha256)');
+    expect(r.out).not.toContain(NOT_TIED_LABEL);
     expect(r.fetched).toEqual([]);
     noSecrets(r, ['EAU20260125']);
   });
@@ -109,6 +114,7 @@ describe('golden status snapshot (frozen fixtures)', () => {
     expect(j.result).toBe('VALID');
     expect(j.exitCode).toBe(0);
     expect(j.statusChecked).toBe(true);
+    expect(j.tiedToInstitution).toBe(true);
     expect(j.snapshot).toMatchObject({
       sha256: GOLDEN_SNAPSHOT_SHA256, asOf: '2026-12-15T12:00:00Z', final: true, reason: 'INSTITUTION_EXIT',
       practiceList: false, signerKid: 'igaro-head-2026-01', ots: 'ABSENT',
@@ -118,13 +124,13 @@ describe('golden status snapshot (frozen fixtures)', () => {
   });
 
   it('--expect-sha256: equal passes (any case), different is exit 1', async () => {
-    expect((await run([...goldenArgs, '--expect-sha256', GOLDEN_SNAPSHOT_SHA256.toUpperCase()], goldenFiles())).code).toBe(0);
-    const r = await run([...goldenArgs, '--expect-sha256', 'ab'.repeat(32)], goldenFiles());
+    expect((await run([...goldenBase, '--expect-sha256', GOLDEN_SNAPSHOT_SHA256.toUpperCase()], goldenFiles())).code).toBe(0);
+    const r = await run([...goldenBase, '--expect-sha256', 'ab'.repeat(32)], goldenFiles());
     expect(r.code).toBe(EXIT.VERIFICATION_FAILED);
     expect(r.out).toContain('SNAPSHOT_INVALID');
     expect(r.out).toContain('does not equal --expect-sha256');
     expect(r.out).not.toContain('Holder:');
-    expect((await run([...goldenArgs, '--expect-sha256', 'xyz'], goldenFiles())).code).toBe(EXIT.INPUT_ERROR);
+    expect((await run([...goldenBase, '--expect-sha256', 'xyz'], goldenFiles())).code).toBe(EXIT.INPUT_ERROR);
   });
 
   it('a tampered snapshot (one changed byte) is exit 1 SNAPSHOT_INVALID and the credential is not judged', async () => {
@@ -201,7 +207,7 @@ describe('golden status snapshot (frozen fixtures)', () => {
 
 describe('arguments', () => {
   it('snapshot options need --status-snapshot, and --status-snapshot needs --platform-keys', async () => {
-    for (const extra of [['--platform-keys', 'p.json'], ['--snapshot-sig', 's'], ['--expect-sha256', 'ab'.repeat(32)], ['--allow-non-final']]) {
+    for (const extra of [['--platform-keys', 'p.json'], ['--snapshot-sig', 's'], ['--expect-sha256', 'ab'.repeat(32)], ['--allow-non-final'], ['--trust-platform-key-only']]) {
       expect((await run(['cred.json', '--keys', 'keys.json', ...extra], goldenFiles())).code).toBe(EXIT.INPUT_ERROR);
     }
     const r = await run(['cred.json', '--status-snapshot', G_SNAP], goldenFiles());
@@ -220,28 +226,28 @@ describe('arguments', () => {
     expect(a.err).not.toContain('tok');
   });
   it('help lists the new options and codes; 0 to 5 are unchanged', () => {
-    for (const o of ['--status-snapshot', '--snapshot-sig', '--platform-keys', '--expect-sha256', '--allow-non-final', '6 REVOKED', '7 SUSPENDED', '8 SUPERSEDED', '5 ERASED']) {
+    for (const o of ['--status-snapshot', '--snapshot-sig', '--platform-keys', '--expect-sha256', '--trust-platform-key-only', '--allow-non-final', '6 REVOKED', '7 SUSPENDED', '8 SUPERSEDED', '5 ERASED']) {
       expect(USAGE).toContain(o);
     }
     expect(EXIT).toEqual({ VALID: 0, VERIFICATION_FAILED: 1, EXPIRED: 2, INPUT_ERROR: 3, NOT_FOUND: 4, ERASED: 5 });
     expect(SNAPSHOT_EXIT).toEqual({ REVOKED: 6, SUSPENDED: 7, SUPERSEDED: 8 });
   });
-  it('refuses a snapshot over 512 MiB without reading it (real file system, sparse file)', async () => {
+  it('refuses a snapshot over 512 MiB without reading it (real file system, sparse file; --expect-sha256 passed so the T-133 refusal does not come first)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'igaro-snap-'));
     const big = join(dir, 'big.json');
     writeFileSync(big, '');
     truncateSync(big, MAX_SNAPSHOT_BYTES + 1);
     writeFileSync(join(dir, 'cred.json'), fx('golden-credential.json'));
     writeFileSync(join(dir, 'pk.json'), fx('golden-platform-keys.json'));
-    const r = await run([join(dir, 'cred.json'), '--status-snapshot', big, '--platform-keys', join(dir, 'pk.json')], {}, true);
+    const r = await run([join(dir, 'cred.json'), '--status-snapshot', big, '--platform-keys', join(dir, 'pk.json'), '--expect-sha256', GOLDEN_SNAPSHOT_SHA256], {}, true);
     expect(r.code).toBe(EXIT.INPUT_ERROR);
     expect(r.err).toContain('status snapshot: file too large');
   });
-  it('reads real files from disk (golden set copied to a temp dir, with .ots)', async () => {
+  it('reads real files from disk (golden set copied to a temp dir, with .ots; with the genuine --expect-sha256, required since T-133)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'igaro-snap-'));
     for (const [n, b] of Object.entries(goldenFiles())) writeFileSync(join(dir, n), b);
     writeFileSync(join(dir, `${G_SNAP}.ots`), ots(GOLDEN_SNAPSHOT_SHA256));
-    const r = await run([join(dir, 'cred.json'), '--status-snapshot', join(dir, G_SNAP), '--platform-keys', join(dir, 'platform-keys.json'), '--now', NOW], {}, true);
+    const r = await run([join(dir, 'cred.json'), '--status-snapshot', join(dir, G_SNAP), '--platform-keys', join(dir, 'platform-keys.json'), '--expect-sha256', GOLDEN_SNAPSHOT_SHA256, '--now', NOW], {}, true);
     expect(r.code).toBe(0);
     expect(r.out).toContain('commits to this SHA-256');
   });
@@ -328,6 +334,8 @@ interface SnapOpts {
   credentials?: StatusSnapshotCredentialInput[];
   institutionId?: string;
   keyPublic?: string;
+  /** Replace the institution keys in the list (forged lists, T-133). */
+  keys?: StatusSnapshotInput['keys'];
 }
 
 function snapshotFiles(o: SnapOpts = {}): { snap: Buffer; sig: Buffer; sha: string } {
@@ -337,7 +345,7 @@ function snapshotFiles(o: SnapOpts = {}): { snap: Buffer; sig: Buffer; sha: stri
     asOf: '2026-12-15T12:00:00Z',
     institution: { id: o.institutionId ?? INST, slug: 'test-inst', name: 'Test Institute', status: o.institutionStatus ?? 'ACTIVE' },
     auditChainHead: { seq: 17, entryHash: 'aa'.repeat(32) },
-    keys: [{ kid: instKey.kid, publicKey: o.keyPublic ?? instKey.publicKey, status: o.keyStatus ?? 'RETIRED', createdAt: '2026-08-01T00:00:00Z', retiredAt: '2026-12-15T12:00:00Z' }],
+    keys: o.keys ?? [{ kid: instKey.kid, publicKey: o.keyPublic ?? instKey.publicKey, status: o.keyStatus ?? 'RETIRED', createdAt: '2026-08-01T00:00:00Z', retiredAt: '2026-12-15T12:00:00Z' }],
     credentials: o.credentials ?? baseEntries(),
   });
   const snap = statusSnapshotBytes(s);
@@ -351,10 +359,20 @@ const platformKeysDoc = (status = 'ACTIVE') =>
 const SNAP = 'igaro-status-test-inst-20261215T120000Z.json';
 const SIG = 'igaro-status-test-inst-20261215T120000Z.sig.json';
 
+/**
+ * Builds a list from `o` and checks `c` against it. Since T-133 the check passes that list's own SHA-256 as --expect-sha256
+ * (the list is genuine: the test signed it as the platform), so every D10 scenario below runs as documented use does.
+ */
 async function check(c: Cred | Record<string, unknown>, o: SnapOpts = {}, extraArgs: string[] = [], extraFiles: Files = {}): Promise<Run> {
-  const { snap, sig } = snapshotFiles(o);
+  const files = snapshotFiles(o);
+  return checkAgainst(c, files, ['--expect-sha256', files.sha, ...extraArgs], extraFiles);
+}
+
+/** Checks `c` against given list files with exactly `args` (no --expect-sha256 added). */
+async function checkAgainst(c: Cred | Record<string, unknown>, files: { snap: Buffer; sig: Buffer }, args: string[] = [], extraFiles: Files = {}): Promise<Run> {
+  const { snap, sig } = files;
   const file = 'file' in c ? (c as Cred).file : c;
-  return run(['cred.json', '--status-snapshot', SNAP, '--platform-keys', 'pk.json', '--now', NOW, ...extraArgs], {
+  return run(['cred.json', '--status-snapshot', SNAP, '--platform-keys', 'pk.json', '--now', NOW, ...args], {
     'cred.json': JSON.stringify(file),
     [SNAP]: snap,
     [SIG]: sig,
@@ -365,7 +383,8 @@ async function check(c: Cred | Record<string, unknown>, o: SnapOpts = {}, extraA
 
 const SENTINELS = ['Sentinel Holder Name', 'EXT-SENTINEL-1', 'Sentinel Program'];
 
-describe('D10 exit codes', () => {
+// T-133: every D10 block below checks with the list's genuine --expect-sha256 (see check()), as the fingerprint is required.
+describe('D10 exit codes (with the genuine --expect-sha256, required since T-133)', () => {
   it('ACTIVE -> 0 VALID', async () => {
     const r = await check(active);
     expect(r.code).toBe(0);
@@ -429,7 +448,7 @@ describe('D10 exit codes', () => {
   });
 });
 
-describe('D10 step 1: DRILL lists', () => {
+describe('D10 step 1: DRILL lists (with the genuine --expect-sha256, required since T-133)', () => {
   it('a DRILL list without --allow-non-final -> 1 SNAPSHOT_NOT_FINAL, credential not judged', async () => {
     const r = await check(revoked, { reason: 'DRILL' });
     expect(r.code).toBe(1);
@@ -445,7 +464,7 @@ describe('D10 step 1: DRILL lists', () => {
   });
 });
 
-describe('D10 step 3: key consistency', () => {
+describe('D10 step 3: key consistency (with the genuine --expect-sha256, required since T-133)', () => {
   const keysDoc = (k: Record<string, unknown>[]) => JSON.stringify({ keys: k });
   const ok = { kid: instKey.kid, alg: 'Ed25519', publicKey: instKey.publicKey, status: 'RETIRED', createdAt: '2026-08-01T00:00:00.000Z', retiredAt: null };
   it('same key -> passes', async () => {
@@ -484,7 +503,7 @@ describe('D10 step 3: key consistency', () => {
   });
 });
 
-describe('D10 step 5: entry must match the signed file', () => {
+describe('D10 step 5: entry must match the signed file (with the genuine --expect-sha256, required since T-133)', () => {
   it('credential number differs -> 1', async () => {
     const creds = baseEntries();
     creds[0] = { ...creds[0]!, credentialNumber: '2026-000098' };
@@ -504,7 +523,7 @@ describe('D10 step 5: entry must match the signed file', () => {
   });
 });
 
-describe('D10 step 8: erased (tombstone) files', () => {
+describe('D10 step 8: erased (tombstone) files (with the genuine --expect-sha256, required since T-133)', () => {
   const tomb = (c: Cred) => ({
     ...c.file,
     payload: buildCredentialTombstone(c.payload, c.dataHash, '2026-12-10T12:00:00Z'),
@@ -528,5 +547,130 @@ describe('D10 step 8: erased (tombstone) files', () => {
   it('a tombstone with a bad signature -> 1 before any status', async () => {
     const t = { ...tomb(revoked), signature: String(superseded.file.signature) };
     expect((await check(t)).code).toBe(1);
+  });
+});
+
+// ---- T-133 (ADR 0085 decision 7; security review H1 and re-review M on T-130): a leaked platform key alone must not be
+// enough for a clean status result. Every forged list below is signed with the valid, ACTIVE platform key and has no .ots.
+describe('T-133: --expect-sha256 is required for a status result from a snapshot', () => {
+  const TRUST = '--trust-platform-key-only';
+  const keysDoc = (k: Record<string, unknown>[]) => JSON.stringify({ keys: k });
+  /** The institution's genuine published keys document. */
+  const genuineKeys = { 'k.json': keysDoc([{ kid: instKey.kid, alg: 'Ed25519', publicKey: instKey.publicKey, status: 'RETIRED', createdAt: '2026-08-01T00:00:00.000Z', retiredAt: null }]) };
+  /** The genuine final list; its SHA-256 is the README fingerprint. */
+  const genuine = snapshotFiles();
+  const GENUINE_SHA = genuine.sha;
+
+  const attacker = newKey();
+  const forgedKey = (kid: string) => [{ kid, publicKey: attacker.publicKey, status: 'ACTIVE' as const, createdAt: '2026-08-01T00:00:00Z', retiredAt: null }];
+  // (a1) the forger's own key under its own kid: the kid is missing from the genuine keys document.
+  const forgedNewKid = issue('2026-666001', { key: attacker });
+  const listNewKid = snapshotFiles({ keys: forgedKey(attacker.kid), credentials: [entry(forgedNewKid, 'ACTIVE')] });
+  // (a2) the forger's key bytes under the institution's genuine kid.
+  const forgedReusedKid = issue('2026-666002', { key: { ...attacker, kid: instKey.kid } });
+  const listReusedKid = snapshotFiles({ keys: forgedKey(instKey.kid), credentials: [entry(forgedReusedKid, 'ACTIVE')] });
+  // (b) genuine keys kept, a genuine REVOKED entry flipped to ACTIVE.
+  const flippedList = snapshotFiles({
+    credentials: baseEntries().map((e) => (e.dataHash === revoked.dataHash ? { ...e, status: 'ACTIVE' as const } : e)),
+  });
+
+  const forged = [
+    ['a new kid', forgedNewKid, listNewKid],
+    ['a reused kid with different key bytes', forgedReusedKid, listReusedKid],
+  ] as const;
+
+  for (const [label, cred, list] of forged) {
+    describe(`a forged list naming an attacker institution key (${label}), its credential listed ACTIVE`, () => {
+      it('no options -> exit 3 with the fixed message, nothing judged', async () => {
+        const r = await checkAgainst(cred, list);
+        expect(r.code).toBe(EXIT.INPUT_ERROR);
+        expect(r.err).toContain(EXPECT_SHA256_REQUIRED);
+        expect(r.err).toContain('--expect-sha256');
+        expect(r.err).toContain('continuity README');
+        expect(r.out).toBe('');
+        const j = await checkAgainst(cred, list, ['--json']);
+        expect(j.code).toBe(EXIT.INPUT_ERROR);
+        expect(JSON.parse(j.out)).toMatchObject({ result: 'INPUT_ERROR', exitCode: 3, error: EXPECT_SHA256_REQUIRED });
+      });
+      it(`${TRUST} -> exit 0, labelled not tied to the institution (human and JSON)`, async () => {
+        const r = await checkAgainst(cred, list, [TRUST]);
+        expect(r.code).toBe(EXIT.VALID);
+        expect(r.out).toMatch(/^Result: VALID\n/);
+        expect(r.out).toContain(`Warning: ${NOT_TIED_LABEL}.`);
+        expect(r.out).toContain('Tied to institution: no');
+        expect(r.out).toContain('no .ots proof beside the snapshot');
+        const j = JSON.parse((await checkAgainst(cred, list, [TRUST, '--json'])).out) as Record<string, unknown>;
+        expect(j).toMatchObject({ result: 'VALID', exitCode: 0, tiedToInstitution: false });
+      });
+      it('the genuine --expect-sha256 -> exit 1 SNAPSHOT_INVALID', async () => {
+        for (const extra of [[], [TRUST]]) {
+          const r = await checkAgainst(cred, list, ['--expect-sha256', GENUINE_SHA, '--json', ...extra]);
+          expect(r.code).toBe(EXIT.VERIFICATION_FAILED);
+          expect(JSON.parse(r.out)).toMatchObject({ reason: 'SNAPSHOT_INVALID', tiedToInstitution: false });
+        }
+      });
+      it('the genuine --keys alone -> exit 3 (keys are not statuses)', async () => {
+        const r = await checkAgainst(cred, list, ['--keys', 'k.json'], genuineKeys);
+        expect(r.code).toBe(EXIT.INPUT_ERROR);
+        expect(r.err).toContain(EXPECT_SHA256_REQUIRED);
+      });
+      it(`the genuine --keys with ${TRUST} -> exit 1 KEY_MISMATCH`, async () => {
+        const r = await checkAgainst(cred, list, ['--keys', 'k.json', TRUST, '--json'], genuineKeys);
+        expect(r.code).toBe(EXIT.VERIFICATION_FAILED);
+        expect(JSON.parse(r.out)).toMatchObject({ reason: 'KEY_MISMATCH', tiedToInstitution: false });
+      });
+    });
+  }
+
+  describe('a forged list keeping the genuine keys, a genuine REVOKED entry flipped to ACTIVE', () => {
+    it('the genuine credential with the genuine --keys only -> not a clean exit 0 (exit 3)', async () => {
+      const r = await checkAgainst(revoked, flippedList, ['--keys', 'k.json'], genuineKeys);
+      expect(r.code).toBe(EXIT.INPUT_ERROR);
+      expect(r.err).toContain(EXPECT_SHA256_REQUIRED);
+    });
+    it(`with ${TRUST} the (forged) VALID is labelled not tied to the institution`, async () => {
+      const r = await checkAgainst(revoked, flippedList, ['--keys', 'k.json', TRUST], genuineKeys);
+      expect(r.code).toBe(EXIT.VALID);
+      expect(r.out).toContain(`Warning: ${NOT_TIED_LABEL}.`);
+      const j = JSON.parse((await checkAgainst(revoked, flippedList, ['--keys', 'k.json', TRUST, '--json'], genuineKeys)).out) as Record<string, unknown>;
+      expect(j.tiedToInstitution).toBe(false);
+    });
+    it('the genuine --expect-sha256 -> exit 1 SNAPSHOT_INVALID (with or without --keys)', async () => {
+      for (const extra of [[], ['--keys', 'k.json']]) {
+        const r = await checkAgainst(revoked, flippedList, ['--expect-sha256', GENUINE_SHA, '--json', ...extra], genuineKeys);
+        expect(r.code).toBe(EXIT.VERIFICATION_FAILED);
+        expect(JSON.parse(r.out).reason).toBe('SNAPSHOT_INVALID');
+      }
+    });
+    it('against the genuine list with its --expect-sha256 the same credential is REVOKED (6) and tied', async () => {
+      const r = await checkAgainst(revoked, genuine, ['--expect-sha256', GENUINE_SHA, '--keys', 'k.json', '--json'], genuineKeys);
+      expect(r.code).toBe(SNAPSHOT_EXIT.REVOKED);
+      expect(JSON.parse(r.out)).toMatchObject({ result: 'REVOKED', tiedToInstitution: true });
+    });
+  });
+
+  describe('labels and refusal details', () => {
+    it('the refusal comes before any file is read (a missing file is not reported)', async () => {
+      const r = await run(['missing.json', '--status-snapshot', SNAP, '--platform-keys', 'pk.json'], {});
+      expect(r.code).toBe(EXIT.INPUT_ERROR);
+      expect(r.err).toContain(EXPECT_SHA256_REQUIRED);
+      expect(r.err).not.toContain('missing.json');
+    });
+    it('a matching --expect-sha256 is tied (no label) even with the flag; every result kind carries the label with the flag alone', async () => {
+      const tied = await checkAgainst(active, genuine, ['--expect-sha256', GENUINE_SHA, TRUST, '--json']);
+      expect(JSON.parse(tied.out)).toMatchObject({ result: 'VALID', tiedToInstitution: true });
+      const tiedHuman = await checkAgainst(active, genuine, ['--expect-sha256', GENUINE_SHA, TRUST]);
+      expect(tiedHuman.out).not.toContain(NOT_TIED_LABEL);
+      for (const [c, code] of [[active, 0], [revoked, 6], [suspended, 7], [superseded, 8], [expired, 2], [notListed, 4]] as const) {
+        const r = await checkAgainst(c, genuine, [TRUST]);
+        expect(r.code).toBe(code);
+        expect(r.out).toContain(`Warning: ${NOT_TIED_LABEL}.`);
+        expect(JSON.parse((await checkAgainst(c, genuine, [TRUST, '--json'])).out).tiedToInstitution).toBe(false);
+      }
+    });
+    it('exit codes 0 to 8 keep their meanings', () => {
+      expect(EXIT).toEqual({ VALID: 0, VERIFICATION_FAILED: 1, EXPIRED: 2, INPUT_ERROR: 3, NOT_FOUND: 4, ERASED: 5 });
+      expect(SNAPSHOT_EXIT).toEqual({ REVOKED: 6, SUSPENDED: 7, SUPERSEDED: 8 });
+    });
   });
 });

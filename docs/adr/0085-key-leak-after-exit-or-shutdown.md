@@ -96,7 +96,7 @@ so a forger's site vouches for itself; such a check is never trustworthy, before
 7. **The CLI must not give a clean status result from a list whose statuses nothing ties to the real final list (T-133,
    igaro-crypto-core).** Only `--expect-sha256` does that; `--keys`/`--keys-url` ties keys only. A status snapshot check without
    `--expect-sha256` is trusting the platform key alone, which H1 and the re-review show is enough to forge a credential (no
-   `--keys`) or to flip a status (with `--keys`). Recommended: refuse it with exit 3 (input error: "pass --expect-sha256 from the
+   `--keys`) or to flip a status (with `--keys`). Done in T-133: refuse it with exit 3 (input error: "pass --expect-sha256 from the
    continuity README"), whether or not `--keys` is given, unless the new flag `--trust-platform-key-only` is passed; with that
    flag the check runs as today but every result is labelled "status not tied to the institution: the platform key alone vouches
    for this list" in human output and `"tiedToInstitution": false` in JSON. Exit codes 0 to 8 keep their meanings; this only adds

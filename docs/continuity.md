@@ -182,7 +182,8 @@ after iGARO has shut down" (ADR 0085). In short: with the final list and `--expe
 (exit 4) and a forged list fails (exit 1). A check without the list cannot catch a credential forged with a leaked institution
 key until that key is marked COMPROMISED in the keys file used. A list check without `--expect-sha256` can be fooled by a
 leaked platform key alone, even with a genuine `--keys` (which ties the keys, not the statuses: a forged list can show a revoked
-credential as valid), so always pass the fingerprint. Never rely on a credential given only as a web address: without `--keys`
+credential as valid), so always pass the fingerprint; since T-133 the tool refuses a list check without it (exit 3) unless
+`--trust-platform-key-only` is passed, and then labels every result as not tied to the institution. Never rely on a credential given only as a web address: without `--keys`
 the tool takes the keys from the same site, so always pass `--keys`.
 
 `CONTINUITY_KEY_YEARS` (default 10, minimum 5; read by `continuityKeyYears()` in `@igaro/db`) is the number of years the
@@ -198,13 +199,19 @@ igaro-verify credential.json --status-snapshot igaro-status-tolmo-20310630T12000
   --platform-keys platform-keys.json --expect-sha256 <fingerprint from the README>
 ```
 
-`--expect-sha256` makes the tool refuse any list other than the one in the README. If the institution's current `keys.json`
-is still online or archived, add `--keys keys.json` too: it lets the tool notice a key that was marked compromised after the
-list was made.
+`--expect-sha256` makes the tool refuse any list other than the one in the README, and it is **required** (T-133, ADR 0085
+decision 7): only the fingerprint ties the statuses to the institution's real final list. Without it the tool stops with
+exit 3 and asks for it, even if you pass `--keys` (a keys file ties the keys, not the statuses; a list forged with a leaked
+platform key can keep the genuine keys and show a revoked credential as valid). If you have no fingerprint and accept trusting
+the platform key alone, pass `--trust-platform-key-only`: the check then runs, but every result is labelled "status not tied
+to the institution: the platform key alone vouches for this list" (and `"tiedToInstitution": false` with `--json`; it is
+`true` whenever `--expect-sha256` matched). Do not rely on such a result. If the institution's current `keys.json` is still
+online or archived, add `--keys keys.json` too: it lets the tool notice a key that was marked compromised after the list was
+made.
 
 The tool checks, in this order, and stops at the first problem:
 1. the status list is genuine (signed by a published, non-compromised platform key, unchanged, and matching
-   `--expect-sha256` if given) and is a **final** list (a practice list is refused unless you pass `--allow-non-final`, and
+   `--expect-sha256`, or labelled not tied with `--trust-platform-key-only`) and is a **final** list (a practice list is refused unless you pass `--allow-non-final`, and
    is then clearly labelled as practice);
 2. the credential belongs to the institution of that list;
 3. if you also gave a current keys file: the key in it is the same as in the list, and it is not marked compromised (a later
@@ -218,7 +225,8 @@ The tool checks, in this order, and stops at the first problem:
 
 Results and exit codes: 0 valid (or valid with warning), 1 verification failed (including a fake, altered, wrong-fingerprint
 or practice status list, a key mismatch or a key marked compromised),
-2 expired, 3 input error, 4 not found in the list, 5 erased (only without a status list), 6 revoked, 7 suspended,
+2 expired, 3 input error (including the wrong institution's list, or no `--expect-sha256` without
+`--trust-platform-key-only`), 4 not found in the list, 5 erased (only without a status list), 6 revoked, 7 suspended,
 8 superseded. The tool makes no calls to iGARO. It does not check Bitcoin itself; run `ots verify` for that.
 
 ## 5. Suggested contract wording (DRAFT, for lawyer review)

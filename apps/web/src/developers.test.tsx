@@ -36,6 +36,7 @@ import {
   PLATFORM_KEYS_PATH,
   SCHEMA_VERSION,
   SIGNATURE_PREFIX,
+  SNAPSHOT_CLI_COMMAND,
   SNAPSHOT_OPTIONS,
   SNAPSHOT_SCHEMA_VERSION,
   VERIFY_FIELDS,
@@ -236,6 +237,24 @@ describe('drift: verify CLI', () => {
   it('documents the status snapshot: options, schema version and platform keys path match the real code', () => {
     const cli = src('tools/verify-cli/src/cli.ts');
     for (const o of SNAPSHOT_OPTIONS) expect(cli, o.name).toContain(o.name.split(' ')[0]!);
+    // Every option the CLI parses, other than the general ones, is documented in the status list table (T-133).
+    const block = /options: \{([\s\S]*?)\n {6}\},/.exec(cli);
+    expect(block, 'parseArgs options in tools/verify-cli/src/cli.ts').not.toBeNull();
+    const parsed = [...block![1]!.matchAll(/^\s+'?([a-z0-9-]+)'?: \{/gm)].map((x) => `--${x[1]}`);
+    expect(parsed).toContain('--trust-platform-key-only');
+    const general = ['--keys', '--keys-url', '--json', '--now', '--help'];
+    const documented = SNAPSHOT_OPTIONS.map((o) => o.name.split(' ')[0]!);
+    expect(parsed.filter((o) => !general.includes(o)).sort()).toEqual([...documented].sort());
+  });
+
+  it('documents that --expect-sha256 is required with a status snapshot and what --trust-platform-key-only does (T-133)', () => {
+    const expectOpt = SNAPSHOT_OPTIONS.find((o) => o.name.startsWith('--expect-sha256'))!;
+    expect(expectOpt.text).toContain('Required');
+    const trust = SNAPSHOT_OPTIONS.find((o) => o.name === '--trust-platform-key-only')!;
+    expect(trust.text).toContain('tiedToInstitution');
+    expect(src('tools/verify-cli/src/cli.ts')).toContain('"tiedToInstitution": false');
+    expect(EXIT_CODES_DOC.find((e) => e.code === 3)!.text).toContain('--expect-sha256');
+    expect(SNAPSHOT_CLI_COMMAND).toContain('--expect-sha256');
     expect(src('packages/core/src/index.ts') + src('packages/core/src/status-snapshot.ts')).toContain(SNAPSHOT_SCHEMA_VERSION);
     expect(src('apps/api/src/public-lookups.ts') + src('apps/api/src/app.ts')).toContain(PLATFORM_KEYS_PATH);
   });

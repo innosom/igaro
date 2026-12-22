@@ -121,7 +121,7 @@ export const EXIT_CODES_DOC: ExitRow[] = [
   { code: 0, name: 'VALID', text: 'Authentic and unaltered. With a keys file: signed by an ACTIVE or RETIRED published key and not expired. With a status snapshot: also valid in the final list, possibly with a warning that the institution was suspended.' },
   { code: 1, name: 'VERIFICATION_FAILED', text: 'Tampered, bad signature, unknown or COMPROMISED key, or not a credential file. With a status snapshot also: a fake, altered, wrong-fingerprint or practice list, a key mismatch or a key marked compromised.' },
   { code: 2, name: 'EXPIRED', text: 'Authentic but past its signed expiry.' },
-  { code: 3, name: 'INPUT_ERROR', text: 'Bad arguments, unreadable file, malformed keys document or network error.' },
+  { code: 3, name: 'INPUT_ERROR', text: 'Bad arguments, unreadable file, malformed keys document or network error. With a status snapshot also: the list belongs to another institution, or --expect-sha256 is missing (unless --trust-platform-key-only is passed).' },
   { code: 4, name: 'NOT_FOUND', text: 'A credential.json address answered 404, or (with a status snapshot) the credential is not in the list.' },
   { code: 5, name: 'ERASED', text: 'The holder’s details were erased at the institution’s request. The signature over the data hash is genuine, but the details cannot be checked. Only without a status snapshot.' },
   { code: 6, name: 'REVOKED', text: 'Only with --status-snapshot: the final list shows the credential as revoked. Do not accept it.' },
@@ -140,7 +140,9 @@ export const SNAPSHOT_CLI_COMMAND = `node tools/verify-cli/dist/bin.js credentia
 export const SNAPSHOT_OPTIONS: Row[] = [
   { name: '--status-snapshot FILE', text: 'The final status list, igaro-status-<slug>-<time>.json. Its signature file (same name ending .sig.json) must sit beside it; a .json.ots timestamp proof beside it is read if present. The credential must be a local file.' },
   { name: '--platform-keys FILE', text: 'platform-keys.json: the platform’s public signing keys. Required with --status-snapshot.' },
-  { name: '--expect-sha256 HEX', text: 'The list’s SHA-256, 64 hex characters, from the continuity README or the export manifest. Any other list is refused.' },
+  { name: '--expect-sha256 HEX', text: 'Required. The list’s SHA-256, 64 hex characters, from the continuity README or the export manifest. Any other list is refused. Only this ties the statuses to the institution’s real final list; without it the check stops with exit 3, even with --keys.' },
+  { name: '--trust-platform-key-only', text: 'Run without --expect-sha256 and trust the platform key alone. Not recommended: a leaked platform key could then forge a list. Every result is labelled “status not tied to the institution” (in --json: "tiedToInstitution": false).' },
+  { name: '--snapshot-sig FILE', text: 'The list’s signature file, if it is not beside the list with the same name ending .sig.json.' },
   { name: '--allow-non-final', text: 'Accept a practice (not final) list. The result is labelled not final.' },
 ];
 
