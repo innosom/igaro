@@ -1,11 +1,19 @@
 // `pnpm --filter @igaro/worker continuity-snapshot ...` and `node apps/worker/dist/continuity-snapshot-cli.js ...`
-// (called by deploy/continuity-snapshot.sh). Enqueues continuity.snapshot jobs (T-122, ADR 0075 D8); the running worker makes
+// (called by deploy/continuity-snapshot.sh). With `--resign` it re-signs existing FINAL lists under the current platform key
+// (T-132). Otherwise it enqueues continuity.snapshot jobs (T-122, ADR 0075 D8); the running worker makes
 // the snapshots. Reads WORKER_DATABASE_URL (required), PGBOSS_SCHEMA, PGBOSS_SCHEMA_MODE. Prints no URLs, no keys.
+import { runResignCli } from './continuity-resign-cli.js';
 import { PgBoss } from 'pg-boss';
 import pg from 'pg';
 import { CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS } from './continuity-snapshot-job.js';
 import { enqueueSnapshots, parseEnqueueArgs, UsageError, USAGE } from './continuity-snapshot-enqueue.js';
 import { externalSchemaOptions, parsePgbossSchemaMode } from './pgboss-mode.js';
+
+// Re-sign mode (T-132, ADR 0085 decision 3; continuity-resign.ts): no pg-boss, no job. Needs the worker login, the NEW head key
+// and storage. `--previous-signer <kid>` names the leaked key that signed the existing lists.
+if (process.argv.slice(2).includes('--resign')) {
+  process.exit(await runResignCli(process.argv.slice(2), process.env));
+}
 
 let args;
 try {

@@ -89,7 +89,7 @@ so a forger's site vouches for itself; such a check is never trustworthy, before
    the `"status"` member of the key (or replaced by a fresh download of the served document); snapshot files and README
    fingerprints are never edited.
 
-6. **No workaround in the meantime.** Until T-131 and T-132 are merged, the runbook says to record the gap, update the static
+6. **No workaround in the meantime.** (Both are now built; this applied until they were merged.) Until T-131 and T-132 are merged, the runbook says to record the gap, update the static
    copies and tell verifiers to use the final list with `--expect-sha256` or the static `continuity/<slug>/keys.json`, never the live
    keys URL. Hand edits of `institution_keys` or reuse of `markCompromised` are not allowed.
 
@@ -125,6 +125,20 @@ so a forger's site vouches for itself; such a check is never trustworthy, before
 - A credential URL checked without `--keys` stays untrustworthy by design (keys from the same site); the runbook and notices
   say to always pass `--keys`.
 - `docs/threat-model.md` row 28 points to this ADR.
+
+## Implementation note (T-132)
+Decision 3 is built as `apps/worker/src/continuity-resign.ts` (library) and `continuity-resign-cli.ts`, reached through the
+`--resign` mode of `continuity-snapshot-cli.ts`. It uses `WORKER_DATABASE_URL` (read only), the new head key
+(`AUDIT_HEAD_SIGNING_KEY`, `AUDIT_HEAD_KEY_ID`, `AUDIT_HEAD_WRAP_KEY`) and `S3_*`; no pg-boss, no job. Details taken under the owner's
+standing permission, where the task text did not settle them:
+- Refusal codes (fixed, nothing written, exit 1): `SAME_KEY`, `NOT_FOUND`, `NO_FINAL`, `FILES_MISSING`, `SHA_MISMATCH`,
+  `BAD_SNAPSHOT` (not exact v1, not final, id/slug/file name not matching the row), `BAD_SIGNATURE_FILE`,
+  `PREVIOUS_SIGNER_MISMATCH`, `BACKUP_CONFLICT`. Usage errors exit 2.
+- A list whose `.sig.json` already names the current key reports `already_resigned` (exit 0, nothing written), so a repeat or a
+  re-run of `--all` is safe. Under `--all`, institutions with no FINAL row are `skipped_no_final`; with `--institution` the same
+  case is `NO_FINAL` (refused). Under `--all` one refusal does not stop the others; the exit code is 1 if any was refused.
+- The old signature copy is never overwritten with different bytes (`BACKUP_CONFLICT`); the same bytes from an interrupted run are accepted.
+- The new signature is verified against the new public key before anything is written.
 
 ## Implementation note (T-131)
 Decision 2 is built as `markCompromisedAfterExit` in `apps/api/src/keys-destroyed.ts` and the `--compromised <kid> --reason --incident`
