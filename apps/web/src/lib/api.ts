@@ -3,7 +3,7 @@
 
 export interface AuthMe {
   user: { id: string; email: string; name: string; role: 'PLATFORM_ADMIN' | 'INSTITUTION_ADMIN' };
-  institution: { id: string; name: string; slug: string; status: string } | null;
+  institution: { id: string; name: string; slug: string; status: string; left?: boolean } | null;
   /** Institution admins only (ADR 0070): the Terms version in force and whether this admin accepted it. */
   terms?: { version: string; accepted: boolean };
 }

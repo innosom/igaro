@@ -168,7 +168,7 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
     const cookie = String(res.headers['set-cookie']).split(';')[0]!;
     return { headers: { cookie, 'x-csrf-token': csrfTokenFor(cookie.slice(cookie.indexOf('=') + 1)) } };
   };
-  const call = (c: Client | null, method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown, target: FastifyInstance = app) =>
+  const call = (c: Client | null, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, target: FastifyInstance = app) =>
     target.inject({
       method,
       url: `/api/v1${path}`,
@@ -702,6 +702,24 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       expect((await call(cAdmin, 'POST', `/credentials/${revoked.id}/reissue`, { reason: 'late' })).statusCode).toBe(409);
       expect((await call(cAdmin, 'POST', '/institution/keys/rotate', { password: PW })).statusCode).toBe(409);
       expect((await verify(suspended.verificationToken)).json()).toMatchObject({ result: 'SUSPENDED' });
+
+      // T-136 (ADR 0080 D6): every institution-admin write is frozen too, not only issuing and status changes.
+      const left = (r: { statusCode: number; json: () => unknown }) => {
+        expect(r.statusCode).toBe(409);
+        expect(r.json()).toMatchObject({ error: { code: 'INSTITUTION_LEFT' } });
+      };
+      left(await call(cAdmin, 'POST', '/holders', { fullName: 'Late Holder' }));
+      left(await call(cAdmin, 'PATCH', `/holders/${g}`, { fullName: 'Renamed' }));
+      left(await call(cAdmin, 'POST', `/holders/${g}/archive`, {}));
+      left(await call(cAdmin, 'DELETE', `/holders/${g}`));
+      left(await call(cAdmin, 'POST', '/credential-types', { code: 'LATE', name: 'Late', fields: [] }));
+      left(await call(cAdmin, 'PATCH', '/institution', { name: 'Renamed Institution' }));
+      left(await call(cAdmin, 'POST', '/holder-groups', { name: 'Late group' }));
+      left(await call(cAdmin, 'POST', '/holders/bulk/move', { holderIds: [g], groupId: null }));
+      left(await call(cAdmin, 'POST', '/overview/getting-started/dismiss', {}));
+      // Reads and the allow-listed routes still work.
+      expect((await call(cAdmin, 'GET', '/holders')).statusCode).toBe(200);
+      expect((await call(cAdmin, 'POST', '/holders/export', {})).statusCode).toBe(200);
 
       // A holder's right to erasure survives: erasing revokes (more restrictive, never better) and the notice stays.
       const er = await call(cAdmin, 'POST', `/holders/${g}/erase`, { password: PW, confirmName: 'Left Holder One', reasonCode: 'HOLDER_REQUEST' });
