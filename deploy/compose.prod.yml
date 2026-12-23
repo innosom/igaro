@@ -163,6 +163,8 @@ services:
       HOME: /tmp
       # Restricted login (igaro_worker). APP_DATABASE_URL is deliberately absent.
       WORKER_DATABASE_URL: postgresql://igaro_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-igaro}
+      # Least-privilege login (igaro_continuity) that may write a FINAL status list (T-135, ADR 0079). Worker only.
+      CONTINUITY_DATABASE_URL: postgresql://igaro_continuity:${CONTINUITY_DB_PASSWORD:?set CONTINUITY_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-igaro}
       PGBOSS_SCHEMA: ${PGBOSS_SCHEMA:-pgboss}
       PGBOSS_SCHEMA_MODE: external
       WEB_BASE_URL: https://${DOMAIN:?set DOMAIN}

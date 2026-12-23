@@ -36,6 +36,15 @@ Web: `API_URL` points at the private API address; `WEB_TRUST_PROXY_HOPS` per ADR
 
 See `.env.example` for the full list and `.env.staging.example` for placeholders.
 
+## Rehearse a full exit before the first real one (T-135)
+Staging must run the same logins as production (`CONTINUITY_DB_PASSWORD`, `CONTINUITY_DATABASE_URL` for the worker only). On a **throwaway
+institution** (never a real one: a final list is one per institution, ever), rehearse in this order and write down what you saw:
+1. `deploy/continuity-snapshot.sh snapshot --institution <slug> --reason DRILL` prints `created sha256=...` (exit 0).
+2. `deploy/continuity-snapshot.sh snapshot --institution <slug> --reason INSTITUTION_EXIT` prints `created sha256=...` (exit 0). With the login or timestamping deliberately missing it must instead stop at once with a plain message and exit 1, queueing nothing.
+3. The institution answers 409 `INSTITUTION_LEFT` to writes; `/v/:token` shows the "no longer on iGARO" notice.
+4. `deploy/continuity-snapshot.sh destroy-keys --institution <slug>`, the platform admin export, and one `igaro-verify` check from the files found under `continuity/<institution id>/<snapshot id>/<sha256>/`.
+Only after this works end to end on staging, plan the first real exit.
+
 ## Hardening checklist
 - [ ] Postgres reachable only from api and worker; api uses `igaro_app` (RLS on), worker uses its own grants role.
 - [ ] S3 bucket private; scoped keys per service (open follow-up from ADR 0028 M2).

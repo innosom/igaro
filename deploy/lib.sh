@@ -35,6 +35,10 @@ preflight_env() {
     *) die "$ENV_FILE has mode $mode; run: chmod 600 $ENV_FILE (it holds every secret)" ;;
   esac
 
+  # T-135: a server set up before the continuity login existed has no CONTINUITY_DB_PASSWORD. Say so first, by name, before
+  # anything is changed (update.sh calls this before it builds or migrates).
+  [ -n "$(get_var CONTINUITY_DB_PASSWORD)" ] || die "CONTINUITY_DB_PASSWORD is missing in $ENV_FILE. It is new (T-135): the worker needs it to make a final status list. Add a line CONTINUITY_DB_PASSWORD=<openssl rand -hex 24> (different from the other passwords), then run this again. See docs/deploy/production.md"
+
   local placeholders
   placeholders="$(grep -iE '^[A-Za-z_][A-Za-z0-9_]*=.*(change|replace)[_-]?me' "$ENV_FILE" | cut -d= -f1 | tr '\n' ' ' || true)"
   [ -z "$placeholders" ] || die "still placeholders (CHANGE_ME) in: $placeholders"
@@ -47,11 +51,13 @@ preflight_env() {
   done
 
   # Passwords go into connection URLs and ALTER ROLE statements: keep them to a safe alphabet and a sane length.
-  for name in POSTGRES_PASSWORD APP_DB_PASSWORD WORKER_DB_PASSWORD; do
+  for name in POSTGRES_PASSWORD APP_DB_PASSWORD WORKER_DB_PASSWORD CONTINUITY_DB_PASSWORD; do
     printf '%s' "$(get_var "$name")" | grep -Eq '^[A-Za-z0-9_-]{24,}$' \
       || die "$name must be 24+ characters of A-Z a-z 0-9 _ - (openssl rand -hex 24)"
   done
   [ "$(get_var APP_DB_PASSWORD)" != "$(get_var WORKER_DB_PASSWORD)" ] || die "APP_DB_PASSWORD and WORKER_DB_PASSWORD must differ"
+  [ "$(get_var CONTINUITY_DB_PASSWORD)" != "$(get_var APP_DB_PASSWORD)" ] && [ "$(get_var CONTINUITY_DB_PASSWORD)" != "$(get_var WORKER_DB_PASSWORD)" ] \
+    || die "CONTINUITY_DB_PASSWORD must differ from APP_DB_PASSWORD and WORKER_DB_PASSWORD"
 
   printf '%s' "$(get_var DOMAIN)" | grep -Eq '^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$' \
     || die "DOMAIN must be a bare hostname such as igaro.example.org"
@@ -67,10 +73,11 @@ set_role_logins() {
   local owner db
   owner="$(get_var POSTGRES_USER)"; owner="${owner:-igaro_owner}"
   db="$(get_var POSTGRES_DB)"; db="${db:-igaro}"
-  info "setting logins for igaro_app and igaro_worker"
+  info "setting logins for igaro_app, igaro_worker and igaro_continuity"
   {
     printf "ALTER ROLE igaro_app WITH LOGIN PASSWORD '%s';\n" "$(get_var APP_DB_PASSWORD)"
     printf "ALTER ROLE igaro_worker WITH LOGIN PASSWORD '%s';\n" "$(get_var WORKER_DB_PASSWORD)"
+    printf "ALTER ROLE igaro_continuity WITH LOGIN PASSWORD '%s';\n" "$(get_var CONTINUITY_DB_PASSWORD)"
   } | dc exec -T postgres psql -v ON_ERROR_STOP=1 -q -U "$owner" -d "$db" >/dev/null
 }
 

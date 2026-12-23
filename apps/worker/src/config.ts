@@ -371,7 +371,7 @@ const DEFAULT_OTS_CALENDARS = [
   'https://finney.calendar.eternitywall.com',
 ];
 
-function parseOtsCalendars(env: Env, nodeEnv: string): string[] {
+export function parseOtsCalendars(env: Env, nodeEnv: string): string[] {
   const raw = env.OTS_CALENDAR_URLS;
   // Unset: public calendars in production only; development and tests never touch the network.
   if (raw === undefined) return nodeEnv === 'production' ? DEFAULT_OTS_CALENDARS : [];

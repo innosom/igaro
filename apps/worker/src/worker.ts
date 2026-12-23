@@ -314,6 +314,8 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
         try {
           const r = await runContinuitySnapshot(deps, job.data);
           logger.info({ jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE, outcome: r.outcome, snapshotId: r.snapshotId }, 'continuity snapshot job done');
+          // The output lets `continuity-snapshot --wait` report the result (T-135). Ids and a fixed word only.
+          return { outcome: r.outcome, snapshotId: r.snapshotId };
         } catch (err) {
           if (err instanceof InvalidContinuitySnapshotJobError) {
             logger.error({ jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE }, 'invalid job dropped');
@@ -323,7 +325,8 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
             // A retry cannot fix a refusal (second final, wrong login, timestamping off): drop it and tell ops now.
             logger.error({ jobId: job.id, queue: CONTINUITY_SNAPSHOT_QUEUE, refusal: err.code }, 'continuity snapshot refused, job dropped');
             await alertFailedJob(CONTINUITY_SNAPSHOT_QUEUE, { ...job, retryCount: job.retryLimit });
-            continue;
+            // Completed with the fixed code as output, so `--wait` can say why (T-135).
+            return { refusal: err.code };
           }
           // The error class only: database and storage errors can carry hosts or object keys.
           logger.warn(

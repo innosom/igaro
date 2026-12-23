@@ -3,7 +3,7 @@
 // to start while ANY variable still holds a placeholder. Test-only values; nothing here is a real secret.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,6 +85,7 @@ function filledVars(overrides: Record<string, string> = {}): Record<string, stri
     POSTGRES_PASSWORD: randomBytes(24).toString('hex'),
     APP_DB_PASSWORD: randomBytes(24).toString('hex'),
     WORKER_DB_PASSWORD: randomBytes(24).toString('hex'),
+    CONTINUITY_DB_PASSWORD: randomBytes(24).toString('hex'),
     TRUST_PROXY: '2',
     IP_HASH_KEY: randomBytes(32).toString('base64'),
     MASTER_KEY: randomBytes(32).toString('base64'),
@@ -163,6 +164,18 @@ describe('deploy/compose.prod.yml structure', () => {
     expect(compose.services.tools!.profiles).toEqual(['tools']);
     const withOwner = services.filter(([, s]) => Object.keys(s.environment ?? {}).includes('DATABASE_URL')).map(([n]) => n);
     expect(withOwner).toEqual(['tools']);
+  });
+
+  it('only the worker gets the igaro_continuity login URL (T-135), resolved with the filled values', () => {
+    const vars = filledVars();
+    const holders = services.filter(([, s]) => JSON.stringify(s.environment ?? {}).includes('CONTINUITY_DATABASE_URL')).map(([n]) => n);
+    expect(holders).toEqual(['worker']);
+    const url = serviceEnv('worker', vars).CONTINUITY_DATABASE_URL!;
+    expect(url).toBe(`postgresql://igaro_continuity:${vars.CONTINUITY_DB_PASSWORD}@postgres:5432/igaro`);
+    expect(url).not.toBe(serviceEnv('worker', vars).WORKER_DATABASE_URL);
+    for (const [name, s] of services) {
+      if (name !== 'worker') expect(JSON.stringify(s.environment ?? {})).not.toContain('CONTINUITY_DB_PASSWORD');
+    }
   });
 
   it('production flags are fixed in the file, not left to the operator', () => {
@@ -342,6 +355,43 @@ describe('deploy/lib.sh preflight (the scripts refuse to run on an unfilled env 
     const loose = join(tmp, 'loose.env');
     writeFileSync(loose, lines({}), { mode: 0o644 });
     expect(run(loose).stderr).toMatch(/chmod 600/);
+  });
+
+  it.skipIf(!bash)('CONTINUITY_DB_PASSWORD: names the new variable when missing, refuses short and reused values (T-135)', () => {
+    const lines = (o: Record<string, string>, drop?: string) =>
+      Object.entries(filledVars(o)).filter(([k]) => k !== drop).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+    const missing = join(tmp, 'cont-missing.env');
+    writeFileSync(missing, lines({}, 'CONTINUITY_DB_PASSWORD'), { mode: 0o600 });
+    const m = run(missing);
+    expect(m.status).not.toBe(0);
+    expect(m.stderr).toMatch(/CONTINUITY_DB_PASSWORD is missing/);
+    const short = join(tmp, 'cont-short.env');
+    writeFileSync(short, lines({ CONTINUITY_DB_PASSWORD: 'short' }), { mode: 0o600 });
+    expect(run(short).stderr).toMatch(/CONTINUITY_DB_PASSWORD must be/);
+    const same = randomBytes(24).toString('hex');
+    const reusedWorker = join(tmp, 'cont-reuse-worker.env');
+    writeFileSync(reusedWorker, lines({ WORKER_DB_PASSWORD: same, CONTINUITY_DB_PASSWORD: same }), { mode: 0o600 });
+    expect(run(reusedWorker).stderr).toMatch(/CONTINUITY_DB_PASSWORD must differ/);
+    const reusedApp = join(tmp, 'cont-reuse-app.env');
+    writeFileSync(reusedApp, lines({ APP_DB_PASSWORD: same, CONTINUITY_DB_PASSWORD: same }), { mode: 0o600 });
+    expect(run(reusedApp).stderr).toMatch(/CONTINUITY_DB_PASSWORD must differ/);
+    // No password value appears in any message.
+    for (const r of [m, run(short), run(reusedWorker)]) expect(r.stderr).not.toContain(same);
+  });
+
+  it.skipIf(!bash)('update.sh stops on the missing variable before it builds or migrates anything (T-135)', () => {
+    const f = join(tmp, 'update-missing.env');
+    writeFileSync(f, Object.entries(filledVars()).filter(([k]) => k !== 'CONTINUITY_DB_PASSWORD').map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
+    // A fake `docker` that records any call: preflight must stop the script before it is used for anything but the version probe.
+    const bin = join(tmp, 'fakebin');
+    mkdirSync(bin, { recursive: true });
+    const log = join(tmp, 'docker-calls.log');
+    writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash\necho "$*" >> "${log}"\nexit 0\n`, { mode: 0o755 });
+    const r = spawnSync('bash', [join(DEPLOY, 'update.sh')], { encoding: 'utf8', env: { ...process.env, IGARO_ENV_FILE: f, PATH: `${bin}:${process.env.PATH}` } });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/CONTINUITY_DB_PASSWORD is missing/);
+    const calls = existsSync(log) ? readFileSync(log, 'utf8') : '';
+    expect(calls).not.toMatch(/build|up|run|exec/);
   });
 
   it.skipIf(!bash)('accepts a fully filled file', () => {

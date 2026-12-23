@@ -62,6 +62,7 @@ Generate every one yourself. `openssl rand -base64 32` for 32-byte keys, `openss
 |---|---|
 | `POSTGRES_PASSWORD` | Owner login. Only the one-shot `tools` container (migrations, queue setup, seed) gets it. |
 | `APP_DB_PASSWORD`, `WORKER_DB_PASSWORD` | Logins of `igaro_app` (api) and `igaro_worker` (worker). Different from each other. 24+ chars of `A-Za-z0-9_-`. |
+| `CONTINUITY_DB_PASSWORD` | Login of `igaro_continuity` (worker only): the only login that may write a FINAL status list, so it is what lets an institution leave (ADR 0075, 0078, 0079). Different from the two above, same alphabet and length. Required: `deploy/update.sh` and `first-start.sh` stop without it. |
 | `MASTER_KEY` | Encrypts every institution's private signing key (AES-256-GCM). Api only. |
 | `DELIVERY_PAYLOAD_KEY` | Seals tokens inside queued mail jobs. Api and worker. Not `MASTER_KEY`. |
 | `INTERNAL_API_TOKEN` | Worker to API secret for the import endpoints. 32-512 chars. |
@@ -236,8 +237,27 @@ What is lost without each (the database restore itself still works):
   to `AUDIT_HEAD_PUBLIC_KEYS` next to the old one so old heads still verify. History is unaffected.
 - **`DELIVERY_PAYLOAD_KEY`**: queued (not yet sent) mail jobs cannot be opened; a few emails are lost. Nothing else.
 
+### Adding CONTINUITY_DB_PASSWORD to a running server (T-135)
+
+A server set up before T-135 has no `CONTINUITY_DB_PASSWORD`, so every INSTITUTION_EXIT or PLATFORM_SHUTDOWN list is refused
+(`NOT_FINAL_ROLE`). `deploy/update.sh` stops with a message naming the variable before it builds or changes anything. To add it:
+
+Until the variable is added, `backup.sh` and `restore.sh` also stop at the same check (they share it): add it **before** the next scheduled backup.
+
+1. Make a password: `openssl rand -hex 24` (24+ characters of `A-Za-z0-9_-`, different from `APP_DB_PASSWORD` and `WORKER_DB_PASSWORD`).
+2. Add the line `CONTINUITY_DB_PASSWORD=<that value>` to `deploy/.env.production` (mode 600) and keep a copy where the other secrets are kept.
+3. Run `deploy/update.sh`. It sets the `igaro_continuity` login (the password goes in on stdin, never on a command line) and recreates only the worker, which is the only service that receives `CONTINUITY_DATABASE_URL`.
+4. Check: `deploy/continuity-snapshot.sh snapshot --institution <slug> --reason DRILL` prints `created sha256=...`.
+
+`deploy/continuity-snapshot.sh snapshot` refuses at once (exit 1, nothing queued) for a FINAL reason when the login is not
+configured or timestamping is disabled. By default it then waits (300 s; `--wait-seconds N`, or `--no-wait` to only queue) and prints
+one line per institution: `created sha256=...`, `refused <CODE>`, `failed`, or `still running`. The exit code is 0 only when every
+list was created or correctly skipped.
+
 ## Security properties of this setup
 
+- **Third login, worker only.** The worker also holds `CONTINUITY_DATABASE_URL` (`igaro_continuity`, read-only views plus the append-only
+  snapshot register). No other service receives it, and it must differ from the worker login (config refuses equal URLs).
 - **Restricted database roles.** api runs as `igaro_app`, worker as `igaro_worker`; neither is a superuser, owner or
   `BYPASSRLS`, and both processes check this at start (ADR 0037). The owner URL exists only in the `tools` service.
 - **Fixed worker address.** The internal import endpoints answer only the worker's fixed address on the internal network
