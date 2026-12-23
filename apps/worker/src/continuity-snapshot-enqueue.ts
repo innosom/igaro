@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { SNAPSHOT_REASONS, type SnapshotReason } from '@igaro/core';
+import { DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS } from './continuity-snapshot-wait.js';
 import { enqueueContinuitySnapshot, type ContinuitySnapshotSender } from './continuity-snapshot-job.js';
 
 export class UsageError extends Error {
@@ -22,20 +23,35 @@ export interface EnqueueArgs {
   institution?: string;
   all: boolean;
   reason: SnapshotReason;
+  /** T-135: follow every job to its end and report per institution. */
+  wait: boolean;
+  /** Time limit for --wait, in seconds (default 300, at most 3600). */
+  waitSeconds: number;
 }
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
 
-export const USAGE = `Usage: continuity-snapshot (--institution <slug> | --all) --reason INSTITUTION_EXIT|PLATFORM_SHUTDOWN|DRILL
+export const USAGE = `Usage: continuity-snapshot (--institution <slug> | --all) --reason INSTITUTION_EXIT|PLATFORM_SHUTDOWN|DRILL [--wait [--wait-seconds N]]
+  --wait follows each job and reports created (with the SHA-256), refused (with the code), failed or still running; the exit code is 0 only when every list was created or correctly skipped.
   --all is for PLATFORM_SHUTDOWN only; PLATFORM_SHUTDOWN is taken with --all. DRILL is not published.`;
 
 export function parseEnqueueArgs(argv: readonly string[]): EnqueueArgs {
   let institution: string | undefined;
   let all = false;
   let reason: string | undefined;
+  let wait = false;
+  let waitSeconds = DEFAULT_WAIT_SECONDS;
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--all') all = true;
+    else if (a === '--wait') wait = true;
+    else if (a === '--wait-seconds') {
+      const v = argv[i + 1];
+      if (v === undefined || !/^[0-9]{1,4}$/.test(v)) throw new UsageError('--wait-seconds needs a whole number of seconds');
+      i += 1;
+      waitSeconds = Number(v);
+      if (waitSeconds < 1 || waitSeconds > MAX_WAIT_SECONDS) throw new UsageError(`--wait-seconds must be between 1 and ${MAX_WAIT_SECONDS}`);
+    }
     else if (a === '--institution' || a === '--reason') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
@@ -51,7 +67,8 @@ export function parseEnqueueArgs(argv: readonly string[]): EnqueueArgs {
   if (institution !== undefined && !SLUG.test(institution)) throw new UsageError('--institution must be a slug (lowercase letters, digits, hyphens)');
   if (all && reason !== 'PLATFORM_SHUTDOWN') throw new UsageError('--all is for PLATFORM_SHUTDOWN only');
   if (!all && reason === 'PLATFORM_SHUTDOWN') throw new UsageError('PLATFORM_SHUTDOWN is taken with --all, while every institution is still on the stack');
-  return { ...(institution !== undefined ? { institution } : {}), all, reason: reason as SnapshotReason };
+  if (!wait && waitSeconds !== DEFAULT_WAIT_SECONDS) throw new UsageError('--wait-seconds only works with --wait');
+  return { ...(institution !== undefined ? { institution } : {}), all, reason: reason as SnapshotReason, wait, waitSeconds };
 }
 
 export interface EnqueueDeps {

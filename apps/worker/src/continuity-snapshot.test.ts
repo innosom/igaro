@@ -60,9 +60,9 @@ describe('continuity.snapshot job payload', () => {
 
 describe('ops command arguments (same rules as deploy/continuity-snapshot.sh)', () => {
   it('accepts the three valid shapes', () => {
-    expect(parseEnqueueArgs(['--institution', 'eau', '--reason', 'INSTITUTION_EXIT'])).toEqual({ institution: 'eau', all: false, reason: 'INSTITUTION_EXIT' });
-    expect(parseEnqueueArgs(['--institution', 'eau', '--reason', 'DRILL'])).toEqual({ institution: 'eau', all: false, reason: 'DRILL' });
-    expect(parseEnqueueArgs(['--all', '--reason', 'PLATFORM_SHUTDOWN'])).toEqual({ all: true, reason: 'PLATFORM_SHUTDOWN' });
+    expect(parseEnqueueArgs(['--institution', 'eau', '--reason', 'INSTITUTION_EXIT'])).toEqual({ institution: 'eau', all: false, reason: 'INSTITUTION_EXIT', wait: false, waitSeconds: 300 });
+    expect(parseEnqueueArgs(['--institution', 'eau', '--reason', 'DRILL'])).toEqual({ institution: 'eau', all: false, reason: 'DRILL', wait: false, waitSeconds: 300 });
+    expect(parseEnqueueArgs(['--all', '--reason', 'PLATFORM_SHUTDOWN'])).toEqual({ all: true, reason: 'PLATFORM_SHUTDOWN', wait: false, waitSeconds: 300 });
   });
 
   it.each([

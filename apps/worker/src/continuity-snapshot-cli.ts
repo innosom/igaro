@@ -7,6 +7,7 @@ import { PgBoss } from 'pg-boss';
 import pg from 'pg';
 import { CONTINUITY_SNAPSHOT_QUEUE, CONTINUITY_SNAPSHOT_QUEUE_OPTIONS } from './continuity-snapshot-job.js';
 import { enqueueSnapshots, parseEnqueueArgs, UsageError, USAGE } from './continuity-snapshot-enqueue.js';
+import { checkFinalPrerequisites, formatWaitOutcome, waitExitCode, waitForSnapshots } from './continuity-snapshot-wait.js';
 import { externalSchemaOptions, parsePgbossSchemaMode } from './pgboss-mode.js';
 
 // Re-sign mode (T-132, ADR 0085 decision 3; continuity-resign.ts): no pg-boss, no job. Needs the worker login, the NEW head key
@@ -21,6 +22,15 @@ try {
 } catch (err) {
   console.error(`continuity-snapshot: ${err instanceof UsageError ? err.message : 'invalid arguments'}\n\n${USAGE}`);
   process.exit(2);
+}
+
+// T-135: a FINAL list the worker would refuse later is refused now, before anything is queued (exit 1, plain message).
+if (args.reason !== 'DRILL') {
+  const problem = checkFinalPrerequisites(process.env);
+  if (problem) {
+    console.error(`continuity-snapshot: ${problem}`);
+    process.exit(1);
+  }
 }
 
 // Only the worker login: it is the one the job-table guard lets enqueue continuity.snapshot (the API login is refused).
@@ -68,6 +78,41 @@ try {
   if (results.length === 0) {
     console.error('continuity-snapshot: no institutions');
     exitCode = 1;
+  } else if (args.wait) {
+    // T-135: follow every job; the exit code is 0 only when every list was created or correctly skipped.
+    const isFinal = args.reason !== 'DRILL';
+    const outcomes = await waitForSnapshots(
+      {
+        async getJob(jobId) {
+          const j = await boss.getJobById(CONTINUITY_SNAPSHOT_QUEUE, jobId);
+          return j ? { state: j.state, output: j.output } : null;
+        },
+        async getSnapshotSha(institutionId, snapshotId, final) {
+          const c = await pool.connect();
+          try {
+            await c.query('BEGIN READ ONLY');
+            await c.query(`SELECT set_config('app.is_platform_admin', 'true', true)`);
+            const r = final
+              ? await c.query<{ snapshot_sha256: string }>('SELECT snapshot_sha256 FROM continuity_snapshots WHERE institution_id = $1 AND final', [institutionId])
+              : await c.query<{ snapshot_sha256: string }>('SELECT snapshot_sha256 FROM continuity_snapshots WHERE id = $1 AND institution_id = $2', [snapshotId, institutionId]);
+            await c.query('COMMIT');
+            return r.rows[0]?.snapshot_sha256 ?? null;
+          } catch (e) {
+            await c.query('ROLLBACK').catch(() => undefined);
+            throw e;
+          } finally {
+            c.release();
+          }
+        },
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        now: () => Date.now(),
+      },
+      results,
+      isFinal,
+      args.waitSeconds,
+    );
+    for (const o of outcomes) console.log(formatWaitOutcome(o));
+    exitCode = waitExitCode(outcomes);
   }
 } catch (err) {
   // Error text could echo connection details: print the class and code only.
