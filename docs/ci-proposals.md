@@ -101,3 +101,38 @@ jobs:
 
 Do not upload `tools/e2e/test-results/`: traces and screenshots can contain one-time tokens in URLs.
 The existing `pnpm install --frozen-lockfile` step needs the updated `pnpm-lock.yaml` (adds `@playwright/test`).
+
+## P-005 (owner request 2026-12-22): let the reviewer clear a "tests not run" blocker it has resolved
+
+**Problem.** When the build agent cannot install dependencies in its unattended run, it opens the PR with
+`BLOCKED: tests not run…`. The reviewer then installs, runs lint, typecheck and every test, and approves, but the merge
+step in `igaro-review.yml` refuses any PR whose body contains `BLOCKED:`, so the PR gets `needs-human` even though nothing
+is left for the owner (PR #134, T-129). Clearing it by hand weakens the habit the guard exists for.
+
+**Proposal.** Use a separate marker for this one mechanical blocker, so it can clear itself only with evidence, while every
+other `BLOCKED:` (owner, product or security questions) still stops the merge.
+
+1. `igaro-build.yml`, build agent prompt: when tests could not be run, write `TESTS-NOT-RUN:` (with the reason) instead of
+   `BLOCKED:`. Use `BLOCKED:` only for questions that need the owner.
+2. `igaro-review.yml`, "Merge or hand to the owner" step: after the existing checks, and only when the independent test
+   step passed, replace the marker line with a dated note instead of blocking:
+
+```yaml
+          reason=""
+          [ "$verdict" = "APPROVE" ] || reason="the reviewer agent did not approve"
+          [ "${{ steps.tests.outputs.ok }}" = "1" ] || reason="tests failed when re-run independently"
+          grep -q "BLOCKED:" <<<"$body" && reason="the PR has an open BLOCKED question"
+          if [ -z "$reason" ] && grep -q "^TESTS-NOT-RUN:" <<<"$body"; then
+            # Resolved by this run's independent test step; keep the original line visible.
+            new=$(sed -E "s/^TESTS-NOT-RUN:(.*)$/Resolved by the reviewer run ${GITHUB_RUN_ID}: tests passed when re-run independently. (Was: tests not run:\1)/" <<<"$body")
+            gh pr edit "$num" --repo "$GITHUB_REPOSITORY" --body "$new"
+          fi
+```
+
+   Keep the existing `if [ -n "$reason" ]` block and the merge unchanged after it. A `TESTS-NOT-RUN:` line with failing
+   tests still ends in `needs-human` (the tests check sets `reason`).
+3. Reviewer prompt (step 5): a `TESTS-NOT-RUN:` line alone is not a reason to REJECT; `BLOCKED:` keeps its meaning.
+
+**Safety.** The note only clears when the reviewer approves AND the script's own independent test run passes; the run id
+in the note points to the evidence, and GitHub keeps the PR edit history. No other `BLOCKED:` text is ever edited by CI.
+Owner applies this (agents never edit `.github/`).
