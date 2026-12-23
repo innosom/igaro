@@ -1,11 +1,12 @@
 // The `--resign` mode of `continuity-snapshot-cli.js` (T-132, ADR 0085 decision 3). Reads WORKER_DATABASE_URL (the igaro_worker
 // login, read-only use), AUDIT_HEAD_SIGNING_KEY / AUDIT_HEAD_KEY_ID / AUDIT_HEAD_WRAP_KEY (the NEW platform key) and S3_*.
 // Prints slugs, outcomes, refusal codes and snapshot ids only: never a key, a signature, a URL or a connection string.
-// Exit codes: 0 done, 1 refused or failed, 2 usage.
+// Optional AUDIT_HEAD_KEYS_META (same JSON as the API): a COMPROMISED current key is refused.
+// Exit codes: 0 done, 1 refused, not proven or failed, 2 usage.
 import pg from 'pg';
 import { headSignerFromEnvelope } from './audit-head.js';
 import { S3WorkerStorage } from './card-storage.js';
-import { ConfigError, parseAuditHead, parseS3 } from './config.js';
+import { ConfigError, parseAuditHead, parseCompromisedHeadKids, parseS3 } from './config.js';
 import { createLogger } from './logger.js';
 import { parseResignArgs, resignFinalSnapshots, ResignUsageError, RESIGN_USAGE } from './continuity-resign.js';
 
@@ -24,7 +25,9 @@ export async function runResignCli(argv: readonly string[], env: Record<string, 
   }
   let head;
   let s3;
+  let compromisedKids: ReadonlySet<string>;
   try {
+    compromisedKids = parseCompromisedHeadKids(env.AUDIT_HEAD_KEYS_META);
     const nodeEnv = env.NODE_ENV ?? 'development';
     head = parseAuditHead(env, nodeEnv);
     s3 = parseS3(env, nodeEnv);
@@ -49,12 +52,19 @@ export async function runResignCli(argv: readonly string[], env: Record<string, 
         signer: headSignerFromEnvelope(head.keyEnvelope, head.wrapKey, head.kid),
         storage: new S3WorkerStorage(s3),
         logger: createLogger(env.LOG_LEVEL ?? 'info'),
+        compromisedKids,
       },
       args,
     );
     for (const r of results) {
       console.log(`${r.slug}: ${r.outcome}${r.refusal ? ` ${r.refusal}` : ''}${r.snapshotId ? ` snapshot=${r.snapshotId}` : ''}`);
-      if (r.outcome === 'refused') code = 1;
+      if (r.outcome === 'refused' || r.outcome === 'not_proven') code = 1;
+    }
+    const refused = results.filter((r) => r.outcome === 'refused').map((r) => r.slug);
+    const unproven = results.filter((r) => r.outcome === 'not_proven').map((r) => r.slug);
+    if (refused.length > 0) console.error(`continuity-snapshot: refused: ${refused.join(', ')}`);
+    if (unproven.length > 0) {
+      console.error(`continuity-snapshot: NOT re-signed, no proof of an earlier signature (${unproven.join(', ')}): ${results.find((r) => r.message)?.message ?? ''}`);
     }
     if (results.length === 0) {
       console.error('continuity-snapshot: no institutions');

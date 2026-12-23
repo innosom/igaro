@@ -296,6 +296,75 @@ describe.skipIf(!hasDatabase)('continuity-snapshot --resign against Postgres', (
     expect(storage.objects.get(backupKey)?.body.equals(oldBytes)).toBe(true);
   });
 
+  describe('T-134: "already re-signed" needs proof (the saved old signature)', () => {
+    const put = (k: string, b: Buffer) => void storage.objects.set(k, { body: b, contentType: 'application/json' });
+    const keys = () => {
+      const sig = file(finalPrefix, '.sig.json');
+      const backup = sig.key.replace(/\.sig\.json$/, `.sig.${oldHead.kid}.json`);
+      return { sig, backup, oldBytes: storage.objects.get(backup)?.body as Buffer };
+    };
+    const one = (over: Partial<ResignDeps>, previousSigner: string) =>
+      resignFinalSnapshots(deps(over), { institution: SLUG, all: false, previousSigner });
+
+    it('mistyped --previous-signer while the worker still holds the leaked key: not proven, exit-1 outcome, nothing written', async () => {
+      const { sig, oldBytes } = keys();
+      put(sig.key, oldBytes); // the list is still signed by the leaked key, and the worker still has it
+      const before = await state();
+      const out = await one({ signer: oldSigner }, 'mistyped-kid');
+      expect(out).toMatchObject([{ outcome: 'not_proven' }]);
+      expect(out[0]?.message).toContain('no earlier signature by mistyped-kid was found');
+      expect(out[0]?.message).toContain('NEW key');
+      expect(await state()).toBe(before);
+      // The list stays on the leaked key here; the next test finishes the re-sign.
+    });
+
+    it('interrupted between the two writes (saved copy written, new signature not): the retry finishes the job', async () => {
+      const { sig, oldBytes } = keys();
+      put(sig.key, oldBytes); // old signature still published, saved copy already there
+      const out = await one({}, oldHead.kid);
+      expect(out).toMatchObject([{ outcome: 'resigned' }]);
+      expect(parseSnapshotSignatureBytes(file(finalPrefix, '.sig.json').body).signerKid).toBe(newHead.kid);
+      expect((await one({}, oldHead.kid))[0]?.outcome).toBe('already_resigned');
+    });
+
+    it('saved copy missing, unparsable, naming another kid or covering another SHA-256: not proven, nothing written', async () => {
+      const { backup, oldBytes } = keys();
+      const parsed = JSON.parse(oldBytes.toString('utf8')) as Record<string, unknown>;
+      const variants: [string, Buffer | undefined][] = [
+        ['missing', undefined],
+        ['unparsable', Buffer.from('not json')],
+        ['other kid', Buffer.from(JSON.stringify({ ...parsed, signerKid: 'someone-else' }))],
+        ['other sha', Buffer.from(JSON.stringify({ ...parsed, snapshotSha256: 'f'.repeat(64) }))],
+      ];
+      for (const [name, body] of variants) {
+        if (body) put(backup, body);
+        else storage.objects.delete(backup);
+        const before = await state();
+        expect((await one({}, oldHead.kid))[0]?.outcome, name).toBe('not_proven');
+        expect(await state(), name).toBe(before);
+      }
+      put(backup, oldBytes);
+    });
+
+    it('a list first signed by the new key (no saved copy at all) is not proven; --all keeps going and lists it apart from refusals', async () => {
+      const { backup, oldBytes } = keys();
+      storage.objects.delete(backup);
+      const all = await resignFinalSnapshots(deps(), { all: true, previousSigner: oldHead.kid });
+      expect(all.find((r) => r.slug === SLUG)?.outcome).toBe('not_proven');
+      expect(all.filter((r) => r.slug !== SLUG).every((r) => r.outcome === 'skipped_no_final')).toBe(true);
+      expect(all.some((r) => r.outcome === 'refused')).toBe(false);
+      put(backup, oldBytes);
+      expect((await one({}, oldHead.kid))[0]?.outcome).toBe('already_resigned');
+    });
+
+    it('a current key marked COMPROMISED is refused before anything is read or written', async () => {
+      const before = await state();
+      const out = await one({ compromisedKids: new Set([newHead.kid]), pool: { connect: () => { throw new Error('must not connect'); } } as unknown as pg.Pool }, oldHead.kid);
+      expect(out).toMatchObject([{ outcome: 'refused', refusal: 'SIGNER_COMPROMISED' }]);
+      expect(await state()).toBe(before);
+    });
+  });
+
   it('no key, envelope, wrap key or signature in the captured logs', () => {
     const log = lines.join('\n');
     expect(log).toContain('continuity list re-signed');
