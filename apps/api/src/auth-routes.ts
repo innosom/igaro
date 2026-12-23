@@ -15,6 +15,8 @@ import { MAX_PASSWORD, normalizeEmail, type AccountService } from './account.js'
 import type { RateLimitConfig } from './config.js';
 import { AppError, RateLimitedError } from './errors.js';
 import { PgRateLimiter, type Limiter } from './rate-limit.js';
+import { assertInstitutionNotLeft } from './institution-guard.js';
+import { mutatingRouteAllowedAfterExit } from './left-guard.js';
 
 const MAX_EMAIL = 254;
 const MAX_TOKEN = 128;
@@ -91,6 +93,13 @@ export function registerAuth(
     await authenticate(req);
     if (!req.session || !roles.includes(req.session.role)) {
       throw new AppError(403, 'FORBIDDEN', 'Insufficient role');
+    }
+    // T-136 (ADR 0080 D6): an institution that has left is read-only. One central check for every institution-admin
+    // write, so a new route cannot forget it. Reads, the allow-listed routes and platform sessions are unaffected.
+    const s = req.session;
+    if (s.kind === 'tenant' && s.role === 'INSTITUTION_ADMIN' && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS'
+      && !mutatingRouteAllowedAfterExit(req.method, req.routeOptions.url ?? '')) {
+      await svc.db.withTenant(s, assertInstitutionNotLeft);
     }
   });
 

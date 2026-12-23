@@ -19,7 +19,7 @@ export type AuthSession = Session & { readonly sessionId: string; readonly role:
 
 export interface AuthMe {
   user: { id: string; email: string; name: string; role: Role };
-  institution: { id: string; name: string; slug: string; status: string } | null;
+  institution: { id: string; name: string; slug: string; status: string; left: boolean } | null;
   /** T-105 (ADR 0070): Terms version in force and whether this user accepted it. Institution admins only. */
   terms?: { version: string; accepted: boolean };
 }
@@ -182,8 +182,8 @@ async function resolveInTx(
 
   let institution: AuthMe['institution'] = null;
   if (row.institution_id) {
-    const i = await c.query<{ id: string; name: string; slug: string; status: string }>(
-      `SELECT id, name, slug, status FROM institutions WHERE id = $1`,
+    const i = await c.query<{ id: string; name: string; slug: string; status: string; left: boolean }>(
+      `SELECT id, name, slug, status, EXISTS (SELECT 1 FROM continuity_snapshots s WHERE s.institution_id = institutions.id AND s.final) AS left FROM institutions WHERE id = $1`,
       [row.institution_id],
     );
     institution = i.rows[0] ?? null;
@@ -275,8 +275,8 @@ export class AuthService {
       );
       let institution: AuthMe['institution'] = null;
       if (user.institution_id) {
-        const i = await c.query<{ id: string; name: string; slug: string; status: string }>(
-          `SELECT id, name, slug, status FROM institutions WHERE id = $1`,
+        const i = await c.query<{ id: string; name: string; slug: string; status: string; left: boolean }>(
+          `SELECT id, name, slug, status, EXISTS (SELECT 1 FROM continuity_snapshots s WHERE s.institution_id = institutions.id AND s.final) AS left FROM institutions WHERE id = $1`,
           [user.institution_id],
         );
         institution = i.rows[0] ?? null;
