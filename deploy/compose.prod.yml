@@ -179,6 +179,8 @@ services:
       AUDIT_HEAD_SIGNING_KEY: ${AUDIT_HEAD_SIGNING_KEY:?set AUDIT_HEAD_SIGNING_KEY}
       AUDIT_HEAD_WRAP_KEY: ${AUDIT_HEAD_WRAP_KEY:?set AUDIT_HEAD_WRAP_KEY}
       AUDIT_HEAD_KEY_ID: ${AUDIT_HEAD_KEY_ID:?set AUDIT_HEAD_KEY_ID}
+      # Optional, same value as the API (T-134): the re-sign command refuses to sign with a key marked COMPROMISED here.
+      AUDIT_HEAD_KEYS_META: ${AUDIT_HEAD_KEYS_META:-}
       OTS_CALENDAR_URLS: ${OTS_CALENDAR_URLS:-https://alice.btc.calendar.opentimestamps.org,https://bob.btc.calendar.opentimestamps.org,https://finney.calendar.eternitywall.com}
       INTERNAL_API_URL: http://api:4000/api/v1
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN}

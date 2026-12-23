@@ -142,7 +142,10 @@ When:
 If the platform key that signed the lists leaks before shutdown, the operator re-signs each existing final list with a new
 platform key (`node apps/worker/dist/continuity-snapshot-cli.js --resign (--institution <slug> | --all) --previous-signer <kid>`,
 T-132, runbook `docs/deploy/incident-response.md` section 6). Only the signature file changes: the list itself, its fingerprint,
-its timestamp and the one-final-list rule stay as they were, and practice lists are never touched.
+its timestamp and the one-final-list rule stay as they were, and practice lists are never touched. The command says a list is
+"already re-signed" only when it finds the saved copy of the old signature for the kid you typed; if the list is signed by the
+key the worker holds now and that copy is missing, it writes nothing, says so and exits 1 (check `--previous-signer` and that
+the worker has the NEW key). It also refuses to sign with a key marked COMPROMISED in `AUDIT_HEAD_KEYS_META`.
 
 There is **only ever one final list per institution**; the system refuses to make a second. The published README in
 `continuity/<institution>/` states the SHA-256 fingerprint of that one list, and the institution receives the same value.

@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { MemoryWorkerStorage } from './card-storage.js';
 import { parseResignArgs, resignFinalSnapshots, ResignUsageError } from './continuity-resign.js';
 import { createLogger } from './logger.js';
+import { ConfigError, parseCompromisedHeadKids } from './config.js';
 
 describe('continuity-snapshot --resign arguments', () => {
   it('accepts --institution or --all, always with --previous-signer', () => {
@@ -29,6 +30,29 @@ describe('continuity-snapshot --resign arguments', () => {
       ['--resign', '--all', '--previous-signer', 'k', '--reason', 'DRILL'],
     ];
     for (const argv of bad) expect(() => parseResignArgs(argv), argv.join(' ')).toThrow(ResignUsageError);
+  });
+});
+
+describe('AUDIT_HEAD_KEYS_META on the worker (T-134)', () => {
+  it('collects COMPROMISED kids, ignores others, empty is fine, bad JSON/status/members/dates are errors', () => {
+    const meta = JSON.stringify({ a: { status: 'COMPROMISED', createdAt: '2026-01-01T00:00:00Z', retiredAt: '2026-02-01T00:00:00Z' }, b: { status: 'RETIRED' }, c: { status: 'ACTIVE' } });
+    expect([...parseCompromisedHeadKids(meta)]).toEqual(['a']);
+    expect(parseCompromisedHeadKids(undefined).size).toBe(0);
+    expect(parseCompromisedHeadKids('  ').size).toBe(0);
+    for (const bad of ['{', '[]', '{"a":{"status":"WEIRD"}}', '{"a":{"status":"ACTIVE","x":1}}', '{"a":{"status":"ACTIVE","createdAt":"yesterday"}}', '{"bad kid":{"status":"ACTIVE"}}']) {
+      expect(() => parseCompromisedHeadKids(bad), bad).toThrow(ConfigError);
+    }
+  });
+});
+
+describe('resign refuses a COMPROMISED current key before touching anything', () => {
+  it('refused SIGNER_COMPROMISED, the pool is never used and the key is never loaded', async () => {
+    const pool = { connect: () => { throw new Error('must not connect'); } } as unknown as Pool;
+    const out = await resignFinalSnapshots(
+      { pool, signer: { kid: 'head-2', load: () => { throw new Error('must not load'); } }, storage: new MemoryWorkerStorage(), logger: createLogger('silent'), compromisedKids: new Set(['head-2']) },
+      { all: true, previousSigner: 'head-1' },
+    );
+    expect(out).toMatchObject([{ outcome: 'refused', refusal: 'SIGNER_COMPROMISED' }]);
   });
 });
 

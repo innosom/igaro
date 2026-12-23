@@ -408,3 +408,36 @@ export function parseAuditHead(env: Env, nodeEnv: string): WorkerConfig['auditHe
   }
   return { keyEnvelope, kid, wrapKey, cron };
 }
+
+/**
+ * AUDIT_HEAD_KEYS_META (optional; same JSON and rules as the API: {"<kid>":{"status":"ACTIVE|RETIRED|COMPROMISED","createdAt":"<ISO>","retiredAt":"<ISO>"}}).
+ * The worker only needs the COMPROMISED kids (T-134, ADR 0086): the re-sign command refuses to sign with one. Malformed = ConfigError.
+ */
+export function parseCompromisedHeadKids(raw: string | undefined): ReadonlySet<string> {
+  const out = new Set<string>();
+  if (!raw || raw.trim() === '') return out;
+  const fail = (): never => {
+    throw new ConfigError('AUDIT_HEAD_KEYS_META must be JSON like {"<kid>":{"status":"ACTIVE|RETIRED|COMPROMISED","createdAt":"<ISO>","retiredAt":"<ISO>"}}');
+  };
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return fail();
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return fail();
+  const date = (x: unknown): void => {
+    if (x === undefined || x === null) return;
+    if (typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(x) || Number.isNaN(Date.parse(x))) fail();
+  };
+  for (const [kid, m] of Object.entries(v)) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(kid) || typeof m !== 'object' || m === null || Array.isArray(m)) return fail();
+    const o = m as Record<string, unknown>;
+    if (Object.keys(o).some((k) => k !== 'status' && k !== 'createdAt' && k !== 'retiredAt')) return fail();
+    if (o.status !== 'ACTIVE' && o.status !== 'RETIRED' && o.status !== 'COMPROMISED') return fail();
+    date(o.createdAt);
+    date(o.retiredAt);
+    if (o.status === 'COMPROMISED') out.add(kid);
+  }
+  return out;
+}
