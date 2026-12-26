@@ -191,7 +191,7 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
 
       const radios = dialog.getByRole('radio');
       await expect(radios).toHaveCount(3);
-      for (let i = 0; i < 3; i++) await expectTapTarget(dialog.locator('label').filter({ has: radios.nth(i) }), `reason ${i + 1}`);
+      for (let i = 0; i < 3; i++) await expectTapTarget(dialog.locator('label').filter({ has: page.getByRole('radio') }).nth(i), `reason ${i + 1}`);
       const confirm = dialog.getByRole('button', { name: 'Erase holder permanently' });
       const cancel = dialog.getByRole('button', { name: 'Cancel' });
       await confirm.scrollIntoViewIfNeeded();
