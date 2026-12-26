@@ -91,6 +91,9 @@ first (for example `set -a; . ./.env; set +a`).
 7. Set `PGBOSS_SCHEMA_MODE=external` for the API and worker so they do not try to create the schema.
 8. `pnpm build` (the web build script forces `NODE_ENV=production`; `next build` otherwise fails when the shell has
    `NODE_ENV=development`).
+8a. Set `CHROME_PATH` (absolute path to Chrome or Chromium; `.env.example` has Windows, macOS and Linux examples). Without
+    it the worker registers neither card rendering nor logo processing, logs one warning, and a logo upload shows
+    "Uploading..." until the existing 90 s limit.
 9. Start `node apps/api/dist/server.js`, `node apps/worker/dist/main.js` and the web app (`pnpm --filter @igaro/web start`).
 10. In the dashboard, open Keys and use "Rotate key" to create the institution's first signing key. Nothing can be
     issued before that.

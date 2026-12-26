@@ -94,7 +94,7 @@ The stack must already be running and reachable, with a platform admin seeded **
 - Postgres, MinIO, **Mailpit** (`docker compose up -d`); the e2e database migrated and seeded with `e2e:db`
 - API (`apps/api`) with `MASTER_KEY`, `INTERNAL_API_TOKEN`, `ACCOUNT_MAIL_QUEUE=pgboss`, `DELIVERY_PAYLOAD_KEY`, S3 settings, and the e2e `DATABASE_URL` / `APP_DATABASE_URL`
 - **Worker** (`apps/worker`) with the same queue, SMTP to Mailpit, `INTERNAL_API_URL`, `INTERNAL_API_TOKEN`, `DELIVERY_PAYLOAD_KEY`, S3 settings
-  and the same e2e database (emails, card rendering and the import all depend on it)
+  and the same e2e database, plus `CHROME_PATH` (absolute path to Chrome/Chromium; without it cards and logo uploads do not work) (emails, card rendering and the import all depend on it)
 - Web (`apps/web`) built and started, proxying `/api/v1` to the API; `WEB_BASE_URL` for mail links should be the same origin
 - `.env.example` documents each variable. Use test-only values; never point this at production.
 
@@ -179,3 +179,10 @@ from `docker compose`, API and worker started with plain `node apps/*/dist/...` 
 `CHROME_PATH` set to a Windows path (T-059), `E2E_DATABASE_URL` set so steps 12 and 13 ran too. Chrome was the installed
 Google Chrome (`use.channel: 'chrome'` in a local config) instead of a downloaded Playwright browser. No selector changes
 were needed. The run's institution was suspended afterwards and its traces deleted.
+
+### Live run (2026-12-26, at d8af85f)
+
+Run against a separate `igaro_e2e` database: platform 7/7 passed unchanged; demo and erasure passed after the T-145
+selector corrections (success messages are `role=status` starting "Done: "; theme colours use `#theme-primaryColor` and
+`#theme-secondaryColor`; erasure reason labels use `dialog.locator('label').filter({ has: page.getByRole('radio') })`).
+The edits were applied in a build job with no live stack, so only typecheck and lint were run there.

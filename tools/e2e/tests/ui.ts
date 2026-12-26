@@ -46,15 +46,15 @@ export async function brand(
     await expect(page.getByText('Logo saved.')).toBeVisible();
   }
   if (o.colours) {
-    await page.getByLabel('Primary colour').fill(o.colours.primary);
-    await page.getByLabel('Secondary colour').fill(o.colours.secondary);
+    await page.locator('#theme-primaryColor').fill(o.colours.primary);
+    await page.locator('#theme-secondaryColor').fill(o.colours.secondary);
     await page.getByRole('button', { name: 'Save theme' }).click();
-    await expect(page.getByText(/^Theme saved\./)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /Theme saved\./ })).toBeVisible();
   }
   if (o.cardTitle !== undefined || o.publicFields?.length) {
     if (o.cardTitle !== undefined) await page.getByLabel('Card title').fill(o.cardTitle);
     for (const f of o.publicFields ?? []) await page.getByLabel(f, { exact: true }).check();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /\bSaved\./ })).toBeVisible();
   }
 }
