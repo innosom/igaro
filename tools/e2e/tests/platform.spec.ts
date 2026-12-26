@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { png } from './fixtures.js';
 import { firstMessageText, messageText, search, waitForMessages } from './mailpit.js';
+import { acceptTermsIfShown, addHolderPhoto } from './ui.js';
 
 const need = (name: string): string => {
   const v = process.env[name];
@@ -114,6 +115,7 @@ test.describe.serial('iGARO platform admin screens (T-099 / T-100)', () => {
     await acceptInvite(adminPage, link, s.b.password);
     await expect(adminPage.getByText('Your password is set.')).toBeVisible();
     await login(adminPage, s.b.email, s.b.password);
+    await acceptTermsIfShown(adminPage);
 
     await adminPage.goto('/dashboard/types');
     await adminPage.getByRole('button', { name: 'New type' }).click();
@@ -131,11 +133,7 @@ test.describe.serial('iGARO platform admin screens (T-099 / T-100)', () => {
     await adminPage.getByLabel('Full name').fill(s.holderName);
     await adminPage.getByLabel('External ID (optional)').fill(s.holderExt);
     await adminPage.getByRole('button', { name: 'Save' }).click();
-    const row = adminPage.getByRole('row', { name: new RegExp(s.holderExt) });
-    await expect(row).toBeVisible();
-    await row.getByRole('button', { name: 'Edit' }).click();
-    await adminPage.locator('#photo').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png(70) });
-    await expect(adminPage.getByText(`Photo saved for ${s.holderName}.`)).toBeVisible();
+    await addHolderPhoto(adminPage, { name: s.holderName, ext: s.holderExt }, { name: 'photo.png', mimeType: 'image/png', buffer: png(70) });
 
     await adminPage.goto('/dashboard/credentials/new');
     await adminPage.locator('#holder').selectOption({ label: `${s.holderName} (${s.holderExt})` });

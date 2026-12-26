@@ -17,6 +17,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import pg from 'pg';
 import { jpeg, png, zip } from './fixtures.js';
 import { firstMessageText, waitForMessages } from './mailpit.js';
+import { acceptTermsIfShown, addHolderPhoto, brand } from './ui.js';
 
 const need = (name: string): string => {
   const v = process.env[name];
@@ -94,7 +95,8 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     await platformPage.getByLabel('Slug').fill(s.slug);
     await platformPage.getByLabel('First admin email').fill(s.adminEmail);
     await platformPage.getByRole('button', { name: 'Create and invite' }).click();
-    await expect(platformPage.getByRole('status')).toContainText('An invite was sent');
+    // The page has a permanent "System running" status too, so pick the message by its text.
+    await expect(platformPage.getByRole('status').filter({ hasText: 'An invite was sent' })).toBeVisible();
     await expect(platformPage.getByRole('row', { name: new RegExp(s.slug) })).toBeVisible();
     // T-101 (ADR 0068): prove the stack under test uses the E2E database that global-setup checked, not another one.
     const probe = new pg.Client({ connectionString: need('E2E_DATABASE_URL') });
@@ -126,20 +128,18 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     await expect(adminPage.getByRole('alert')).toBeVisible();
 
     await login(adminPage, s.adminEmail, s.adminPassword);
+    await acceptTermsIfShown(adminPage); // first sign-in: the Terms gate comes before the dashboard
     await expect(adminPage.getByText(s.instName).first()).toBeVisible();
   });
 
   test('3. branding: logo, card title, colours', async () => {
-    await adminPage.goto('/dashboard/branding');
-    await adminPage.locator('#logo').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png(40) });
-    await expect(adminPage.getByText('Logo saved.')).toBeVisible();
-    await adminPage.getByLabel('Card title').fill(s.cardTitle);
-    await adminPage.getByLabel('Primary colour').fill('#1a4d8f');
-    await adminPage.getByLabel('Secondary colour').fill('#f0f4f8');
     // Attributes are not shown publicly by default (publicFields is empty); steps 5 and 9 read them on /v/:token.
-    await adminPage.getByLabel('Credential attributes').check();
-    await adminPage.getByRole('button', { name: 'Save branding' }).click();
-    await expect(adminPage.getByText('Branding saved.')).toBeVisible();
+    await brand(adminPage, {
+      logo: { name: 'logo.png', mimeType: 'image/png', buffer: png(40) },
+      colours: { primary: '#1a4d8f', secondary: '#f0f4f8' },
+      cardTitle: s.cardTitle,
+      publicFields: ['Credential attributes'],
+    });
   });
 
   test('4. credential type, holder and photo', async () => {
@@ -160,11 +160,7 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     await adminPage.getByLabel('External ID (optional)').fill(s.holderExt);
     await adminPage.getByLabel('Email (optional)').fill(s.holderEmail);
     await adminPage.getByRole('button', { name: 'Save' }).click();
-    const row = adminPage.getByRole('row', { name: new RegExp(s.holderExt) });
-    await expect(row).toBeVisible();
-    await row.getByRole('button', { name: 'Edit' }).click();
-    await adminPage.locator('#photo').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png(90) });
-    await expect(adminPage.getByText(`Photo saved for ${s.holderName}.`)).toBeVisible();
+    await addHolderPhoto(adminPage, { name: s.holderName, ext: s.holderExt }, { name: 'photo.png', mimeType: 'image/png', buffer: png(90) });
   });
 
   async function issue(program: string): Promise<{ id: string; token: string; holderLink: string }> {
@@ -314,15 +310,18 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     test.setTimeout(10 * 60_000);
     const n = importRows;
     const ids = Array.from({ length: n }, (_, i) => `imp-${run}-${String(i).padStart(4, '0')}`);
-    const header = 'fullName,externalId,email,credentialType,program,expiresAt';
-    const csv = [header, ...ids.map((id, i) => `Import Person ${i} ${run},${id},${id}@import.e2e.test,${s.typeCode},Programme ${i % 7},`)].join('\n') + '\n';
+    const header = 'fullName,externalId,email,program,expiresAt'; // the type is chosen on the screen (#import-type)
+    const csv = [header, ...ids.map((id, i) => `Import Person ${i} ${run},${id},${id}@import.e2e.test,Programme ${i % 7},`)].join('\n') + '\n';
     await adminPage.goto('/dashboard/import');
-    await adminPage.locator('#import-csv').setInputFiles({ name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await adminPage.locator('#import-type').selectOption(s.typeCode);
+    await adminPage.locator('#import-sheet').setInputFiles({ name: 'people.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await adminPage.locator('#import-zip').setInputFiles({ name: 'photos.zip', mimeType: 'application/zip', buffer: zip(ids.map((id) => ({ name: `${id}.jpg`, data: jpeg() }))) });
-    await adminPage.getByRole('button', { name: 'Check file' }).click();
-    await expect(adminPage.getByText(`Starting the import issues ${n} credentials.`)).toBeVisible();
-    await adminPage.getByRole('button', { name: 'Start import' }).click();
-    await expect(adminPage.getByText('Import finished. All credentials were issued.')).toBeVisible({ timeout: 8 * 60_000 });
+    await adminPage.getByRole('button', { name: 'Check files' }).click();
+    await adminPage.getByRole('button', { name: n === 1 ? 'Import 1 ready row' : `Import ${n} ready rows` }).click();
+    await expect(heading(adminPage, 'Import finished')).toBeVisible({ timeout: 8 * 60_000 });
+    // All N issued, none left out.
+    await expect(adminPage.locator('dt', { hasText: /^Issued$/ }).locator('xpath=following-sibling::dd')).toHaveText(String(n));
+    await expect(adminPage.locator('dt', { hasText: /^Not imported$/ }).locator('xpath=following-sibling::dd')).toHaveText('0');
 
     // One email per imported holder, each with a distinct private link (plus the single holder from step 6 for this institution).
     const mails = await waitForMessages(`subject:"from ${s.instName}"`, n, 8 * 60_000);

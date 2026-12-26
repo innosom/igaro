@@ -1,11 +1,14 @@
 // Contract for card.render (T-039, ADR 0028). Shared by the producer (API, T-040) and the worker.
 // Free of heavy imports on purpose. The job carries ids only: no token, no holder data.
+import { BULK_JOB_PRIORITY } from './drain.js';
 
 export const CARD_RENDER_QUEUE = 'card.render';
 
 export interface CardRenderJob {
   institutionId: string;
   credentialId: string;
+  /** Part of a bulk run (CSV import, bulk issue, bulk new links): queued behind interactive work (ADR 0092). */
+  bulk?: boolean;
 }
 
 /** Retry with backoff. Re-rendering is idempotent (same storage keys are overwritten). */
@@ -53,6 +56,7 @@ export interface CardRenderSender {
 export async function enqueueCardRender(boss: CardRenderSender, job: CardRenderJob): Promise<boolean> {
   const id = await boss.send(CARD_RENDER_QUEUE, { institutionId: job.institutionId, credentialId: job.credentialId }, {
     singletonKey: cardRenderSingletonKey(job.credentialId),
+    ...(job.bulk ? { priority: BULK_JOB_PRIORITY } : {}),
   });
   return id !== null;
 }

@@ -26,11 +26,11 @@ export const CARD_RETRY_AFTER_SECONDS = 15;
 export async function enqueueCardAfterCommit(
   queue: CardRenderQueue | undefined,
   log: FastifyBaseLogger,
-  job: { institutionId: string; credentialId: string },
+  job: { institutionId: string; credentialId: string; bulk?: boolean },
 ): Promise<void> {
   if (!queue) return;
   try {
-    await queue.enqueue({ institutionId: job.institutionId, credentialId: job.credentialId });
+    await queue.enqueue({ institutionId: job.institutionId, credentialId: job.credentialId, ...(job.bulk ? { bulk: true } : {}) });
   } catch (err) {
     log.error(
       {

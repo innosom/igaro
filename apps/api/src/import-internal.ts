@@ -229,8 +229,8 @@ export function registerInternalImport(app: FastifyInstance, o: InternalImportOp
       const result = await processRow(o, institutionId, batchId, rowNo, photo, fail);
       if (result.issued) {
         const s = scope(institutionId, result.createdBy);
-        await enqueueCardAfterCommit(o.cardRender, o.log, { institutionId, credentialId: result.issued.id });
-        await enqueueDeliveryAfterCommit(o.delivery, o.log, s, result.issued);
+        await enqueueCardAfterCommit(o.cardRender, o.log, { institutionId, credentialId: result.issued.id, bulk: true });
+        await enqueueDeliveryAfterCommit(o.delivery, o.log, s, result.issued, true);
       }
       o.log.info(
         { event: 'import.row', institutionId, batchId, row: rowNo, outcome: result.outcome, ...(result.code ? { code: result.code } : {}) },

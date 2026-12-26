@@ -20,7 +20,8 @@ export class NoopAccountMailQueue implements AccountMailQueue {
 
 /** Card render jobs (T-040, ADR 0029). Ids only. Enqueued after the issuing transaction commits. */
 export interface CardRenderQueue {
-  enqueue(job: { institutionId: string; credentialId: string }): Promise<void>;
+  /** `bulk`: part of a bulk run, queued behind interactive work (ADR 0092). */
+  enqueue(job: { institutionId: string; credentialId: string; bulk?: boolean }): Promise<void>;
 }
 
 /** Drops every job (pg-boss not configured). Cards then simply do not exist and the endpoints answer CARD_NOT_READY. */
@@ -34,7 +35,7 @@ export class NoopCardRenderQueue implements CardRenderQueue {
 export class MemoryCardRenderQueue implements CardRenderQueue {
   readonly jobs: { institutionId: string; credentialId: string }[] = [];
   fail = false;
-  async enqueue(job: { institutionId: string; credentialId: string }): Promise<void> {
+  async enqueue(job: { institutionId: string; credentialId: string; bulk?: boolean }): Promise<void> {
     if (this.fail) throw new Error('queue unavailable');
     this.jobs.push({ institutionId: job.institutionId, credentialId: job.credentialId });
   }
@@ -82,7 +83,8 @@ export class MemoryCardPreviewQueue extends MemoryJobQueue<{ institutionId: stri
  * implementation seals them (AES-256-GCM) before they reach the queue. Implementations must never log them.
  */
 export interface HolderDeliveryQueue {
-  enqueue(job: { institutionId: string; credentialId: string; to: string; holderToken: string }): Promise<void>;
+  /** `bulk`: part of a bulk run (import, bulk issue), queued behind interactive work (ADR 0092). */
+  enqueue(job: { institutionId: string; credentialId: string; to: string; holderToken: string; bulk?: boolean }): Promise<void>;
 }
 
 /** Drops every job (pg-boss or DELIVERY_PAYLOAD_KEY not configured): the holder simply gets no email. */
@@ -94,9 +96,9 @@ export class NoopHolderDeliveryQueue implements HolderDeliveryQueue {
 
 /** Records jobs in memory for tests; `fail` makes enqueue reject. */
 export class MemoryHolderDeliveryQueue implements HolderDeliveryQueue {
-  readonly jobs: { institutionId: string; credentialId: string; to: string; holderToken: string }[] = [];
+  readonly jobs: { institutionId: string; credentialId: string; to: string; holderToken: string; bulk?: boolean }[] = [];
   fail = false;
-  async enqueue(job: { institutionId: string; credentialId: string; to: string; holderToken: string }): Promise<void> {
+  async enqueue(job: { institutionId: string; credentialId: string; to: string; holderToken: string; bulk?: boolean }): Promise<void> {
     if (this.fail) throw new Error('queue unavailable');
     this.jobs.push({ ...job });
   }

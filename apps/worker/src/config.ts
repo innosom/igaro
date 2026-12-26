@@ -3,6 +3,7 @@
 import { parseMasterKey } from '@igaro/core';
 import { AUDIT_DAILY_HEAD_CRON } from './audit-head.js';
 import { parseCalendarUrls } from './ots.js';
+import { DEFAULT_MAIL_RATE_PER_SECOND, MAX_MAIL_RATE_PER_SECOND, MIN_MAIL_RATE_PER_SECOND } from './drain.js';
 import { parsePgbossSchemaMode, type PgbossSchemaMode } from './pgboss-mode.js';
 import type { S3Config } from './card-storage.js';
 import { existsSync } from 'node:fs';
@@ -89,6 +90,12 @@ export interface WorkerConfig {
    * a job failing repeatedly). Unset = alerts are logged only.
    */
   opsAlertEmail: string | undefined;
+  /**
+   * MAIL_SEND_RATE_PER_SECOND (T-144, ADR 0092): the most mail this worker sends per second, across account.mail and email.deliver.
+   * Default 2 (inside the usual free-tier limits of Resend and SES sandbox-exit accounts); 0.1 to 50, decimals allowed.
+   * 500 holder emails take about 4 minutes at the default. Raise it only to what your mail provider allows.
+   */
+  mailRatePerSecond: number;
   /**
    * continuity.snapshot and the snapshot proof upgrade in the daily head run (T-122, ADR 0075 D8, ADR 0079). `undefined` = not
    * registered. Needs the platform head key (AUDIT_HEAD_SIGNING_KEY: the snapshot is signed with it) and private storage (S3_*).
@@ -207,7 +214,19 @@ export function loadWorkerConfig(env: Env = process.env): WorkerConfig {
     importBatch: parseImportBatch(env, nodeEnv),
     holderBulk: parseInternalApi(env, nodeEnv),
     opsAlertEmail: parseOpsAlertEmail(env),
+    mailRatePerSecond: parseMailRate(env.MAIL_SEND_RATE_PER_SECOND),
   };
+}
+
+/** MAIL_SEND_RATE_PER_SECOND: unset or empty = 2. A positive decimal from 0.1 to 50, nothing else. */
+export function parseMailRate(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_MAIL_RATE_PER_SECOND;
+  const t = raw.trim();
+  const n = Number(t);
+  if (!/^\d+(\.\d+)?$/.test(t) || n < MIN_MAIL_RATE_PER_SECOND || n > MAX_MAIL_RATE_PER_SECOND) {
+    throw new ConfigError(`MAIL_SEND_RATE_PER_SECOND must be a number from ${MIN_MAIL_RATE_PER_SECOND} to ${MAX_MAIL_RATE_PER_SECOND}`);
+  }
+  return n;
 }
 
 function parseContinuity(env: Env, nodeEnv: string, auditHead: WorkerConfig['auditHead']): WorkerConfig['continuity'] {

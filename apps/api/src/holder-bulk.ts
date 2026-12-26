@@ -431,11 +431,11 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
           }
         };
         for (const credentialId of cards) {
-          await attempt('card', credentialId, () => o.cardRender!.enqueue({ institutionId: scope.institutionId, credentialId }));
+          await attempt('card', credentialId, () => o.cardRender!.enqueue({ institutionId: scope.institutionId, credentialId, bulk: true }));
         }
         for (const e of emails) {
           await attempt('email', e.credentialId, () =>
-            o.delivery!.queue.enqueue({ institutionId: scope.institutionId, credentialId: e.credentialId, to: e.to, holderToken: e.token }),
+            o.delivery!.queue.enqueue({ institutionId: scope.institutionId, credentialId: e.credentialId, to: e.to, holderToken: e.token, bulk: true }),
           );
         }
         if (failed) throw new AppError(503, 'QUEUE_UNAVAILABLE', 'The job queue is unavailable; the item will be retried');

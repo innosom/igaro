@@ -20,6 +20,14 @@ import {
   runAuditDailyHead,
   type AuditHeadDeps,
 } from './audit-head.js';
+import {
+  CARD_RENDER_BATCH_SIZE,
+  DEFAULT_MAIL_RATE_PER_SECOND,
+  EMAIL_DELIVER_BATCH_SIZE,
+  createRateLimiter,
+  drainWorkOptions,
+  settleEach,
+} from './drain.js';
 import { CalendarTimestamper, NoopTimestamper } from './ots.js';
 import { CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS, InvalidCardRenderJobError } from './card-render-job.js';
 import { ChromeCardRenderer, defaultFonts, runCardRender, type CardRenderDeps } from './card-render.js';
@@ -108,6 +116,8 @@ export interface StartWorkerOptions {
   schemaMode?: PgbossSchemaMode;
   /** Seconds between polls for new jobs (default 2). Tests lower it. */
   pollingIntervalSeconds?: number;
+  /** Mail sends per second across account.mail and email.deliver (MAIL_SEND_RATE_PER_SECOND, default 2; ADR 0092). */
+  mailRatePerSecond?: number;
   /** audit.dailyHead (T-028). Omitted = the job is not registered. */
   auditHead?: Omit<AuditHeadDeps, 'logger'> & { cron?: string };
   /** card.render (T-039). Omitted = the job is not registered. */
@@ -244,6 +254,8 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
     logger.info({ queue: OPS_ALERT_QUEUE }, 'ops alert job registered');
   }
 
+  // One send rate for all mail this process sends (account.mail and email.deliver): one provider, one limit (ADR 0092).
+  const mailLimiter = createRateLimiter(opts.mailRatePerSecond ?? DEFAULT_MAIL_RATE_PER_SECOND);
   const accountMailKey = opts.mail.key;
   if (!accountMailKey) logger.warn('DELIVERY_PAYLOAD_KEY not set: account.mail is not registered');
   const handle = accountMailKey ? createAccountMailHandler({ ...opts.mail, key: accountMailKey }) : undefined;
@@ -254,6 +266,7 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       for (const job of jobs) {
         try {
           // Only the job id and outcome are logged: never job.data (raw token, recipient).
+          await mailLimiter.wait();
           const outcome = await handle(job.data);
           logger.info({ jobId: job.id, queue: ACCOUNT_MAIL_QUEUE, outcome }, 'account mail job done');
         } catch (err) {
@@ -344,23 +357,24 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
   if (opts.cardRender) {
     const deps: CardRenderDeps = { ...opts.cardRender, logger };
     await boss.createQueue(CARD_RENDER_QUEUE, CARD_RENDER_QUEUE_OPTIONS);
-    // One render at a time: each job starts a browser, and 500-card imports must not exhaust memory.
-    await boss.work(CARD_RENDER_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
-      for (const job of jobs) {
+    // One render at a time (each job starts a browser; 500-card imports must not exhaust memory), but no idle wait between
+    // jobs while a backlog exists: small batches, back to back, each job settled on its own (ADR 0092).
+    await boss.work(CARD_RENDER_QUEUE, drainWorkOptions(CARD_RENDER_BATCH_SIZE, opts.pollingIntervalSeconds), async (jobs) =>
+      settleEach(jobs, async (job) => {
         try {
           const outcome = await runCardRender(deps, job.data);
           logger.info({ jobId: job.id, queue: CARD_RENDER_QUEUE, outcome }, 'card render job done');
         } catch (err) {
           if (err instanceof InvalidCardRenderJobError) {
             logger.error({ jobId: job.id, queue: CARD_RENDER_QUEUE }, 'invalid job dropped');
-            continue;
+            return;
           }
           logger.warn({ jobId: job.id, queue: CARD_RENDER_QUEUE, retryCount: job.retryCount, err }, 'card render job failed, will retry');
           await alertFailedJob(CARD_RENDER_QUEUE, job);
           throw err;
         }
-      }
-    });
+      }),
+    );
     logger.info({ queue: CARD_RENDER_QUEUE }, 'card render job registered');
 
     // card.rerender_scope (T-077): fan-out of card.render jobs after a publish, revert or theme change. Cheap, DB only.
@@ -476,10 +490,14 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
       logger,
     };
     await boss.createQueue(HOLDER_DELIVERY_QUEUE, HOLDER_DELIVERY_QUEUE_OPTIONS);
-    await boss.work(HOLDER_DELIVERY_QUEUE, { batchSize: 1, includeMetadata: true, pollingIntervalSeconds: opts.pollingIntervalSeconds ?? 2 }, async (jobs) => {
-      for (const job of jobs) {
+    // Back to back while a backlog exists, paced by the shared send rate; per-job settlement keeps at-most-once (ADR 0092).
+    await boss.work(HOLDER_DELIVERY_QUEUE, drainWorkOptions(EMAIL_DELIVER_BATCH_SIZE, opts.pollingIntervalSeconds), async (jobs) =>
+      settleEach(jobs, async (job) => {
         try {
           // Only ids and outcome are logged: never job.data (sealed token and recipient).
+          await mailLimiter.wait();
+          // The batch expiry clock started at fetch: if it ran out while waiting, leave the mail to the retry (no double send).
+          if (job.signal?.aborted) throw new Error('job expired before sending');
           const outcome = await runHolderDelivery(deps, job.data);
           logger.info({ jobId: job.id, queue: HOLDER_DELIVERY_QUEUE, outcome }, 'holder delivery job done');
           // The sealed token must not linger: remove the finished job now (deleteAfterSeconds is the backstop).
@@ -488,14 +506,14 @@ export async function startWorker(opts: StartWorkerOptions): Promise<WorkerHandl
           if (err instanceof InvalidHolderDeliveryJobError) {
             // A retry cannot fix a malformed, tampered or wrongly keyed payload: drop it.
             logger.error({ jobId: job.id, queue: HOLDER_DELIVERY_QUEUE }, 'invalid job dropped');
-            continue;
+            return;
           }
           logger.warn({ jobId: job.id, queue: HOLDER_DELIVERY_QUEUE, retryCount: job.retryCount, err }, 'holder delivery job failed, will retry');
           await alertFailedJob(HOLDER_DELIVERY_QUEUE, job);
           throw err;
         }
-      }
-    });
+      }),
+    );
     logger.info({ queue: HOLDER_DELIVERY_QUEUE }, 'holder delivery job registered');
   }
 
@@ -674,6 +692,7 @@ export function startWorkerFromConfig(config: WorkerConfig, logger: Logger): Pro
   const hb = config.holderBulk;
   if (!hb) logger.warn('INTERNAL_API_URL/INTERNAL_API_TOKEN not set: holders.bulk_issue and holders.bulk_new_links are not registered');
   return startWorker({
+    mailRatePerSecond: config.mailRatePerSecond,
     databaseUrl: config.databaseUrl,
     schema: config.pgbossSchema,
     logger,

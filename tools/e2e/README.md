@@ -138,6 +138,25 @@ Type-checks and lists (`pnpm --filter @igaro/e2e typecheck`, `pnpm exec playwrig
 has been executed against a live stack; the selectors were written from the web source and may need small adjustments
 on the first live run.
 
+### T-144 (2026-12-26)
+
+**The updated specs were not executed against a live stack in this build run.** The runner had only Postgres: no Mailpit,
+no S3/MinIO, and the API, worker and web were not started (the apps were also being changed in parallel). Checked only with
+`pnpm --filter @igaro/e2e typecheck`, `lint` and `pnpm exec playwright test --list` (28 tests listed). Selectors were taken
+from the current `apps/web` source and may need small adjustments on the first live run. Reference: a corrected throwaway
+copy passed demo 13/13, platform 7/7 and erasure 8/8 by hand before this change.
+
+What changed in the specs: after an admin's first sign-in the Terms are accepted (`tests/ui.ts`, `acceptTermsIfShown`);
+demo step 1 picks the status message by its text; branding uses the "Upload logo" drop zone, "Save theme" and "Save"
+(`brand()`); holder photos go through the holder profile, "Edit", `#photo` (`addHolderPhoto()`, used by demo, erasure and
+platform); import uses `#import-type`, `#import-sheet`, "Check files", "Import N ready rows" and "Import finished", and asserts
+N issued and 0 not imported; erasure makes the photo public before asking for `/v/:token/photo`, uses an external ID that is
+not part of the slug, and picks the reason by its label inside the dialog.
+
+Playwright now has a 15 s action timeout (30 s for navigation). To use an installed browser instead of the downloaded one,
+set `CHROME=/path/to/chrome` (or chromium); no local config file is needed, for example
+`CHROME=/usr/bin/google-chrome pnpm e2e`.
+
 ### T-101 (2026-12-09)
 
 **The new specs were not executed against a live stack.** `tests/platform.spec.ts`, the e2e database guard
