@@ -48,6 +48,7 @@ describe.skipIf(!url)('queue draining (needs Postgres at DATABASE_URL)', () => {
     // 'short' policy allows one queued job per singleton key, so every job gets its own key, as in production.
     for (let i = 0; i < 12; i++) {
       await boss.send(queue, { n: `bulk-${i}` }, { priority: BULK_JOB_PRIORITY, singletonKey: `bulk-${i}` });
+      await sleep(5); // created_on is read with ms resolution: keep arrival order distinguishable
     }
     await boss.send(queue, { n: 'single' }, { singletonKey: 'single' });
     const started = Date.now();
