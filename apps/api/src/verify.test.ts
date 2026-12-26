@@ -147,7 +147,7 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
     expect(body.institution).toMatchObject({ name: 'Inst A', slug: 'inst-a' });
     expect(body.holder).toEqual({ fullName: 'Holder A' }); // publicFields = [] by default
     expect(body.type).toEqual({ code: 'STUDENT_ID', name: 'Student ID', kind: 'ID_CARD' });
-    expect(body.attributeLabels).toEqual({ program: 'Programme' });
+    expect(body.attributeLabels).toEqual({}); // attributes are not public here, so the type's labels are not either (T-143 audit)
     expect(body.proof).toEqual({ signedBy: 'Inst A', kid: c.payload.issuerKeyId, anchorStatus: 'NOT_ANCHORED', payloadErased: false });
     expect(body.erasedAt).toBeNull(); // ADR 0069 (additive)
     expect(body.supersededBy).toBeNull();
@@ -208,8 +208,8 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
     }
     expect(shapes.size).toBe(1);
     expect(shapes.has(Object.keys(real).join(','))).toBe(true);
-    // credential.json: plain 404
-    expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${randomBytes(16).toString('base64url')}/credential.json` })).statusCode).toBe(404);
+    // The holder's credential.json: plain 404 for an unknown token
+    expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${randomBytes(16).toString('base64url')}/credential.json` })).statusCode).toBe(404);
   });
 
   it('SUSPENDED, REVOKED, EXPIRED and reinstated', async () => {
@@ -347,11 +347,52 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
     }
   });
 
-  it('credential.json carries the signed document and verifies with core, including for revoked credentials', async () => {
+  it('the public address of credential.json is gone for every state (owner decision 8, ADR 0091)', async () => {
+    const gone = async (c: Issued) => {
+      const r = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
+      expect(r.statusCode).toBe(404);
+      expect(r.headers.location).toBeUndefined();
+      expect(r.body).not.toContain('holder');
+      expect(r.body).not.toContain(c.payload.salt);
+    };
+    const active = await issue('A');
+    await gone(active);
+    const susp = await issue('A');
+    await post(client.A, `/credentials/${susp.id}/suspend`, { reason: 'check' });
+    await gone(susp);
+    const rev = await issue('A');
+    await post(client.A, `/credentials/${rev.id}/revoke`, { reason: 'check' });
+    await gone(rev);
+    const sup = await issue('A');
+    await post(client.A, `/credentials/${sup.id}/reissue`, { reason: 'fix' });
+    await gone(sup);
+    const exp = await issue('A', { expiresAt: new Date(Date.now() + 1500).toISOString().slice(0, 19) + 'Z' });
+    await sleep(2600);
+    expect((await verify(exp.verificationToken)).json().result).toBe('EXPIRED');
+    await gone(exp);
+    // Erased credentials are covered in erasure-qa.test.ts (a real erasure, then the old address and the holder address both 404).
+  });
+
+  it('with publicFields empty a scan yields no ID number, attribute value, salt, data hash or signature anywhere', async () => {
+    await ownerQuery(`UPDATE institutions SET public_fields = '[]'::jsonb WHERE id = $1`, [INST.A]);
+    const c = await issue('A');
+    const row = (await ownerQuery(`SELECT data_hash, signature FROM credentials WHERE id = $1`, [c.id])).rows[0];
+    const res = await verify(c.verificationToken);
+    expect(res.statusCode).toBe(200);
+    const b = res.json() as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(Object.keys(b.holder)).toEqual(['fullName']);
+    expect(b.attributeLabels).toEqual({});
+    for (const secret of ['Computer Science', 'EXT-', c.payload.salt, row.data_hash, row.signature, c.holderToken, c.credentialNumber, c.id]) {
+      expect(res.body).not.toContain(secret);
+    }
+  });
+
+  it('the holder credential.json carries the signed document and verifies with core, including for revoked credentials', async () => {
     const c = await issue('A');
     await post(client.A, `/credentials/${c.id}/revoke`, { reason: 'secret-revoke-reason' });
-    const res = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
+    const res = await app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` });
     expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
     const b = res.json();
     expect(Object.keys(b).sort()).toEqual(['dataHash', 'erased', 'kid', 'payload', 'publicKeysUrl', 'signature']);
     expect(b.kid).toBe(c.payload.issuerKeyId);
@@ -375,7 +416,7 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
       db,
     });
     try {
-      // Per token: only NOT_FOUND/failed lookups count (2 allowed), across IPs, and credential.json shares the budget.
+      // Per token: only NOT_FOUND/failed lookups count (2 allowed), across IPs.
       const tok = randomBytes(16).toString('base64url');
       expect((await verify(tok, '198.51.100.1', limited)).statusCode).toBe(200);
       expect((await verify(tok, '198.51.100.2', limited)).statusCode).toBe(200);
@@ -383,8 +424,6 @@ describe.skipIf(!url)('public verification (needs Postgres)', () => {
       expect(blocked.statusCode).toBe(429);
       expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
       expect(blocked.body).not.toContain(tok);
-      const j = await limited.inject({ method: 'GET', url: `/api/v1/verify/${tok}/credential.json`, remoteAddress: '198.51.100.4' });
-      expect(j.statusCode).toBe(429);
       // A real credential is never locked out by repeated successful checks (the token budget is 2): one per IP, 6 times.
       const real = await issue('A');
       for (let i = 0; i < 6; i++) expect((await verify(real.verificationToken, `198.51.100.${10 + i}`, limited)).statusCode).toBe(200);

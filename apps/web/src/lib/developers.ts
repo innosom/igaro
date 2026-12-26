@@ -28,7 +28,7 @@ export const VERIFY_FIELDS: Row[] = [
   { name: 'supersededBy', text: 'With SUPERSEDED: the verification token of the replacement credential. Otherwise null.' },
   { name: 'erasedAt', text: 'ISO time when the holder’s data was erased at the institution’s request, otherwise null.' },
   { name: 'proof', text: 'signedBy, kid, anchorStatus (NOT_ANCHORED today) and payloadErased. More proof types may be added later: ignore members you do not know.' },
-  { name: 'attributeLabels', text: 'Display labels for the attribute keys, from the credential type.' },
+  { name: 'attributeLabels', text: 'Display labels for the attribute keys, from the credential type. An empty object unless the institution makes attributes public.' },
 ];
 
 export interface ResultRow {
@@ -65,7 +65,7 @@ export const PAYLOAD_FIELDS: string[] = [
 ];
 export const PAYLOAD_HOLDER_FIELDS: string[] = ['fullName', 'externalId', 'photoSha256'];
 
-/** Members of the credential.json body (apps/api/src/verify.ts, `credentialJson`). */
+/** Members of the credential.json body (apps/api/src/public-lookups.ts, `holderCredentialJson`, ADR 0091). */
 export const CREDENTIAL_JSON_FIELDS: Row[] = [
   { name: 'payload', text: 'The signed igaro.credential.v1 object, exactly as signed. It is not limited by the institution’s public-field settings: share the file only with people who may see it.' },
   { name: 'dataHash', text: 'Lowercase hex SHA-256 of the canonical payload.' },
@@ -95,7 +95,7 @@ export interface ErrorRow {
 /** Error envelope: {"error":{"code","message"}}. Messages are fixed text and may change; match on `code`. */
 export const ERRORS_DOC: ErrorRow[] = [
   { status: 400, code: 'BAD_REQUEST', text: 'The request could not be read.' },
-  { status: 404, code: 'NOT_FOUND', text: 'credential.json for an unknown token; keys.json for an unknown or malformed slug. (/verify/:token itself answers 200 with result NOT_FOUND.)' },
+  { status: 404, code: 'NOT_FOUND', text: 'keys.json for an unknown or malformed slug, and any address that does not exist. (/verify/:token itself answers 200 with result NOT_FOUND.)' },
   { status: 429, code: 'RATE_LIMITED', text: 'Too many requests. Wait the number of seconds in the Retry-After header.' },
   { status: 500, code: 'INTERNAL', text: 'Unexpected error. Try again later.' },
 ];
@@ -122,7 +122,7 @@ export const EXIT_CODES_DOC: ExitRow[] = [
   { code: 1, name: 'VERIFICATION_FAILED', text: 'Tampered, bad signature, unknown or COMPROMISED key, or not a credential file. With a status snapshot also: a fake, altered, wrong-fingerprint or practice list, a key mismatch or a key marked compromised.' },
   { code: 2, name: 'EXPIRED', text: 'Authentic but past its signed expiry.' },
   { code: 3, name: 'INPUT_ERROR', text: 'Bad arguments, unreadable file, malformed keys document or network error. With a status snapshot also: the list belongs to another institution, or --expect-sha256 is missing (unless --trust-platform-key-only is passed).' },
-  { code: 4, name: 'NOT_FOUND', text: 'A credential.json address answered 404, or (with a status snapshot) the credential is not in the list.' },
+  { code: 4, name: 'NOT_FOUND', text: 'The address you gave answered 404, or (with a status snapshot) the credential is not in the list.' },
   { code: 5, name: 'ERASED', text: 'The holder’s details were erased at the institution’s request. The signature over the data hash is genuine, but the details cannot be checked. Only without a status snapshot.' },
   { code: 6, name: 'REVOKED', text: 'Only with --status-snapshot: the final list shows the credential as revoked. Do not accept it.' },
   { code: 7, name: 'SUSPENDED', text: 'Only with --status-snapshot: the final list shows the credential as suspended. Do not accept it.' },

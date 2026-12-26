@@ -116,7 +116,8 @@ Public `GET /verify/:token` for an erased credential: `holder: null`, institutio
 `erasedAt`, and `proof.payloadErased: true`. The web shows the REVOKED (or SUPERSEDED) banner, the line "Holder data
 erased at the institution's request." and no name or photo; the proof panel row reads: "Signed details: erased. The
 institution's signature is genuine, but the signed details were erased at the institution's request, so they can no longer
-be re-checked." `credential.json` returns the tombstone as `payload` plus `erased: true`.
+be re-checked." `credential.json` returned the tombstone as `payload` plus `erased: true` (amended by ADR 0091: the file is served only through the
+holder token and an erased credential answers the uniform 404 there; the export still carries the tombstone).
 The holder page and holder card downloads answer the uniform 404 for an erased credential.
 
 verify-cli: a tombstone payload gives the new offline result `ERASED` (exit code 5): the signature over `dataHash` is

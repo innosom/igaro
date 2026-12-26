@@ -91,7 +91,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
       {view.showDetails && d.institution && d.holder && !d.erased && <Details d={d} token={token} />}
       {view.showDetails && d.institution && d.erased && <ErasedDetails d={d} />}
       {view.showDetails && d.proof && <ProofPanel d={d} />}
-      {view.showDetails && d.institution && <Files d={d} token={token} />}
+      {view.showDetails && d.institution && <Files d={d} />}
     </Shell>
   );
 }
@@ -263,31 +263,26 @@ function ProofPanel({ d }: { d: VerifyData }) {
   );
 }
 
-function Files({ d, token }: { d: VerifyData; token: string }) {
+function Files({ d }: { d: VerifyData }) {
   const slug = d.institution?.slug ?? '';
   const keysPath = isSafeSlug(slug) ? '/i/' + slug + '/keys.json' : null;
-  const link = 'font-medium text-blue-900 underline underline-offset-2';
+  const link = 'inline-flex min-h-11 items-center font-medium text-blue-900 underline underline-offset-2';
   return (
     <section aria-labelledby="files-h" className="mt-6 rounded-lg border border-slate-400 bg-white p-4">
       <h2 id="files-h" className="text-lg font-bold text-slate-950">
         Check it yourself
       </h2>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-base text-slate-950">
-        <li>
-          <a className={link} href={'/api/v1/verify/' + encodeURIComponent(token) + '/credential.json'} download="credential.json">
-            Download the signed credential (credential.json)
+      {keysPath && (
+        <p className="mt-2 text-base text-slate-950">
+          <a className={link} href={keysPath}>
+            Institution public keys (keys.json)
           </a>
-        </li>
-        {keysPath && (
-          <li>
-            <a className={link} href={keysPath}>
-              Institution public keys (keys.json)
-            </a>
-          </li>
-        )}
-      </ul>
+        </p>
+      )}
       <p className="mt-3 text-sm text-slate-900">
-        To verify offline with the open-source verifier, which makes no iGARO API calls, save both files and run:
+        The holder has the signed credential file and can share it with you for an offline check. iGARO does not give
+        it out from this page. With that file and the public keys above, the open-source verifier, which makes no iGARO
+        API calls, checks it like this:
       </p>
       <pre className="mt-1 overflow-x-auto rounded-md bg-slate-900 p-3 text-sm text-white">
         <code>igaro-verify credential.json --keys keys.json</code>

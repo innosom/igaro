@@ -94,8 +94,8 @@ row of an institution **without** a FINAL row is VERIFICATION FAILED with an ops
   type, dates and `expiresAt` as usual; `institutionLeft` gains `deletedUnderExitContract: boolean`, true when the credential's
   latest `credential.erased` audit entry has `reasonCode: "EXIT_CONTRACT_DELETION"` (read only when `institutionLeft` is set and
   the credential is erased, as `erasedAfterFreeze` is). API clients must treat `DETAILS_DELETED` as "do not accept on this page".
-- `credential.json` returns the tombstone with `erased: true` (ADR 0069). The holder page and card downloads answer the uniform
-  404 (unchanged).
+- The holder page, the holder `credential.json` and card downloads answer the uniform 404 (ADR 0091 amends the earlier
+  "`credential.json` returns the tombstone": the tombstone is in the export only).
 - Web (exact strings, neutral Stone/Ink styling: not a status colour, never white on amber):
   - Banner heading for `DETAILS_DELETED`: `Details deleted`
   - Text: `This institution left iGARO on <asOf date>. Its final status list showed this credential as active on that date. The holder's details were deleted on <erasedAt date> under the institution's exit agreement, so this page cannot show whose credential it is. This is not a revocation. To rely on this credential, ask the holder for their credential file and check it offline with the institution's final status list.` followed by the link `How to check offline` to `/continuity`.

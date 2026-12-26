@@ -139,7 +139,7 @@ const STATUS_NOTE: CheckLine = {
 };
 
 /**
- * Verify a credential file (`GET /api/v1/verify/:token/credential.json`: `{payload, dataHash, signature, kid, publicKeysUrl}`)
+ * Verify a credential file (`GET /api/v1/holder/:holderToken/credential.json`, saved by the holder: `{payload, dataHash, signature, kid, publicKeysUrl}`)
  * against the institution's published keys. `credentialFile` is the parsed JSON (or anything: malformed input fails closed).
  */
 export function verifyCredentialFile(credentialFile: unknown, keys: readonly PublishedKey[], now: Date = new Date()): OfflineOutcome {

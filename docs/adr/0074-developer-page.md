@@ -12,5 +12,7 @@ Status: accepted (recommended options taken under the owner's standing permissio
 7. Footer link on public pages only, not the dashboard.
 
 ## Follow-ups
-- Owner to confirm `credential.json` exposing the full payload (incl. salt) to token holders is intended.
+- ~~Owner to confirm `credential.json` exposing the full payload (incl. salt) to token holders is intended.~~ Closed by ADR 0091
+  (recommended option taken under the owner's standing permission, owner decision 8): it is not intended; only the holder downloads the
+  file, through the holder link, and the developers page must not tell a verifier to download it from iGARO.
 - docs/api.md should list `attributeLabels`; export a runtime `VERIFICATION_RESULTS` from core.

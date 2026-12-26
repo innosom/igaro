@@ -223,9 +223,21 @@ describe.skipIf(!url)('continuity snapshot end to end (needs Postgres)', () => {
     expect(res.statusCode, res.body).toBe(201);
     return res.json() as Issued;
   };
-  /** The credential.json a holder downloads (public endpoint), saved for the offline phase. */
-  const saveCredential = async (label: string, c: { verificationToken: string }) => {
-    const res = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
+  /** The credential.json a holder downloads (holder-token endpoint, ADR 0091), saved for the offline phase. */
+  const saveCredential = async (label: string, c: { id: string; holderToken: string }) => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` });
+    if (res.statusCode === 404) {
+      // An erased credential has no holder link any more (uniform 404): its tombstone is what the export carries, read from the DB.
+      const row = (await ownerQuery(`SELECT payload, data_hash, signature, issuer_kid, erased_at FROM credentials WHERE id = $1`, [c.id])).rows[0] as
+        | { payload: unknown; data_hash: string; signature: string; issuer_kid: string; erased_at: Date | null }
+        | undefined;
+      expect(row?.erased_at ?? null).not.toBeNull();
+      writeFileSync(
+        join(filesDir, `${label}.credential.json`),
+        JSON.stringify({ payload: row!.payload, dataHash: row!.data_hash, signature: row!.signature, kid: row!.issuer_kid, publicKeysUrl: '/i/cont-e2e/keys.json', erased: true }),
+      );
+      return;
+    }
     expect(res.statusCode).toBe(200);
     writeFileSync(join(filesDir, `${label}.credential.json`), res.body);
   };
@@ -556,6 +568,7 @@ describe.skipIf(!url)('continuity snapshot end to end (needs Postgres)', () => {
     };
     const signed = signCredential(latePayload, unwrapPrivateKey(keyRow.encrypted_private_key, master, kid));
     const lateToken = randomBytes(16).toString('base64url');
+    const lateHolderToken = randomBytes(16).toString('base64url');
     await owner.query('BEGIN');
     await owner.query(`SELECT set_config('app.is_platform_admin','true',true)`);
     await owner.query(`SELECT set_config('app.institution_id',$1,true)`, [INST]);
@@ -563,11 +576,11 @@ describe.skipIf(!url)('continuity snapshot end to end (needs Postgres)', () => {
       `INSERT INTO credentials (id, institution_id, holder_id, type_id, credential_number, status, payload, data_hash, issuer_kid, signature,
          issued_at, expires_at, verification_token, holder_token_hash, updated_at)
        VALUES ($1,$2,$3,$4,'2026-999001','ACTIVE',$5,$6,$7,$8,'2026-12-22T00:00:00Z','2099-01-01T00:00:00Z',$9,$10,now())`,
-      [lateId, INST, hl, typeId, JSON.stringify(latePayload), signed.dataHash, kid, signed.signature, lateToken, randomBytes(32).toString('hex')],
+      [lateId, INST, hl, typeId, JSON.stringify(latePayload), signed.dataHash, kid, signed.signature, lateToken, createHash('sha256').update(lateHolderToken).digest('hex')],
     );
     await owner.query(`INSERT INTO credential_events (id, institution_id, credential_id, type) VALUES (gen_random_uuid(),$1,$2,'ISSUED')`, [INST, lateId]);
     await owner.query('COMMIT');
-    await saveCredential('late', { verificationToken: lateToken });
+    await saveCredential('late', { id: lateId, holderToken: lateHolderToken });
 
     await ownerQuery(`UPDATE institution_keys SET status = 'COMPROMISED', retired_at = now() WHERE institution_id = $1`, [INST]);
     const compromised = await keysJsonOf('cont-e2e');

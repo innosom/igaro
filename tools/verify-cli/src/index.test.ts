@@ -201,7 +201,7 @@ describe('usage and input errors (exit 3)', () => {
 
 describe('remote documents (optional network mode)', () => {
   const TOKEN = 'Q2xhdWRlVGVzdFRva2VuMQ';
-  const CRED_URL = `https://igaro.example/api/v1/verify/${TOKEN}/credential.json`;
+  const CRED_URL = `https://igaro.example/api/v1/holder/${TOKEN}/credential.json`;
   const KEYS_URL = 'https://igaro.example/i/eau/keys.json';
 
   it('fetches only credential.json and the same-origin keys.json; never echoes the token', async () => {
@@ -255,13 +255,13 @@ describe('remote documents (optional network mode)', () => {
   });
 
   it('refuses plain http (except localhost) and embedded credentials', async () => {
-    const http = `http://igaro.example/api/v1/verify/${TOKEN}/credential.json`;
+    const http = `http://igaro.example/api/v1/holder/${TOKEN}/credential.json`;
     const r = await run([http], {}, { [http]: { status: 200, body: GOLDEN_CRED } });
     expect(r.code).toBe(EXIT.INPUT_ERROR);
     expect(r.fetched).toEqual([]);
     expectNoSecrets(r, [TOKEN]);
     expect((await run(['https://u:p@igaro.example/x.json'])).code).toBe(EXIT.INPUT_ERROR);
-    const local = 'http://localhost:3000/api/v1/verify/x/credential.json';
+    const local = 'http://localhost:3000/api/v1/holder/x/credential.json';
     const ok = await run([local, '--keys', 'keys.json', '--now', BEFORE_EXPIRY], golden, { [local]: { status: 200, body: GOLDEN_CRED } });
     expect(ok.code).toBe(0);
   });

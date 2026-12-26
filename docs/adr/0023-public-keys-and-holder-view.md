@@ -22,7 +22,7 @@ Status: Accepted (recommended option taken under the owner's standing permission
    per credential `{verificationToken, type, status (EXPIRED computed from expires_at), issuedAt, expiresAt, links}`. Not returned:
    ids, credential number, salt, payload, photo, attributes, the holder token. Status is informational; the verify page
    (`links.verify`) remains authoritative and re-checks integrity.
-5. **Links.** `verify` (`/v/:token`), `credentialJson` (`/api/v1/verify/:token/credential.json`, the signed file), `publicKeys`.
+5. **Links.** `verify` (`/v/:token`), `credentialJson` (`/api/v1/holder/:holderToken/credential.json (moved by ADR 0091)`, the signed file), `publicKeys`.
    `card` is `null` for now: the holder-accessible card.png/card.pdf downloads do not exist until T-040/T-042 (existing card
    routes are institution-admin only). T-040 should fill `links.card` with holder-token-authorised URLs.
 6. **Logging.** The log serializer already masks `/holder/:token`; tests assert no holder token, salt or key material in logs.

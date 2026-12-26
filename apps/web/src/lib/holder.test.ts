@@ -36,6 +36,8 @@ describe('parseHolderResponse', () => {
     expect(d.holderName).toBe('Amina Yusuf');
     expect(d.credential.hasCardPng).toBe(true);
     expect(d.credential.hasCardPdf).toBe(false);
+    expect(d.credential.hasCredentialFile).toBe(true);
+    expect(parseHolderResponse(body({ links: {} }))!.credential.hasCredentialFile).toBe(false);
     expect(d.institution.slug).toBe('eau');
   });
   it('rejects malformed bodies', () => {
@@ -57,8 +59,9 @@ describe('hrefs', () => {
     expect(holderCardHref(TOKEN, 'png')).toBe('/h/' + TOKEN + '/card.png');
     expect(holderCardHref(TOKEN, 'pdf')).toBe('/h/' + TOKEN + '/card.pdf');
     expect(holderCardHref('../x', 'png')).toBeNull();
-    expect(credentialFileHref(VT)).toBe('/api/v1/verify/' + VT + '/credential.json');
+    expect(credentialFileHref(TOKEN)).toBe('/h/' + TOKEN + '/credential.json');
     expect(credentialFileHref('bad token')).toBeNull();
+    expect(credentialFileHref('../x')).toBeNull();
   });
 });
 

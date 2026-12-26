@@ -195,7 +195,7 @@ promise holds; a smaller value is refused at startup.
 
 ## 4. Checking a credential after iGARO is gone
 
-You need three files: the credential file (`credential.json`, which the holder has or the institution exported), the
+You need three files: the credential file (`credential.json`, which the holder has or the institution exported; iGARO does not hand it out to a verifier, so ask the holder), the
 institution's status list with its `.sig.json`, and `platform-keys.json`. Then:
 
 ```

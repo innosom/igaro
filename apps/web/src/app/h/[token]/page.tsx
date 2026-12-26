@@ -119,7 +119,7 @@ function Credential({ d, token }: { d: HolderData; token: string }) {
   const mark = markForCredentialStatus(c.status);
   const png = c.hasCardPng ? holderCardHref(token, 'png') : null;
   const pdf = c.hasCardPdf ? holderCardHref(token, 'pdf') : null;
-  const file = credentialFileHref(c.verificationToken);
+  const file = c.hasCredentialFile ? credentialFileHref(token) : null;
   const keysPath = isSafeSlug(d.institution.slug) ? '/i/' + d.institution.slug + '/keys.json' : null;
   const verifyPath = '/v/' + encodeURIComponent(c.verificationToken);
   return (
@@ -175,15 +175,22 @@ function Credential({ d, token }: { d: HolderData; token: string }) {
           </p>
         )}
         {file && (
-          <p className="mt-4 text-base text-slate-950">
-            <a className={link} href={file} download="credential.json">
-              Download the signed credential (credential.json)
-            </a>
-          </p>
+          <div data-credential-file className="mt-4">
+            <p className="text-base text-slate-950">
+              <a className={`${link} inline-flex min-h-11 items-center`} href={file} download="credential.json">
+                Download the signed credential (credential.json)
+              </a>
+            </p>
+            <p className="mt-1 text-sm text-slate-900">
+              This file holds everything that was signed: your name, ID number, every detail on the credential, the photo
+              fingerprint and a secret random value. It shows more than the public verification page does. Share it only
+              with people you trust, for example someone who wants to check your credential offline.
+            </p>
+          </div>
         )}
         {keysPath && (
           <p className="mt-2 text-base text-slate-950">
-            <a className={link} href={keysPath}>
+            <a className={`${link} inline-flex min-h-11 items-center`} href={keysPath}>
               Institution public keys (keys.json)
             </a>
           </p>

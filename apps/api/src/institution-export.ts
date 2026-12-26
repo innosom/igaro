@@ -91,7 +91,7 @@ const SECTIONS: Record<ExportSection, SectionDef> = {
       issuedAt: iso(r.issued_at as Date | null),
       expiresAt: iso(r.expires_at as Date | null),
       supersededBy: r.superseded_by_number,
-      // Exactly the public credential.json shape (GET /verify/:token/credential.json), so a line can be fed to the verify CLI.
+      // Exactly the credential.json shape the holder downloads (GET /holder/:holderToken/credential.json, ADR 0091), so a line can be fed to the verify CLI.
       credentialJson: {
         payload: r.payload,
         dataHash: r.data_hash,

@@ -305,11 +305,14 @@ describe.skipIf(!url)('holder erasure (needs Postgres)', () => {
       expect(body.issuedAt).toBe(c.payload.issuedAt);
       expect(body.expiresAt).toBe(c.payload.expiresAt);
       expect(JSON.stringify(body)).not.toContain(S_NAME);
-      const j = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
-      expect(j.statusCode).toBe(200);
-      expect(j.json()).toMatchObject({ erased: true, dataHash: c.dataHash, payload: { schemaVersion: 'igaro.credential.erased.v1', credentialId: c.id } });
-      expect(JSON.stringify(j.json())).not.toContain(c.payload.salt);
-      expect(JSON.stringify(j.json())).not.toContain(S_NAME);
+      // ADR 0091: no public file, and the holder route is the uniform 404 for an erased credential; the tombstone is read from the DB.
+      expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` })).statusCode).toBe(404);
+      const tomb = (await credRow(c.id)) as { payload: unknown; data_hash: string };
+      expect(tomb.data_hash).toBe(c.dataHash);
+      expect(tomb.payload).toMatchObject({ schemaVersion: 'igaro.credential.erased.v1', credentialId: c.id });
+      expect(JSON.stringify(tomb.payload)).not.toContain(c.payload.salt);
+      expect(JSON.stringify(tomb.payload)).not.toContain(S_NAME);
     }
     const lastLogs = (await ownerQuery(`SELECT result FROM verification_logs WHERE credential_id = $1`, [c1.id])).rows as { result: string }[];
     expect(lastLogs.map((r) => r.result)).toEqual(['REVOKED']);
@@ -319,7 +322,7 @@ describe.skipIf(!url)('holder erasure (needs Postgres)', () => {
     const h2 = await mkHolder();
     const live = await issue(a, h2);
     expect((await verify(live.verificationToken)).json()).toMatchObject({ result: 'VERIFIED', erasedAt: null, proof: { payloadErased: false } });
-    expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${live.verificationToken}/credential.json` })).json().erased).toBe(false);
+    expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${live.holderToken}/credential.json` })).json().erased).toBe(false);
 
     // E14b: holder view and both card downloads (holder and admin) are the uniform 404, with no integrity alert.
     for (const c of [c1, c2]) {

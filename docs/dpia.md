@@ -70,7 +70,7 @@ Likelihood and impact: Low / Medium / High, before and after the mitigations tha
 - Rectification: reissue.
 - Erasure: ADR 0069 flow by the institution admin (not the platform admin).
 - Objection or restriction: the institution suspends or revokes.
-- Portability: credential.json and the card files.
+- Portability: credential.json and the card files. Only the holder can download credential.json (through the private holder link); a QR scan shows the public result only (owner decision 8, ADR 0091). The file holds the full signed details and the salt, so the holder page tells the holder to share it only with people they trust.
 Requests go to the institution; INNOSOM helps as processor. [to confirm with lawyer]
 
 ## 7. Open items for the owner
