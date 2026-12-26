@@ -225,6 +225,34 @@ describe.skipIf(!hasDatabase)('continuity.snapshot against Postgres', () => {
     expect((await rows()).some((x) => x.id === j.snapshotId)).toBe(false);
   });
 
+  it('T-137: data that changes while a FINAL list is being made is never lost: the insert is refused, files dropped, no row, institution unfrozen', async () => {
+    let calls = 0;
+    const changing = {
+      enabled: true,
+      submit: async (d: Buffer) => {
+        calls += 1;
+        const c = h.owner;
+        await c.query('BEGIN');
+        await c.query(`SELECT set_config('app.is_platform_admin','true',true)`);
+        await c.query(`SELECT set_config('app.institution_id',$1,true)`, [INST]);
+        await c.query(`UPDATE institutions SET name = $2 WHERE id = $1`, [INST, `Continuity Test College ${calls}`]);
+        await c.query('COMMIT');
+        return ts.submit(d);
+      },
+    } as unknown as ContinuitySnapshotDeps['timestamper'];
+    const j = job('INSTITUTION_EXIT');
+    const before = [...storage.objects.keys()].length;
+    await expect(runContinuitySnapshot(deps({ timestamper: changing }), j)).rejects.toMatchObject({ code: 'FINAL_CHANGED' });
+    expect(calls).toBe(4);
+    expect((await rows()).filter((x) => x.final)).toHaveLength(0);
+    expect([...storage.objects.keys()].length).toBe(before);
+    await h.owner.query('BEGIN');
+    await h.owner.query(`SELECT set_config('app.is_platform_admin','true',true)`);
+    await h.owner.query(`SELECT set_config('app.institution_id',$1,true)`, [INST]);
+    await h.owner.query(`UPDATE institutions SET name = 'Continuity Test College' WHERE id = $1`, [INST]);
+    await h.owner.query('COMMIT');
+  });
+
   it('the FINAL snapshot is produced and signed: verifies with core and with the verify-cli (0, 6 and 7)', async () => {
     const j = job('INSTITUTION_EXIT');
     const r = await runContinuitySnapshot(deps(), j);

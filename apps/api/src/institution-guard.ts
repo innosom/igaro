@@ -23,8 +23,19 @@ export async function finalSnapshotOf(
 
 export const institutionLeft = (): AppError => new AppError(409, 'INSTITUTION_LEFT', 'This institution has left iGARO and is read-only');
 
-/** Refuse a write for an institution that has left. */
+/**
+ * T-137 (ADR 0088): the per-institution exit lock, taken SHARED by every write the FINAL status list contains and held to
+ * commit. The worker takes the same lock EXCLUSIVE just before it inserts the FINAL row, so a write that is past this point
+ * finishes first (and the list is re-checked against it), and one that starts later waits and then sees the FINAL row.
+ * Key text must match apps/worker/src/continuity-snapshot.ts. Lock order: taken after the credential-number and row locks.
+ */
+export async function lockExitShared(c: PoolClient): Promise<void> {
+  await c.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended('igaro.exit:' || app_institution_id()::text, 0))`);
+}
+
+/** Refuse a write for an institution that has left. Takes the shared exit lock first and keeps it to commit. */
 export async function assertInstitutionNotLeft(c: PoolClient): Promise<void> {
+  await lockExitShared(c);
   if (await finalSnapshotOf(c)) throw institutionLeft();
 }
 

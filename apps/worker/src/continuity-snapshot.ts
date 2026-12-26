@@ -120,29 +120,60 @@ export async function runContinuitySnapshot(deps: ContinuitySnapshotDeps, data: 
     if (pre.hasFinal) throw new ContinuitySnapshotRefusedError('FINAL_EXISTS');
   }
 
+  // T-137 (ADR 0088): a FINAL list is made in up to MAX_FINAL_ATTEMPTS rounds. Each round reads, signs, timestamps and uploads
+  // WITHOUT any lock; the insert then takes the exit lock EXCLUSIVE, re-reads the same sources and inserts only if nothing
+  // changed since the read. If something changed the round's own files are dropped and a new round starts.
+  for (let attempt = 1; ; attempt += 1) {
+    const r = await attemptOnce(deps, job, isFinal);
+    if (r !== 'changed') return r;
+    if (attempt >= MAX_FINAL_ATTEMPTS) throw new ContinuitySnapshotRefusedError('FINAL_CHANGED');
+    deps.logger.warn({ institutionId: job.institutionId, snapshotId: job.snapshotId, attempt }, 'continuity snapshot: data changed while the final list was made, starting again');
+  }
+}
+
+export const MAX_FINAL_ATTEMPTS = 4;
+
+class SourcesChanged extends Error {}
+
+async function readSources(c: PoolClient, institutionId: string) {
+  const asOf = (await c.query<{ as_of: Date }>(`SELECT date_trunc('second', now()) AS as_of`)).rows[0]?.as_of;
+  const inst = await c.query<InstitutionRow>('SELECT id, slug, name, status::text AS status FROM institutions WHERE id = $1', [institutionId]);
+  const keys = await c.query<KeyRow>('SELECT kid, algorithm, public_key, status, created_at, retired_at FROM continuity_public_keys');
+  const creds = await c.query<CredentialRow>(
+    `SELECT credential_number, data_hash, issuer_key_id, status, status_since, expires_at, superseded_by_number, erased
+       FROM continuity_credential_rows`,
+  );
+  const head = await c.query<{ seq: string; entry_hash: string }>(
+    'SELECT seq::text AS seq, entry_hash FROM audit_logs WHERE institution_id = $1 ORDER BY seq DESC LIMIT 1',
+    [institutionId],
+  );
+  return { asOf, inst: inst.rows[0], keys: keys.rows, creds: creds.rows, head: head.rows[0] };
+}
+type Sources = Awaited<ReturnType<typeof readSources>>;
+
+/** Everything the list is built from except asOf: two reads with the same fingerprint give the same list. */
+function sourcesFingerprint(r: Sources): string {
+  const by = <T>(rows: T[], k: (x: T) => string) => [...rows].sort((x, y) => (k(x) < k(y) ? -1 : k(x) > k(y) ? 1 : 0));
+  return snapshotSha256(
+    Buffer.from(
+      JSON.stringify({ inst: r.inst ?? null, head: r.head ?? null, keys: by(r.keys, (k) => k.kid), creds: by(r.creds, (x) => x.credential_number) }),
+      'utf8',
+    ),
+  );
+}
+
+async function attemptOnce(
+  deps: ContinuitySnapshotDeps,
+  job: ReturnType<typeof parseContinuitySnapshotJobData>,
+  isFinal: boolean,
+): Promise<ContinuitySnapshotResult | 'changed'> {
+  const { logger } = deps;
   // 2. One consistent read (D8). asOf is the transaction start time truncated to the second.
-  const read = await scoped(deps, job.institutionId, 'read', async (c) => {
-    const asOf = (await c.query<{ as_of: Date }>(`SELECT date_trunc('second', now()) AS as_of`)).rows[0]?.as_of;
-    const inst = await c.query<InstitutionRow>(
-      'SELECT id, slug, name, status::text AS status FROM institutions WHERE id = $1',
-      [job.institutionId],
-    );
-    const keys = await c.query<KeyRow>(
-      'SELECT kid, algorithm, public_key, status, created_at, retired_at FROM continuity_public_keys',
-    );
-    const creds = await c.query<CredentialRow>(
-      `SELECT credential_number, data_hash, issuer_key_id, status, status_since, expires_at, superseded_by_number, erased
-         FROM continuity_credential_rows`,
-    );
-    const head = await c.query<{ seq: string; entry_hash: string }>(
-      'SELECT seq::text AS seq, entry_hash FROM audit_logs WHERE institution_id = $1 ORDER BY seq DESC LIMIT 1',
-      [job.institutionId],
-    );
-    return { asOf, inst: inst.rows[0], keys: keys.rows, creds: creds.rows, head: head.rows[0] };
-  });
+  const read = await scoped(deps, job.institutionId, 'read', (c) => readSources(c, job.institutionId));
   if (!read.inst || !read.asOf) throw new ContinuitySnapshotRefusedError('NO_SUCH_INSTITUTION');
   if (read.inst.status !== 'ACTIVE' && read.inst.status !== 'SUSPENDED') throw new ContinuitySnapshotRefusedError('UNSUPPORTED');
   const asOfDate: Date = read.asOf;
+  const readFingerprint = isFinal ? sourcesFingerprint(read) : '';
 
   // 3. Build (allow-list, validated), canonical bytes, hash.
   const body = buildStatusSnapshot({
@@ -198,8 +229,15 @@ export async function runContinuitySnapshot(deps: ContinuitySnapshotDeps, data: 
   if (proof) await deps.storage.put(keys[2] as string, proof, 'application/octet-stream');
 
   try {
-    await scoped(deps, job.institutionId, 'write', (c) =>
-      c.query(
+    await scoped(deps, job.institutionId, 'write', async (c) => {
+      if (isFinal) {
+        // T-137: wait for writes already past their shared exit-lock check, block new ones, then compare. Held to commit;
+        // nothing slow runs while it is held (files and proof already exist). Key text matches apps/api institution-guard.ts.
+        await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('igaro.exit:' || $1::text, 0))`, [job.institutionId]);
+        const again = await readSources(c, job.institutionId);
+        if (sourcesFingerprint(again) !== readFingerprint) throw new SourcesChanged();
+      }
+      return c.query(
         `INSERT INTO continuity_snapshots
            (id, institution_id, reason, final, as_of, snapshot_sha256, signer_kid, credential_count, storage_prefix)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -214,8 +252,8 @@ export async function runContinuitySnapshot(deps: ContinuitySnapshotDeps, data: 
           body.credentialCount,
           prefix,
         ],
-      ),
-    );
+      );
+    });
   } catch (err) {
     const e = err as { code?: string; constraint?: string };
     // A refused or failed insert must not leave a stray file set behind. The prefix contains our own SHA-256, so these keys
@@ -239,6 +277,7 @@ export async function runContinuitySnapshot(deps: ContinuitySnapshotDeps, data: 
       return { outcome: 'already', snapshotId: job.snapshotId, credentialCount: w.credential_count, snapshotSha256: w.sha };
     }
     await dropOwnFiles();
+    if (err instanceof SourcesChanged) return 'changed';
     if (e.code === '23505') throw new ContinuitySnapshotRefusedError('FINAL_EXISTS');
     throw err;
   }

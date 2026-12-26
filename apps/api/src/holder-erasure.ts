@@ -17,6 +17,7 @@ import { appendAudit } from './audit.js';
 import type { AuthSession } from './auth.js';
 import { verifyPassword } from './auth.js';
 import { applyStatusChange } from './credential-lifecycle.js';
+import { lockExitShared } from './institution-guard.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError, RateLimitedError, holderErased } from './errors.js';
 import type { ErasureCleanupQueue } from './notifications.js';
@@ -241,6 +242,7 @@ export class HolderErasureService {
       throw new AppError(409, 'CREDENTIAL_NOT_ERASABLE', 'This holder has a credential that cannot be erased');
     }
 
+    await lockExitShared(c); // T-137: the tombstone changes the FINAL list's `erased` flag
     const erasedAt = (await c.query<{ t: Date }>(`SELECT now() AS t`)).rows[0]!.t;
 
     // 2. Revoke every ACTIVE credential through the lifecycle code path (event, status, audit).
