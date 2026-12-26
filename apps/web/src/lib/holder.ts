@@ -22,6 +22,8 @@ export interface HolderData {
     /** Whether the API offers each card download. The hrefs themselves are built here from the page token. */
     hasCardPng: boolean;
     hasCardPdf: boolean;
+    /** Whether the API offers the signed file to this holder (ADR 0091). The href is built here from the page token. */
+    hasCredentialFile: boolean;
   };
 }
 
@@ -68,6 +70,7 @@ export function parseHolderResponse(body: unknown): HolderData | null {
       expiresAt: str(c.expiresAt, 40),
       hasCardPng: typeof links.card === 'string' && links.card.length > 0,
       hasCardPdf: typeof links.cardPdf === 'string' && links.cardPdf.length > 0,
+      hasCredentialFile: typeof links.credentialJson === 'string' && links.credentialJson.length > 0,
     },
   };
 }
@@ -107,10 +110,9 @@ export async function fetchHolder(token: string, deps: HolderFetchDeps = {}): Pr
 export function holderCardHref(token: string, ext: 'png' | 'pdf'): string | null {
   return isPlausibleToken(token) ? '/h/' + encodeURIComponent(token) + '/card.' + ext : null;
 }
-export function credentialFileHref(verificationToken: string): string | null {
-  return isPlausibleToken(verificationToken)
-    ? '/api/v1/verify/' + encodeURIComponent(verificationToken) + '/credential.json'
-    : null;
+/** The holder's signed file (ADR 0091): a same-origin route on the holder page, never a public verify address. */
+export function credentialFileHref(token: string): string | null {
+  return isPlausibleToken(token) ? '/h/' + encodeURIComponent(token) + '/credential.json' : null;
 }
 
 const STATUS_TEXT: Record<string, { label: string; note: string }> = {
@@ -128,6 +130,7 @@ export function statusText(status: string): { label: string; note: string } {
 
 export const CARD_TYPES = { png: 'image/png', pdf: 'application/pdf' } as const;
 export const CARD_MAX_BYTES = 8 * 1024 * 1024;
+export const CREDENTIAL_FILE_MAX_BYTES = 1024 * 1024;
 
 /**
  * The signed storage URL from the API's 302 is followed only when its origin equals the configured

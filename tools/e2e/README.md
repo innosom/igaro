@@ -9,8 +9,8 @@ Covered (one ordered story, `tests/demo.spec.ts`):
 2. admin accepts the invite from the Mailpit email (link works once), logs in
 3. branding (logo, card title, colours)
 4. credential type, holder, photo
-5. issue; the QR URL (`/v/:token`) shows VERIFIED, signed by the institution, with the institution branding
-6. holder email in Mailpit with a private `/h/:token` link; holder page; card PNG download; a guessed link reveals nothing
+5. issue; the QR URL (`/v/:token`) shows VERIFIED, signed by the institution, with the institution branding; the page has no download of the signed file, says the holder has it, and the old public `credential.json` address is 404 (ADR 0091)
+6. holder email in Mailpit with a private `/h/:token` link; holder page; card PNG download; the holder page offers `credential.json` through `/h/:token/credential.json` and the file verifies with `igaro-verify` (exit 0, when the verifier is built); a guessed link reveals nothing
 7. suspend (reason mandatory) -> SUSPENDED; reinstate -> VERIFIED
 8. revoke (final, confirmation mandatory) -> REVOKED; no reinstate button; a forged API reinstate is refused
 9. reissue -> old credential SUPERSEDED with a link to the new VERIFIED one
@@ -40,7 +40,9 @@ Holder erasure (`tests/erasure.spec.ts`, T-110, ADR 0069; own institution, indep
 4. wrong password refused, then erase through the UI (reason, password, typed name)
 5. `/v/:token` REVOKED with "Holder data erased at the institution's request.", no name, no photo
 6. holder link `/h/:token` is the uniform 404
-7. `igaro-verify` on the downloaded `credential.json` with `--keys`: `ERASED`, exit 5; a flipped `dataHash` character exits 1.
+7. after the erasure the old public `credential.json` address and the holder address both answer 404 (ADR 0091). `igaro-verify` on the
+   holder's copy taken through `/h/:token/credential.json` before the erasure: `VALID`, exit 0; a flipped `dataHash` character exits 1.
+   The `ERASED` tombstone (exit 5) is not served over HTTP any more; it comes from the institution export and is covered in `pnpm --filter @igaro/api test`.
    Needs the built verifier: `pnpm --filter @igaro/verify-cli build` (the step skips with a message if `tools/verify-cli/dist/bin.js` is missing)
 8. erasing again is 409 `HOLDER_ERASED`; credential page shows "Erased holder"
 

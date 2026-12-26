@@ -196,8 +196,8 @@ describe('drift: credential.json, payload and signing', () => {
   });
 
   it('credential.json members exist in the API and in the erased tombstone form', () => {
-    const v = src('apps/api/src/verify.ts');
-    const body = /async credentialJson[\s\S]*?\n {2}\}\n/.exec(v)![0];
+    const v = src('apps/api/src/public-lookups.ts');
+    const body = /async holderCredentialJson[\s\S]*?\n {2}\}\n/.exec(v)![0];
     for (const f of CREDENTIAL_JSON_FIELDS) expect(body, f.name).toMatch(new RegExp(`\\b${f.name}\\b`));
     expect(body).toContain('publicKeysUrl');
     const p = goodPayload();

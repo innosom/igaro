@@ -21,7 +21,8 @@ Status: accepted (recommended option taken under the owner's standing permission
    Residual risk: the server fetches a URL supplied by our own API; it is trusted, not user input.
 6. **Proof panel is data driven.** `buildProofRows(proof)` maps the API `proof` object to rows; `ANCHOR_LABELS` has
    `NOT_ANCHORED: "Not anchored"`, and unknown statuses render a sanitised generic row marked not established.
-7. **Links.** `credential.json` via the `/api/v1` rewrite; `keys.json` via a new `/i/:slug/keys.json` rewrite to the API
+7. **Links.** (Amended by ADR 0091: the `credential.json` download link on `/v/:token` is removed; the page keeps the `keys.json`
+   link and says the holder has the signed file and can share it. The holder downloads it from `/h/:token`.) `keys.json` via a new `/i/:slug/keys.json` rewrite to the API
    (slug validated); the SUPERSEDED link is `/v/<newtoken>`; offline instructions use
    `igaro-verify credential.json --keys keys.json`. The credential number is never shown or linked.
 8. `Cache-Control: no-store` on `/v/*`; noindex, `Referrer-Policy: no-referrer` and the nonce CSP apply as for all pages.

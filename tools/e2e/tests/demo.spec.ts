@@ -6,7 +6,13 @@
 // open the QR URL (VERIFIED) -> holder email + private page -> suspend (SUSPENDED) -> reinstate (VERIFIED) -> revoke
 // (REVOKED, reinstate impossible) -> reissue (old SUPERSEDED with link) -> CSV+ZIP import with one email per holder ->
 // audit chain -> database tamper checks (E2E_DATABASE_URL, a superuser URL, is required since T-101 and must name an "e2e" database).
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import pg from 'pg';
 import { jpeg, png, zip } from './fixtures.js';
@@ -18,6 +24,7 @@ const need = (name: string): string => {
   return v;
 };
 
+const cliBin = fileURLToPath(new URL('../../verify-cli/dist/bin.js', import.meta.url));
 const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
 const dbUrl = process.env.E2E_DATABASE_URL;
 const importRows = Number(process.env.E2E_IMPORT_ROWS ?? '25');
@@ -188,6 +195,11 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     await expect(anonPage.getByText(s.cardTitle).first()).toBeVisible();
     // The public page never reveals the internal id.
     expect(await anonPage.content()).not.toContain(c.id);
+    // Owner decision 8 (ADR 0091): the scan page offers the public keys, not the signed file; the old address is gone.
+    await expect(anonPage.getByRole('link', { name: /credential\.json/ })).toHaveCount(0);
+    await expect(anonPage.getByRole('link', { name: 'Institution public keys (keys.json)' })).toBeVisible();
+    await expect(anonPage.getByText(/The holder has the signed credential file and can share it with you/)).toBeVisible();
+    expect((await anon.request.get(`/api/v1/verify/${c.token}/credential.json`)).status()).toBe(404);
   });
 
   test('6. the holder gets an email with a private link; the holder page works', async () => {
@@ -196,7 +208,28 @@ test.describe.serial('iGARO demo script (white paper section 15)', () => {
     expect(m, 'the holder email carries a /h/:token link').not.toBeNull();
     await anonPage.goto(`/h/${m![1]}`);
     await expect(heading(anonPage, s.holderName)).toBeVisible();
-    await expect(anonPage.getByRole('link', { name: 'Download the signed credential (credential.json)' })).toBeVisible();
+    const fileLink = anonPage.getByRole('link', { name: 'Download the signed credential (credential.json)' });
+    await expect(fileLink).toBeVisible();
+    await expect(anonPage.getByText(/Share it only with people you trust/)).toBeVisible();
+    // The file comes from the holder's own address (ADR 0091) and verifies offline with igaro-verify.
+    expect(await fileLink.getAttribute('href')).toBe(`/h/${m![1]}/credential.json`);
+    const file = await anon.request.get(`/h/${m![1]}/credential.json`);
+    expect(file.status()).toBe(200);
+    expect(file.headers()['content-disposition']).toContain('credential.json');
+    const fileText = await file.text();
+    if (existsSync(cliBin)) {
+      const dir = mkdtempSync(join(tmpdir(), 'igaro-e2e-demo-'));
+      try {
+        writeFileSync(join(dir, 'credential.json'), fileText);
+        writeFileSync(join(dir, 'keys.json'), await (await anon.request.get(`/i/${s.slug}/keys.json`)).text());
+        const r = await promisify(execFile)(process.execPath, [cliBin, join(dir, 'credential.json'), '--keys', join(dir, 'keys.json'), '--json'], {
+          env: { PATH: process.env.PATH ?? '' },
+        });
+        expect((JSON.parse(r.stdout) as { result: string }).result).toBe('VALID');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
     // The worker renders the card after issuance; reload until the PNG link appears, then download it and check the file type.
     const cardLink = anonPage.getByRole('link', { name: 'Download card (PNG image)' });
     await expect(async () => {

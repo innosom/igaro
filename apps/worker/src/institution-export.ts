@@ -6,7 +6,7 @@
 // written to the private bucket under exports/<institution>/<export>/ and `status.json` is written LAST, so the API reports
 // READY only once the ZIP object exists.
 //
-// Content (D2): manifest.json, holders.jsonl, photos/, credentials.jsonl (each line carries credentialJson in the public
+// Content (D2): manifest.json, holders.jsonl, photos/, credentials.jsonl (each line carries credentialJson in the holder
 // credential.json shape), credential-events.jsonl, audit-log.jsonl (no IP hashes), audit-heads.jsonl, credential-types.json,
 // keys.json (public keys only) and the institution's FINAL status snapshot files. Every line is built from an explicit
 // allow-list, so a field the API adds later never reaches the file by accident. Never in it: private keys or envelopes,

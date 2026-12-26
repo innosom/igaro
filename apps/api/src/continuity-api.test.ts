@@ -692,8 +692,9 @@ describe.skipIf(!url)('continuity API (needs Postgres)', () => {
       expect((await verify(other.verificationToken)).json()).toMatchObject({ result: 'VERIFIED', institutionLeft: null });
       // The public keys and the institution page keep working.
       expect((await app.inject({ method: 'GET', url: '/i/inst-c/keys.json' })).statusCode).toBe(200);
-      // The signed document is still served for the open-source verifier.
-      expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${active.verificationToken}/credential.json` })).statusCode).toBe(200);
+      // The signed document is still served to its holder for the open-source verifier (ADR 0091), and not publicly.
+      expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${active.holderToken}/credential.json` })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${active.verificationToken}/credential.json` })).statusCode).toBe(404);
 
       // Frozen: no issuing, no status changes, no key changes.
       expect((await call(cAdmin, 'POST', '/credentials', { holderId: g, credentialTypeCode: 'STUDENT_ID', attributes: { program: 'X' } })).json()).toMatchObject({ error: { code: 'INSTITUTION_LEFT' } });

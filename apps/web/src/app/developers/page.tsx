@@ -165,10 +165,12 @@ export default async function DevelopersPage() {
             </ul>
           </Section>
 
-          <Section id="credential" title="GET /api/v1/verify/:token/credential.json">
+          <Section id="credential" title="credential.json (the holder’s file)">
             <p className="mt-2 text-base">
-              The signed credential file, for independent checking. Unknown tokens answer 404 NOT_FOUND. It holds the whole
-              signed payload, not only the public fields.
+              The signed credential file, for independent checking. Only the holder can download it, from their private
+              page. A verifier gets it from the holder, who can share it for an offline check. There is no public iGARO
+              address for it: a verification token or QR code never returns it. It holds the whole signed payload, not only
+              the public fields, so treat it as personal data.
             </p>
             <RowList rows={CREDENTIAL_JSON_FIELDS} label="credential.json members" />
             <h3 className="mt-4 text-lg font-bold">
@@ -222,7 +224,7 @@ export default async function DevelopersPage() {
             <ul className="mt-2 list-disc space-y-2 pl-6 text-base" data-rate-limits>
               <li>
                 Per visitor address: {RATE_LIMITS_DOC.ipMax} requests per {RATE_LIMITS_DOC.windowSeconds} seconds on the verify
-                endpoints (<Code>verify/:token</Code> and <Code>credential.json</Code> share the count).
+                endpoint (<Code>verify/:token</Code>).
               </li>
               <li>
                 Per token: {RATE_LIMITS_DOC.tokenMax} misses per {RATE_LIMITS_DOC.windowSeconds} seconds. Only lookups that
@@ -244,7 +246,7 @@ export default async function DevelopersPage() {
 
           <Section id="cli" title="Check a credential offline">
             <p className="mt-2 text-base">
-              The open-source verify CLI checks a saved <Code>credential.json</Code> against a saved <Code>keys.json</Code>. It
+              The open-source verify CLI checks a <Code>credential.json</Code> file that the holder gave you against a saved <Code>keys.json</Code>. It
               makes no call to iGARO. Source:{' '}
               <a className={`${linkClass} inline-flex min-h-11 items-center break-all`} href={VERIFY_CLI_HREF} rel="noreferrer">
                 tools/verify-cli

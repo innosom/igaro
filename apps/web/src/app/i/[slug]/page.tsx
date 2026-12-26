@@ -158,7 +158,8 @@ function Issuer({ d }: { d: IssuerData }) {
           </a>
         </p>
         <p className="text-sm">
-          The open-source verifier checks a saved credential against these keys and makes no iGARO API calls:{' '}
+          Holders keep their own signed credential file and can share it for an offline check. The open-source verifier
+          checks that file against these keys and makes no iGARO API calls:{' '}
           <code className="break-all font-mono">igaro-verify credential.json --keys keys.json</code>
         </p>
       </section>

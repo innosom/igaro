@@ -107,8 +107,12 @@ describe.skipIf(!url)('holder erasure QA (needs Postgres)', () => {
   };
   const keysJson = async () => (await app.inject({ method: 'GET', url: '/i/inst-qa/keys.json' })).body;
   const runCli = async (c: Issued) => {
-    const cred = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
-    expect(cred.statusCode).toBe(200);
+    // Owner decision 8 (ADR 0091): the holder route 404s for an erased credential, so the file (the tombstone, as in the export)
+    // is read from the DB. The old public address is gone.
+    const row = (await ownerQuery(`SELECT payload, data_hash, signature, issuer_kid, erased_at FROM credentials WHERE id = $1`, [c.id])).rows[0];
+    const cred = { body: JSON.stringify({ payload: row.payload, dataHash: row.data_hash, signature: row.signature, kid: row.issuer_kid, publicKeysUrl: '/i/inst-qa/keys.json', erased: row.erased_at !== null }) };
+    expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` })).statusCode).toBe(404);
+    if (row.erased_at !== null) expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` })).statusCode).toBe(404);
     const dir = mkdtempSync(join(tmp, 'run-'));
     writeFileSync(join(dir, 'credential.json'), cred.body);
     writeFileSync(join(dir, 'keys.json'), await keysJson());

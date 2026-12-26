@@ -72,7 +72,11 @@ later makes the hash permanently unlinkable to the person, which supports data-d
 
 ## CLI and core (T-107)
 - E20. Given the `credential.json` of an erased credential and the institution's keys, when `igaro-verify` runs offline,
-  then result `ERASED`, exit 5, the signature over `dataHash` checked; with the key COMPROMISED, exit 1.
+  then result `ERASED`, exit 5, the signature over `dataHash` checked; with the key COMPROMISED, exit 1. Since ADR 0091 no
+  HTTP address serves the tombstone (the holder address and the old public address both answer 404 after the erasure): the
+  tombstone comes from the institution export (`credentialJson` with `erased: true`), and the holder's own copy taken
+  before the erasure still verifies offline (exit 0). The E2E step takes the file through the holder link before erasing
+  and checks both addresses answer 404 afterwards.
 - E21. Given the existing `igaro.credential.v1` golden fixtures, then their canonical bytes, hashes, signatures and CLI
   outputs are byte-identical; new tombstone golden bytes are frozen in the same way.
 

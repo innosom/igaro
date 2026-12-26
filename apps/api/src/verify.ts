@@ -1,8 +1,8 @@
-// Public verification (T-032, ADR 0022): GET /verify/:token and GET /verify/:token/credential.json.
+// Public verification (T-032, ADR 0022): GET /verify/:token. The signed file is NOT served here (owner decision 8, ADR 0091).
 // No session. The credential is found through the narrow `app.verification_token` RLS lookup (init migration PART 4); the scope is
 // then set from the row found so the key, institution, holder and type can be read. The result comes from core.verifyCredential
-// (invariant 7: integrity before status). Never returned: `reason`, salt (except inside credential.json, which must carry the
-// signed payload), internal ids, holder token, credential number lookups. Every check is written to verification_logs with a
+// (invariant 7: integrity before status). Never returned: `reason`, salt, data hash, signature, internal ids, holder token,
+// credential number lookups, and any holder field the institution did not make public. Every check is written to verification_logs with a
 // keyed IP hash (ADR 0003) and never the raw IP or the token.
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
@@ -10,7 +10,7 @@ import type pg from 'pg';
 import { verifyCredential, type CredentialPayloadV1, type CredentialStatus, type VerificationOutcome } from '@igaro/core';
 import type { Db } from './db.js';
 import { DEFAULT_VERIFY_LIMIT } from './config.js';
-import { AppError, NotFoundError, RateLimitedError } from './errors.js';
+import { AppError, RateLimitedError } from './errors.js';
 import { PgRateLimiter } from './rate-limit.js';
 import type { ObjectStorage } from './storage.js';
 import type { OpsAlertQueue } from './notifications.js';
@@ -349,38 +349,9 @@ export class VerifyService {
       supersededBy: outcome.result === 'SUPERSEDED' ? loaded.nextToken : null,
       erasedAt: null,
       proof: { signedBy: loaded.inst.name, kid: payload.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: false },
-      attributeLabels: loaded.type && loaded.type.code === payload.credentialType ? attributeLabels(loaded.type.attribute_schema) : {},
+      // Labels only name the attributes that are shown; with `attributes` not public they would reveal the type's schema (T-143 audit).
+      attributeLabels: fields.includes('attributes') && loaded.type && loaded.type.code === payload.credentialType ? attributeLabels(loaded.type.attribute_schema) : {},
       institutionLeft: leftNotice(loaded.final, loaded.erasedAfterFreeze),
-    };
-  }
-
-  /** The signed document for tools/verify-cli. Served as stored (the CLI detects tampering); no status or private data. */
-  async credentialJson(token: string): Promise<Record<string, unknown>> {
-    const found = await this.ctx.db.withLookup(lookupSettings(token), async (c) => {
-      if (!TOKEN_RE.test(token)) return null;
-      const cr = await c.query<{ payload: unknown; data_hash: string; signature: string; issuer_kid: string; status: string; institution_id: string; erased_at: Date | null }>(
-        `SELECT payload, data_hash, signature, issuer_kid, status::text AS status, institution_id, erased_at
-           FROM credentials WHERE verification_token = $1`,
-        [token],
-      );
-      const row = cr.rows[0];
-      if (!row || row.status === 'DRAFT') return null;
-      await c.query(`SELECT set_config('app.institution_id', $1, true)`, [row.institution_id]);
-      const slug = (await c.query<{ slug: string }>(`SELECT slug FROM institutions WHERE id = $1`, [row.institution_id])).rows[0]?.slug;
-      return slug ? { row, slug } : null;
-    });
-    if (!found) {
-      await this.noteMiss(token);
-      throw new NotFoundError();
-    }
-    return {
-      payload: found.row.payload,
-      dataHash: found.row.data_hash,
-      signature: found.row.signature,
-      kid: found.row.issuer_kid,
-      publicKeysUrl: `/i/${found.slug}/keys.json`,
-      // ADR 0069: for an erased credential `payload` is the unsigned igaro.credential.erased.v1 tombstone.
-      erased: found.row.erased_at !== null,
     };
   }
 }
@@ -410,10 +381,5 @@ export function registerVerify(app: FastifyInstance, svc: VerifyService): void {
     void reply.header('Cache-Control', 'no-store');
     return svc.verify(token, req);
   });
-  app.get('/verify/:verificationToken/credential.json', async (req, reply) => {
-    const token = tokenParam(req);
-    await svc.enforceLimits(req);
-    void reply.header('Cache-Control', 'no-store');
-    return svc.credentialJson(token);
-  });
+  // Owner decision 8 (ADR 0091): no public credential.json route exists; GET /holder/:holderToken/credential.json serves the file.
 }

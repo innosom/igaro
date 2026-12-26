@@ -235,7 +235,8 @@ export class PublicLookupService {
           expiresAt: cr.expires_at ? cr.expires_at.toISOString() : null,
           links: {
             verify: `/v/${vt}`,
-            credentialJson: `/api/v1/verify/${vt}/credential.json`,
+            // Owner decision 8 (ADR 0091): the signed file is served only through the holder token.
+            credentialJson: `/api/v1/holder/${token}/credential.json`,
             publicKeys: `/i/${inst.slug}/keys.json`,
             // Token-authenticated downloads (ADR 0031); offered only while the credential is ACTIVE and unexpired.
             card: cardLive ? `/api/v1/holder/${token}/card.png` : null,
@@ -243,6 +244,45 @@ export class PublicLookupService {
           },
         },
       ],
+    };
+  }
+
+  /**
+   * The holder's signed file (owner decision 8, ADR 0091): `{payload, dataHash, signature, kid, publicKeysUrl, erased}`, served as
+   * stored (the verifier detects tampering). Same lookup, limits, miss counter and uniform 404 as the holder view. Unknown,
+   * malformed, draft and erased tokens, and a verification token used here, all give the same 404. Every other status is served.
+   */
+  async holderCredentialJson(token: string, req: FastifyRequest): Promise<Record<string, unknown>> {
+    await this.limit(this.holderIp, req);
+    const miss = async (): Promise<never> => {
+      const wait = await this.holderMiss.consume(sha256Hex(token));
+      if (wait > 0) throw new RateLimitedError(wait);
+      throw new NotFoundError();
+    };
+    if (!TOKEN_RE.test(token)) return await miss();
+    const hash = sha256Hex(token);
+    const found = await this.ctx.db.withLookup({ 'app.holder_token_hash': hash }, async (c) => {
+      const cr = (
+        await c.query<{ payload: unknown; data_hash: string; signature: string; issuer_kid: string; status: string; institution_id: string; erased_at: Date | null }>(
+          `SELECT payload, data_hash, signature, issuer_kid, status::text AS status, institution_id, erased_at
+             FROM credentials WHERE holder_token_hash = $1`,
+          [hash],
+        )
+      ).rows[0];
+      // Same predicate as the holder view: an erased credential (ADR 0069 D4) answers like an unknown token.
+      if (!cr || cr.status === 'DRAFT' || cr.erased_at !== null) return null;
+      await c.query(`SELECT set_config('app.institution_id', $1, true)`, [cr.institution_id]);
+      const slug = (await c.query<{ slug: string }>(`SELECT slug FROM institutions WHERE id = $1`, [cr.institution_id])).rows[0]?.slug;
+      return slug ? { cr, slug } : null;
+    });
+    if (!found) return await miss();
+    return {
+      payload: found.cr.payload,
+      dataHash: found.cr.data_hash,
+      signature: found.cr.signature,
+      kid: found.cr.issuer_kid,
+      publicKeysUrl: `/i/${found.slug}/keys.json`,
+      erased: false,
     };
   }
 
@@ -353,6 +393,11 @@ export function registerHolderView(api: FastifyInstance, svc: PublicLookupServic
     void reply.header('Cache-Control', 'no-store');
     void reply.header('Referrer-Policy', 'no-referrer');
     return svc.holderView(String((req.params as { holderToken?: unknown }).holderToken ?? ''), req);
+  });
+  api.get('/holder/:holderToken/credential.json', async (req, reply) => {
+    void reply.header('Cache-Control', 'no-store');
+    void reply.header('Referrer-Policy', 'no-referrer');
+    return svc.holderCredentialJson(String((req.params as { holderToken?: unknown }).holderToken ?? ''), req);
   });
   for (const ext of ['png', 'pdf'] as const) {
     api.get(`/holder/:holderToken/card.${ext}`, async (req, reply) => {

@@ -216,7 +216,7 @@ describe('arguments', () => {
   });
   it('snapshot inputs are local files only; nothing is fetched', async () => {
     const base = ['--platform-keys', 'platform-keys.json'];
-    const a = await run(['https://igaro.example/api/v1/verify/tok/credential.json', '--status-snapshot', G_SNAP, ...base], goldenFiles());
+    const a = await run(['https://igaro.example/api/v1/holder/tok/credential.json', '--status-snapshot', G_SNAP, ...base], goldenFiles());
     expect(a.code).toBe(EXIT.INPUT_ERROR);
     const b = await run(['cred.json', '--status-snapshot', 'https://x.example/s.json', ...base], goldenFiles());
     expect(b.code).toBe(EXIT.INPUT_ERROR);

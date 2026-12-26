@@ -7,7 +7,9 @@ Status: accepted (recommended option, taken under the owner's standing permissio
    nonce CSP (from `proxy.ts`). The token is in the URL path (not a fragment), so there is nothing to scrub client-side
    (`token-url.ts` is for one-time fragment tokens). Unknown or malformed token is "link not found"; 429, 5xx and parse
    errors are "temporarily unavailable". The two are never conflated.
-2. Download hrefs are built from the validated page token (`/h/<token>/card.png|pdf`, `/api/v1/verify/<vt>/credential.json`).
+2. Download hrefs are built from the validated page token (`/h/<token>/card.png|pdf`, and since ADR 0091 `/h/<token>/credential.json`, a same-origin route that fetches
+   `GET /api/v1/holder/<token>/credential.json` server-side and serves it as a no-store attachment; the old
+   `/api/v1/verify/<vt>/credential.json` address no longer exists). `links.credentialJson` from the API only decides whether the link is shown.
    `links.card` and `links.cardPdf` from the API only decide whether a button is shown (null hides it), so an API value is never
    used as an href.
 3. Card downloads go through web route handlers, not a direct link to the API. The API answers 302 to a 60 s signed storage URL
@@ -18,4 +20,4 @@ Status: accepted (recommended option, taken under the owner's standing permissio
 4. The page forwards only a validated client IP (`WEB_TRUST_PROXY_HOPS`), as the verify page does.
 5. `next.config.mjs` rewrites every `/api/v1/*` path to the API unchanged. This is a plain pass-through, not an allow-list:
    the web app does not restrict which API routes a browser can reach through it. Access control stays in the API (session
-   cookie, RLS, rate limits, uniform 404s). Web pages link only to specific paths (`credential.json`, `/holder/...`).
+   cookie, RLS, rate limits, uniform 404s). Web pages link only to specific paths (`/holder/...`; the public `credential.json` path was removed by ADR 0091).

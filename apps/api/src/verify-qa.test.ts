@@ -92,7 +92,8 @@ describe.skipIf(!url)('W4 verification QA (needs Postgres)', () => {
 
   /** Download credential.json and keys.json through the public API and run the offline CLI on them (no verify API call). */
   const runCli = async (c: Issued, slug: string, mutate?: (text: string) => string) => {
-    const credRes = await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` });
+    // Owner decision 8 (ADR 0091): the holder, not the public, downloads the signed file.
+    const credRes = await app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` });
     expect(credRes.statusCode).toBe(200);
     const keysRes = await app.inject({ method: 'GET', url: `/i/${slug}/keys.json` });
     expect(keysRes.statusCode).toBe(200);
@@ -236,10 +237,12 @@ describe.skipIf(!url)('W4 verification QA (needs Postgres)', () => {
       }
       expect(shapes.size).toBe(1); // identical bodies: no oracle between "malformed" and "well-formed but unknown"
       expect(await result(c.verificationToken)).toBe('VERIFIED');
-      // credential.json: same rule.
-      for (const t of [c.credentialNumber, c.id, c.holderToken]) {
-        expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${encodeURIComponent(t)}/credential.json` })).statusCode).toBe(404);
+      // The holder's credential.json: only the holder token opens it; the verification token, number and id do not.
+      for (const t of [c.credentialNumber, c.id, c.verificationToken]) {
+        expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${encodeURIComponent(t)}/credential.json` })).statusCode).toBe(404);
       }
+      // The old public address is gone, even with the right verification token.
+      expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` })).statusCode).toBe(404);
     });
 
     it('a DRAFT is indistinguishable from an unknown token', async () => {
@@ -249,7 +252,7 @@ describe.skipIf(!url)('W4 verification QA (needs Postgres)', () => {
       const unknown = (await verify(randomBytes(16).toString('base64url'))).json() as Body;
       expect(draft).toEqual(unknown);
       expect(draft.result).toBe('NOT_FOUND');
-      expect((await app.inject({ method: 'GET', url: `/api/v1/verify/${c.verificationToken}/credential.json` })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` })).statusCode).toBe(404);
     });
 
     it('default limits: one IP sweeping random tokens gets 429 after the per-IP budget, with Retry-After and no token echoed', async () => {

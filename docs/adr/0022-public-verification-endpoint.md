@@ -34,7 +34,8 @@ Status: Accepted (recommended option taken under the owner's standing permission
    A single default constant (`DEFAULT_VERIFY_LIMIT` in config.ts) is used. Defaults 60 per IP, 120 per token, per 60 s; env `RATE_LIMIT_VERIFY_IP_MAX`,
    `RATE_LIMIT_VERIFY_TOKEN_MAX`, `RATE_LIMIT_VERIFY_WINDOW_SECONDS`. `RateLimitConfig.verify` is optional so existing callers compile.
    Limiter state is per process (multi-instance trade-off as in ADR 0005).
-7. **credential.json.** `{payload, dataHash, signature, kid, publicKeysUrl}` is served exactly as stored (for every non-draft status,
+7. **credential.json. SUPERSEDED by ADR 0091 (owner decision 8): the public route was removed; only the holder downloads the file
+   at `GET /holder/:holderToken/credential.json`. The text below is the historical decision.** `{payload, dataHash, signature, kid, publicKeysUrl}` is served exactly as stored (for every non-draft status,
    including tampered rows, so verify-cli can detect it). The payload necessarily contains the salt, the holder's `externalId` and
    attributes, so this document is NOT limited by `publicFields`: possession of the verification token (the QR) discloses the full
    signed document. This bypass of `publicFields` is accepted for the MVP because independent verification (verify-cli) needs the

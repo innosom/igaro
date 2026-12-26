@@ -1,6 +1,6 @@
 // Loading credential.json and keys.json from local files or public URLs. The only network requests the verifier ever makes are
 // plain GETs of these two public documents; it never calls the iGARO verify API (`/verify/:token`).
-// A credential.json URL contains the verification token, so URLs are never echoed: messages name only the origin.
+// A credential.json URL may contain the holder token, so URLs are never echoed: messages name only the origin.
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 
 /** Upper bound on any document read, local or remote (a real credential file is a few KB). */

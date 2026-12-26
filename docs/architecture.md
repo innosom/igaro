@@ -25,6 +25,8 @@ DRAFT -> ACTIVE; ACTIVE <-> SUSPENDED; ACTIVE -> REVOKED (terminal); ACTIVE -> S
 ## Verification (invariant 7)
 NOT FOUND -> integrity/signature (FAILED + ops alert) -> key COMPROMISED (FAILED) -> REVOKED/SUSPENDED/SUPERSEDED -> EXPIRED -> institution suspended (VALID WITH WARNING) -> VERIFIED. Every check logged with salted-hash IP. Rate limited per IP and per token.
 
+Owner decision 8 (ADR 0091) overrules the white paper text on this point: `credential.json` is not served at `/verify/:token/credential.json`; only the holder downloads it, through `/holder/:holderToken/credential.json`.
+
 ## Phase 1 hooks
 `AnchorService` (noop), `credential_events` outbox with `anchored_at`, `anchor_status`, proof panel driven by data. Phase 1 adds `chain_operations` and `anchors` tables only.
 

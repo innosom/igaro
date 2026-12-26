@@ -173,7 +173,10 @@ describe.skipIf(!url)('no secret reaches any log across issue, verify, login, im
     const probe = randomBytes(16).toString('base64url');
     add('probe token', probe);
     expect((await call('GET', `/verify/${cred.verificationToken}`, null)).json().result).toBe('VERIFIED');
-    expect((await call('GET', `/verify/${cred.verificationToken}/credential.json`, null)).statusCode).toBe(200);
+    expect((await call('GET', `/verify/${cred.verificationToken}/credential.json`, null)).statusCode).toBe(404); // gone (ADR 0091)
+    // The holder's file route, a hit and a miss: neither token may reach the logs.
+    expect((await call('GET', `/holder/${cred.holderToken}/credential.json`, null)).statusCode).toBe(200);
+    expect((await call('GET', `/holder/${probe}/credential.json`, null)).statusCode).toBe(404);
     expect((await call('GET', `/verify/${probe}`, null)).json().result).toBe('NOT_FOUND');
 
     // --- key rotation: private keys are unwrapped to sign; none of it may be logged.

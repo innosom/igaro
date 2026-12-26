@@ -188,13 +188,13 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
       verificationToken: c.verificationToken,
       status: 'ACTIVE',
       type: { code: 'STUDENT_ID' },
-      links: { verify: `/v/${c.verificationToken}`, credentialJson: `/api/v1/verify/${c.verificationToken}/credential.json` },
+      links: { verify: `/v/${c.verificationToken}`, credentialJson: `/api/v1/holder/${c.holderToken}/credential.json` },
     });
     // The card links are relative paths that carry the holder token the caller already holds (ADR 0031).
     expect(body.credentials[0].links.card).toBe(`/api/v1/holder/${c.holderToken}/card.png`);
     expect(body.credentials[0].links.cardPdf).toBe(`/api/v1/holder/${c.holderToken}/card.pdf`);
     for (const secret of [c.payload.salt, c.id, c.credentialNumber, INST.A, 'photoSha256']) expect(res.body).not.toContain(secret);
-    expect(res.body.split(c.holderToken).length - 1).toBe(2);
+    expect(res.body.split(c.holderToken).length - 1).toBe(3); // card.png, card.pdf, credential.json
     const rev = await post(client.A, `/credentials/${c.id}/revoke`, { reason: 'test' });
     expect(rev.statusCode).toBe(200);
     const after = (await get(`/api/v1/holder/${c.holderToken}`)).json().credentials[0];
@@ -300,6 +300,81 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
       expect((await card(sNotReady.holderToken)).json().error.code).toBe('CARD_NOT_READY');
       // The verification token, the credential id and the credential number are not accepted in place of the holder token.
       for (const t of [a.verificationToken, a.credentialNumber, a.id]) expect((await card(t)).statusCode).toBe(404);
+    });
+
+    describe('GET /holder/:token/credential.json (owner decision 8, ADR 0091)', () => {
+      const file = (tok: string, ip = RAW_IP, a: FastifyInstance = app) => get(`/api/v1/holder/${tok}/credential.json`, ip, a);
+
+      it('serves the signed file for every non-draft status, no-store, and only the holder token opens it', async () => {
+        const act = await issue('A');
+        const sus = await issue('A');
+        const rev = await issue('A');
+        const sup = await issue('A');
+        expect((await post(client.A, `/credentials/${sus.id}/suspend`, { reason: 'check' })).statusCode).toBe(200);
+        expect((await post(client.A, `/credentials/${rev.id}/revoke`, { reason: 'fraud' })).statusCode).toBe(200);
+        expect((await post(client.A, `/credentials/${sup.id}/reissue`, { reason: 'fix' })).statusCode).toBe(201);
+        for (const c of [act, sus, rev, sup]) {
+          const res = await file(c.holderToken);
+          expect(res.statusCode).toBe(200);
+          expect(res.headers['cache-control']).toBe('no-store');
+          const b = res.json();
+          expect(Object.keys(b).sort()).toEqual(['dataHash', 'erased', 'kid', 'payload', 'publicKeysUrl', 'signature']);
+          expect(b.payload.credentialId).toBe(c.id); // a holder token never returns another credential
+          expect(b.erased).toBe(false);
+          expect(b.publicKeysUrl).toBe('/i/inst-a/keys.json');
+          expect(res.body).not.toContain(c.holderToken);
+          expect(res.body).not.toContain(c.verificationToken);
+          // the old public address stays gone
+          expect((await get(`/api/v1/verify/${c.verificationToken}/credential.json`)).statusCode).toBe(404);
+        }
+        // Cross-tenant: tenant S's holder token returns S's file only.
+        const s = await issue('S');
+        expect((await file(s.holderToken)).json().payload.institutionId).toBe(INST.S);
+      });
+
+      it('uniform 404 for unknown, malformed, draft and verification-token / id / number lookups', async () => {
+        const c = await issue('A');
+        const draft = await issue('A');
+        await tamper(draft.id, `status = 'DRAFT'`);
+        const bodies = new Set<string>();
+        for (const t of [randomBytes(16).toString('base64url'), 'short', 'x'.repeat(300), c.verificationToken, c.id, c.credentialNumber, draft.holderToken]) {
+          const res = await file(encodeURIComponent(t));
+          expect(res.statusCode).toBe(404);
+          expect(res.headers.location).toBeUndefined();
+          bodies.add(res.body);
+        }
+        expect(bodies.size).toBe(1);
+        expect(bodies.has(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Not found' } }))).toBe(true);
+      });
+
+      it('counts misses per token and per IP, and never echoes or logs the token', async () => {
+        const limited = await buildApp({
+          config: { logLevel: 'silent', ipHashKey, masterKey: master, rateLimit: { login: BIG, reset: BIG, token: { ipMax: 100, windowSeconds: 900 }, verify: { ipMax: 100, tokenMax: 2, windowSeconds: 60 } } },
+          db,
+        });
+        try {
+          const tok = randomBytes(16).toString('base64url');
+          expect((await file(tok, '198.51.100.1', limited)).statusCode).toBe(404);
+          expect((await file(tok, '198.51.100.2', limited)).statusCode).toBe(404);
+          const blocked = await file(tok, '198.51.100.3', limited);
+          expect(blocked.statusCode).toBe(429);
+          expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+          expect(blocked.body).not.toContain(tok);
+          // Hits on a real token never count against it.
+          const real = await issue('A');
+          for (let i = 0; i < 5; i++) expect((await file(real.holderToken, `198.51.100.${10 + i}`, limited)).statusCode).toBe(200);
+        } finally {
+          await limited.close();
+        }
+        lines.length = 0;
+        const c = await issue('A');
+        await file(c.holderToken);
+        await file(randomBytes(16).toString('base64url'));
+        for (const l of lines) {
+          expect(l).not.toContain(c.holderToken);
+          expect(l).not.toContain(c.verificationToken);
+        }
+      });
     });
 
     it('tampered payload, hash or signature is never served; ops alert has ids only; same 404', async () => {

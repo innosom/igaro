@@ -90,7 +90,7 @@ interface World {
   admin: Client;
   kid: string;
   holders: string[];
-  c: Record<'revoke' | 'suspend' | 'reinstate' | 'erase' | 'reissue', { id: string; number: string; token: string; holderId: string }>;
+  c: Record<'revoke' | 'suspend' | 'reinstate' | 'erase' | 'reissue', { id: string; number: string; token: string; holderToken: string; holderId: string }>;
   spareHolders: string[];
 }
 type Snap = ReturnType<typeof parseStatusSnapshotBytes>;
@@ -179,7 +179,7 @@ describe.skipIf(!url)('final list races (needs Postgres)', () => {
       const res = await call(admin, 'POST', '/credentials', issueBody(holderId));
       expect(res.statusCode, res.body).toBe(201);
       const b = res.json() as Body;
-      return { id: b.id as string, number: b.credentialNumber as string, token: b.verificationToken as string, holderId };
+      return { id: b.id as string, number: b.credentialNumber as string, token: b.verificationToken as string, holderToken: b.holderToken as string, holderId };
     };
 
     /** A fresh institution with its own admin, key, type, 5 credentials (one per action) and spare holders. */
@@ -749,14 +749,24 @@ describe.skipIf(!url)('final list races (needs Postgres)', () => {
     it('E26/E28/E31 + auth/me + chain + cross-tenant + log scan: an erasure after the list says so everywhere', async () => {
       const w = await e.world('t141a');
       const other = await e.world('t141b'); // another tenant that never leaves
-      const getText = async (token: string) => (await e.app.inject({ method: 'GET', url: `/api/v1/verify/${token}/credential.json` })).body;
+      // ADR 0091: the file comes from the holder token while the credential is not erased; the tombstone after erasure is read from the DB.
+      const getText = async (c: { id: string; holderToken: string }) => {
+        const res = await e.app.inject({ method: 'GET', url: `/api/v1/holder/${c.holderToken}/credential.json` });
+        if (res.statusCode === 200) return res.body;
+        expect(res.statusCode).toBe(404);
+        const r = (await e.ownerQuery(`SELECT payload, data_hash, signature, issuer_kid, erased_at FROM credentials WHERE id = $1`, [c.id])).rows[0] as {
+          payload: unknown; data_hash: string; signature: string; issuer_kid: string; erased_at: Date | null;
+        };
+        expect(r.erased_at).not.toBeNull();
+        return JSON.stringify({ payload: r.payload, dataHash: r.data_hash, signature: r.signature, kid: r.issuer_kid, publicKeysUrl: `/i/${w.slug}/keys.json`, erased: true });
+      };
 
       const meBefore = (await e.call(w.admin, 'GET', '/auth/me')).json() as Body;
       expect(meBefore.institution).toMatchObject({ left: false, statusFrozenAt: null });
 
       // Before the list: erasure with afterExit false. The original file of the "after" holder is saved now.
       expect((await erase(w, w.c.revoke.holderId, nameOf(w, 'revoke'))).statusCode).toBe(200);
-      const original = await getText(w.c.erase.token);
+      const original = await getText(w.c.erase);
       const keysJsonText = (await e.app.inject({ method: 'GET', url: `/i/${w.slug}/keys.json` })).body;
 
       await makeFinal(w);
@@ -834,7 +844,7 @@ describe.skipIf(!url)('final list races (needs Postgres)', () => {
       const origFile = join(work, 'original.credential.json');
       writeFileSync(origFile, original);
       const tombFile = join(work, 'tombstone.credential.json');
-      writeFileSync(tombFile, await getText(w.c.erase.token));
+      writeFileSync(tombFile, await getText(w.c.erase));
       const listArgs = ['--status-snapshot', listPath, '--platform-keys', platformKeys, '--expect-sha256', listSha];
       const o = await cli([origFile, ...listArgs]);
       expect(o.code, o.out).toBe(0);

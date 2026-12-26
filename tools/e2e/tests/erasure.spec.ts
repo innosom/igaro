@@ -5,7 +5,8 @@
 // a photo and one credential, then:
 //   issue -> scan VERIFIED -> erase dialog at 375 px (no sideways scroll, 44 px targets, confirm disabled until right) ->
 //   erase through the UI (reason, password, typed name) -> scan shows REVOKED + "Holder data erased at the institution's
-//   request." with no name and no photo -> holder link 404 -> igaro-verify on the downloaded credential.json: ERASED, exit 5.
+//   request." with no name and no photo -> holder link 404 -> no address serves credential.json any more; igaro-verify on
+//   the holder's copy taken before the erasure: VALID, exit 0 (ADR 0091; the ERASED tombstone comes from the export).
 // The run skips with a message when the E2E platform admin variables are missing (the Playwright globalSetup, which every
 // spec shares, additionally demands E2E_DATABASE_URL). The CLI step needs the built verifier (see README, T-110).
 // Generated values only; tokens, passwords and mail bodies are never printed.
@@ -37,6 +38,8 @@ const s = {
   typeCode: `ERASE_${id.toUpperCase()}`,
   typeName: `Erasure Type ${id}`,
   credId: '',
+  /** The holder's signed file, taken through the holder link BEFORE the erasure (ADR 0091). */
+  holderFile: '',
   token: '',
   holderLink: '',
   profileUrl: '',
@@ -155,6 +158,11 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
     // The holder page works before the erasure.
     await anonPage.goto(s.holderLink);
     await expect(heading(anonPage, s.holderName)).toBeVisible();
+    // The holder takes the signed file now: after the erasure no address serves it any more (ADR 0091).
+    const file = await anon.request.get(`/h/${lastSegment(s.holderLink)}/credential.json`);
+    expect(file.status()).toBe(200);
+    s.holderFile = await file.text();
+    expect(JSON.parse(s.holderFile)).toMatchObject({ erased: false });
   });
 
   test('3. the erase dialog works at 375 px: no sideways scroll, 44 px targets, confirm disabled until reason, password and name are right (E22)', async ({ browser }) => {
@@ -260,14 +268,22 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
     expect((await anon.request.get(`/api/v1/holder/${lastSegment(s.holderLink)}`)).status()).toBe(404);
   });
 
-  test('7. igaro-verify on the downloaded credential.json says ERASED, exit 5, with no network (E20)', async () => {
+  test('7. no address serves the file after the erasure; the holder\'s own copy still verifies offline, exit 0 (E20, ADR 0091)', async () => {
+    // After the erasure neither the old public address nor the holder address returns anything (uniform 404, no hint).
+    expect((await anon.request.get(`/api/v1/verify/${s.token}/credential.json`)).status()).toBe(404);
+    expect((await anon.request.get(`/api/v1/holder/${lastSegment(s.holderLink)}/credential.json`)).status()).toBe(404);
+    expect((await anon.request.get(`/h/${lastSegment(s.holderLink)}/credential.json`)).status()).toBe(404);
+    // The file is not on the public scan page either.
+    await anonPage.goto(`/v/${s.token}`);
+    await expect(anonPage.getByRole('link', { name: /credential\.json/ })).toHaveCount(0);
+
+    // The tombstone (ERASED, exit 5) comes only from the institution export; that path is covered by
+    // pnpm --filter @igaro/api test (src/erasure-qa.test.ts) and the CLI tests. Here: the copy taken before the erasure.
     test.skip(!existsSync(cliBin), 'igaro-verify is not built: run "pnpm --filter @igaro/verify-cli build" first (tools/verify-cli/dist/bin.js)');
-    const cred = await anon.request.get(`/api/v1/verify/${s.token}/credential.json`);
-    expect(cred.status()).toBe(200);
+    expect(s.holderFile, 'step 2 took the file before the erasure').not.toBe('');
     const keys = await anon.request.get(`/i/${s.slug}/keys.json`);
     expect(keys.status()).toBe(200);
-    const credText = await cred.text();
-    expect(credText, 'the downloaded file holds no personal data').not.toContain(s.holderName);
+    const credText = s.holderFile;
     writeFileSync(join(tmp, 'credential.json'), credText);
     writeFileSync(join(tmp, 'keys.json'), await keys.text());
 
@@ -282,8 +298,8 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
       }
     };
     const ok = await verifier(join(tmp, 'credential.json'));
-    expect(ok.code).toBe(5);
-    expect((JSON.parse(ok.out) as { result: string }).result).toBe('ERASED');
+    expect(ok.code).toBe(0);
+    expect((JSON.parse(ok.out) as { result: string }).result).toBe('VALID');
 
     // One flipped character of the signed dataHash fails.
     const doc = JSON.parse(credText) as { dataHash: string };
