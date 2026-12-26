@@ -301,6 +301,48 @@ a holder's right to have their data erased, and a second "final" list is never m
 > out in the Data Processing Agreement, except where the law requires it to be kept. [Align with the DPA retention clause and
 > with the rule that signed credential records are never deleted, only erased by tombstone.]
 
+**Owner decision 7 (2026-12-26) on Y.5.** When an institution has left and has no admin left, iGARO's Platform Admin deletes the
+remaining holder data on a date set in the contract. The date and the wording need the owner's lawyer; until then nothing is
+deleted automatically and nothing for it is built. The proposed design is ADR 0090
+(`docs/adr/0090-platform-admin-deletion-after-exit.md`): on that date every holder's details are erased **without changing any
+credential's status**, so nothing is shown as revoked; the public check page then says "Details deleted" for a credential that was
+active, and the holder can still check their own credential file offline against the final list. With no date set, nothing is
+ever deleted. A possible Y.5 wording for the lawyer to start from:
+
+> [Y.5 draft] On [the deletion date: [N] days after the exit date], [INNOSOM] will delete the personal data of the Institution's
+> holders held in iGARO, after giving the Institution's named contact at least [30] days' written notice, unless the Institution or
+> a competent authority has asked in writing for some data to be kept. Credential numbers, statuses, dates, data hashes and
+> signatures, the final status list and the audit log are kept, because they contain no holder details (or, for the audit log,
+> cannot be changed). After the deletion the iGARO check page will no longer show whose credential it is; it will not show any
+> credential as revoked because of the deletion. Backup copies are overwritten within [about 8 weeks].
+
+**Questions for the lawyer (plain words):**
+1. How long after the exit date should we keep the holders' data before deleting it: for example 30 days, 90 days or a year? Is
+   any length fine once the institution has its full export?
+2. Until that date the public check page keeps showing each holder's name, photo and details to anyone with the link. Is that
+   allowed after the institution has left, and on what basis (is it still a service we provide for the institution)?
+3. After the deletion the page will still say that a credential with that number exists and what its status was on the final
+   list, with no personal details. May that stay public with no end date?
+4. Is a date written in the contract enough as the institution's instruction to delete, or do we also need a fresh written "go
+   ahead" from them at the time?
+5. If the institution does not answer our notices, or no longer exists, may we still delete on the date? Must we?
+6. A holder asks us directly to delete their data after the institution has left and no admin is left. Must we pass the request to
+   the institution? May we act alone if it does not answer within a set time (how long)?
+7. Which requests must stop a deletion (court, regulator, police, the institution itself), who may make them, in what form, and
+   may a hold cover only some holders?
+8. Our backups keep deleted data for about 8 weeks until they are overwritten. Is that acceptable, and how must we say it?
+9. Some records are never deleted: credential numbers, data hashes and signatures, the public final list, and the audit log,
+   which may contain free-text reasons typed by the institution earlier. After deletion a data hash cannot be tied to a person by
+   anyone who does not have that holder's original credential file; a holder who kept the file (or anyone they gave it to) can
+   still match it. Is keeping these acceptable, and for how long?
+10. Should the accounts of the institution's own staff (names, emails) be deleted on the same date?
+11. How much notice must we give the institution's named contact before deleting (we propose 30 days, plus a notice when the
+    deletion is scheduled 7 days ahead), and is email enough?
+12. Is the written deletion record we send afterwards (counts, the credential numbers of any holders kept back and why, no names)
+    enough as proof of deletion?
+13. Please confirm or rewrite the Y.5 draft above and check that Y.3 still fits (an erasure the institution makes itself after
+    exit revokes credentials; the deletion on the contract date does not).
+
 ## Who builds what (later tasks)
 
 | Agent | Builds |

@@ -130,3 +130,7 @@ whether erasure after exit may revoke SUSPENDED credentials itself (it only make
 ## Open question for the owner
 - Who erases holder data when the DPA retention period after exit ends and no institution admin remains (contract clause Y.5)?
   Platform Admins cannot erase (ADR 0069 D5). Today it needs the institution's admin or an operator procedure that does not exist.
+  **Answered by owner decision 7 (2026-12-26): the Platform Admin deletes it on a date set in the contract. Design: ADR 0090
+  (proposed; not built before the owner's lawyer has confirmed the date and wording).** That deletion keeps every credential's
+  status (no revoke, so the final list and the live answer stay equal) and answers `DETAILS_DELETED` in place of VERIFIED. The
+  institution-admin erasure after exit described in this ADR is unchanged.
