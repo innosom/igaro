@@ -103,11 +103,20 @@ say about erasure (D2 and the table above).
 - Privacy: erasure remains possible at every point while iGARO hosts the data. Security: nothing gets weaker (the live answer is
   never better than the list; no route is reopened; no signed data or list changes).
 - `docs/api.md` gains `institutionLeft.erasedAfterFreeze`, the `afterExit` audit member and `institution.statusFrozenAt` in
-  `/auth/me` (to be built in T-141).
+  `/auth/me` (built in T-141).
 - Threat-model row 28 records the residual. Canonical bytes, golden tests, the list format and the one-final rule are unchanged.
-- Noted for T-141 (not a defect found by a test): the erasure transaction takes `lockExitShared` after the credential and
+- Fixed in T-141 (see the note below; was not a defect found by a test): the erasure transaction takes `lockExitShared` after the credential and
   holder row locks and after scrubbing import rows, not first as ADR 0088 decision 2 states. No deadlock follows (the FINAL insert
   only needs the institution row), but T-141 moves it to the start of the transaction so the documented order holds.
+
+## T-141 implementation note (API)
+`lockExitShared` is now the first statement of the erasure transaction (before the import-row scrub and the credential and holder
+row locks); the `afterExit` read follows it as a new statement. The tests in `apps/api/src/final-list-race.test.ts` (describe
+"T-141") fail if the read comes before the lock. `afterExit` is written into `holder.erased` and every `credential.erased` entry.
+`/verify` reads the credential's latest `credential.erased` entry only for an erased credential of a left institution; a missing
+or non-boolean member falls back to `erasedAt` truncated to whole seconds `>= statusFrozenAt` (over-warns inside the same second
+as `asOf`, never under-warns for old entries). `GET /auth/me` returns `institution.statusFrozenAt`. Erasure rules and responses
+are unchanged, including 409 `HOLDER_HAS_SUSPENDED_CREDENTIALS` (the decision under "Known limit" is still open).
 
 ## Known limit: SUSPENDED credentials (security review M1; recommended option taken under the owner's standing permission)
 Erasure is refused with 409 `HOLDER_HAS_SUSPENDED_CREDENTIALS` while a credential of the holder is SUSPENDED, and after exit

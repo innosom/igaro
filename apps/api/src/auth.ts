@@ -19,10 +19,30 @@ export type AuthSession = Session & { readonly sessionId: string; readonly role:
 
 export interface AuthMe {
   user: { id: string; email: string; name: string; role: Role };
-  institution: { id: string; name: string; slug: string; status: string; left: boolean } | null;
+  /** `statusFrozenAt`: the FINAL status list's `asOf` (whole-second UTC ISO), null while `left` is false (T-141, ADR 0089 D5). */
+  institution: { id: string; name: string; slug: string; status: string; left: boolean; statusFrozenAt: string | null } | null;
   /** T-105 (ADR 0070): Terms version in force and whether this user accepted it. Institution admins only. */
   terms?: { version: string; accepted: boolean };
 }
+
+const ME_INSTITUTION_SQL = `SELECT id, name, slug, status,
+       EXISTS (SELECT 1 FROM continuity_snapshots s WHERE s.institution_id = institutions.id AND s.final) AS left,
+       (SELECT s.as_of FROM continuity_snapshots s WHERE s.institution_id = institutions.id AND s.final) AS frozen_at
+  FROM institutions WHERE id = $1`;
+
+interface MeInstitutionRow { id: string; name: string; slug: string; status: string; left: boolean; frozen_at: Date | null }
+
+const meInstitution = (r: MeInstitutionRow | undefined): AuthMe['institution'] =>
+  r
+    ? {
+        id: r.id,
+        name: r.name,
+        slug: r.slug,
+        status: r.status,
+        left: r.left,
+        statusFrozenAt: r.left && r.frozen_at ? r.frozen_at.toISOString().replace(/\.\d{3}Z$/, 'Z') : null,
+      }
+    : null;
 
 export interface AuthOptions {
   /** TERMS_VERSION (T-105, ADR 0070). Undefined = acceptance not enforced (tests only; loadConfig always sets it). */
@@ -182,11 +202,8 @@ async function resolveInTx(
 
   let institution: AuthMe['institution'] = null;
   if (row.institution_id) {
-    const i = await c.query<{ id: string; name: string; slug: string; status: string; left: boolean }>(
-      `SELECT id, name, slug, status, EXISTS (SELECT 1 FROM continuity_snapshots s WHERE s.institution_id = institutions.id AND s.final) AS left FROM institutions WHERE id = $1`,
-      [row.institution_id],
-    );
-    institution = i.rows[0] ?? null;
+    const i = await c.query<MeInstitutionRow>(ME_INSTITUTION_SQL, [row.institution_id]);
+    institution = meInstitution(i.rows[0]);
     if (!institution) return null;
   }
 
@@ -275,11 +292,8 @@ export class AuthService {
       );
       let institution: AuthMe['institution'] = null;
       if (user.institution_id) {
-        const i = await c.query<{ id: string; name: string; slug: string; status: string; left: boolean }>(
-          `SELECT id, name, slug, status, EXISTS (SELECT 1 FROM continuity_snapshots s WHERE s.institution_id = institutions.id AND s.final) AS left FROM institutions WHERE id = $1`,
-          [user.institution_id],
-        );
-        institution = i.rows[0] ?? null;
+        const i = await c.query<MeInstitutionRow>(ME_INSTITUTION_SQL, [user.institution_id]);
+        institution = meInstitution(i.rows[0]);
       }
       let terms: AuthMe['terms'];
       if (this.opts.termsVersion && user.role === 'INSTITUTION_ADMIN') {

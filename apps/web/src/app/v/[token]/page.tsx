@@ -76,7 +76,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
       )}
       {d.institutionLeft && (
         <p role="note" data-institution-left className="mt-4 rounded-md border-2 border-igaro-ink bg-white p-3 text-base text-igaro-ink">
-          {leftNoticeText(d.institutionLeft)}{' '}
+          {leftNoticeText(d.institutionLeft, d.erasedAt)}{' '}
           <a className="inline-flex min-h-11 items-center font-medium text-blue-900 underline underline-offset-2" href="/continuity">
             What this means
           </a>

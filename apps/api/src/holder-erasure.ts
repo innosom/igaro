@@ -17,7 +17,7 @@ import { appendAudit } from './audit.js';
 import type { AuthSession } from './auth.js';
 import { verifyPassword } from './auth.js';
 import { applyStatusChange } from './credential-lifecycle.js';
-import { lockExitShared } from './institution-guard.js';
+import { finalSnapshotOf, lockExitShared } from './institution-guard.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError, RateLimitedError, holderErased } from './errors.js';
 import type { ErasureCleanupQueue } from './notifications.js';
@@ -194,6 +194,12 @@ export class HolderErasureService {
     ipHash: string | null,
   ): Promise<{ erasedAt: Date; revoked: number; credentialIds: string[] }> {
     const ctx = { institutionId: session.institutionId, actorId: session.userId, ipHash };
+    // T-141 (ADR 0088 decision 2, ADR 0089 D4): the shared exit lock comes FIRST, before any row lock and before the import-row
+    // scrub (the tombstone changes the FINAL list's `erased` flag, T-137). Held to commit, so a FINAL insert either committed
+    // before this point (the next statement sees it) or waits for this transaction and re-checks the list afterwards.
+    await lockExitShared(c);
+    // A NEW statement after the lock (READ COMMITTED): it sees a FINAL row that committed while we waited for the lock.
+    const afterExit = (await finalSnapshotOf(c)) !== null;
     const credSql = `SELECT id, credential_number, status::text AS status, payload, data_hash, erased_at
                        FROM credentials WHERE holder_id = $1 AND institution_id = app_institution_id()
                       ORDER BY created_at, id FOR UPDATE`;
@@ -242,7 +248,6 @@ export class HolderErasureService {
       throw new AppError(409, 'CREDENTIAL_NOT_ERASABLE', 'This holder has a credential that cannot be erased');
     }
 
-    await lockExitShared(c); // T-137: the tombstone changes the FINAL list's `erased` flag
     const erasedAt = (await c.query<{ t: Date }>(`SELECT now() AS t`)).rows[0]!.t;
 
     // 2. Revoke every ACTIVE credential through the lifecycle code path (event, status, audit).
@@ -280,7 +285,7 @@ export class HolderErasureService {
         action: 'credential.erased',
         targetType: 'credential',
         targetId: x.id,
-        metadata: { credentialNumber: x.credential_number, dataHash: x.data_hash, tombstoneSha256: tombstoneHash, reasonCode: body.reasonCode },
+        metadata: { credentialNumber: x.credential_number, dataHash: x.data_hash, tombstoneSha256: tombstoneHash, reasonCode: body.reasonCode, afterExit },
         ip: ipHash,
       });
     }
@@ -304,7 +309,7 @@ export class HolderErasureService {
       action: 'holder.erased',
       targetType: 'holder',
       targetId: holderId,
-      metadata: { reasonCode: body.reasonCode, credentialCount: creds.length, revokedCount: revoked },
+      metadata: { reasonCode: body.reasonCode, credentialCount: creds.length, revokedCount: revoked, afterExit },
       ip: ipHash,
     });
     return { erasedAt, revoked, credentialIds: creds.map((x) => x.id) };

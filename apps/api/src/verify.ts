@@ -63,15 +63,18 @@ interface Loaded {
   nextToken: string | null;
   /** T-123 (ADR 0075 Q1, ADR 0080): the institution's FINAL continuity snapshot. Set = it has left iGARO. */
   final: { asOf: Date; reason: string } | null;
+  /** T-141 (ADR 0089 D3): erased AND the erasure came after the FINAL list. Computed only when `final` is set and the credential is erased. */
+  erasedAfterFreeze: boolean;
 }
 
 /** The public statement that an institution has left (ADR 0080). `statusFrozenAt` is the snapshot's consistent read point. */
-const leftNotice = (final: Loaded['final']): Record<string, unknown> | null =>
+const leftNotice = (final: Loaded['final'], erasedAfterFreeze = false): Record<string, unknown> | null =>
   final
     ? {
         notice: 'INSTITUTION_NO_LONGER_ON_IGARO',
         reason: final.reason,
         statusFrozenAt: final.asOf.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        erasedAfterFreeze,
       }
     : null;
 
@@ -141,7 +144,21 @@ async function load(c: pg.PoolClient, token: string): Promise<Loaded | null> {
   }
   // The scope is set above, so this reads only this institution's register row (one FINAL row at most, ever).
   const fin = await finalSnapshotOf(c);
-  return { cred, key: key ?? null, inst, holder: holder ?? null, type: type ?? null, nextToken, final: fin ? { asOf: fin.asOf, reason: fin.reason } : null };
+  let erasedAfterFreeze = false;
+  if (fin && cred.erased_at !== null) {
+    // One read, only for an erased credential of a left institution (the normal path costs nothing). The audit entry written
+    // in the erasure transaction under the exit lock is authoritative; an entry without the member falls back to the time.
+    const a = await c.query<{ after_exit: unknown }>(
+      `SELECT metadata -> 'afterExit' AS after_exit FROM audit_logs
+        WHERE institution_id = $1 AND action = 'credential.erased' AND target_type = 'credential' AND target_id = $2
+        ORDER BY seq DESC LIMIT 1`,
+      [cred.institution_id, cred.id],
+    );
+    const flag = a.rows[0]?.after_exit;
+    erasedAfterFreeze =
+      typeof flag === 'boolean' ? flag : Math.floor(cred.erased_at.getTime() / 1000) >= Math.floor(fin.asOf.getTime() / 1000);
+  }
+  return { cred, key: key ?? null, inst, holder: holder ?? null, type: type ?? null, nextToken, final: fin ? { asOf: fin.asOf, reason: fin.reason } : null, erasedAfterFreeze };
 }
 
 export class VerifyService {
@@ -279,7 +296,7 @@ export class VerifyService {
         erasedAt: erasedAt.toISOString(),
         proof: { signedBy: loaded.inst.name, kid: t.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: true },
         attributeLabels: {},
-        institutionLeft: leftNotice(loaded.final),
+        institutionLeft: leftNotice(loaded.final, loaded.erasedAfterFreeze),
       };
     }
     const payload = loaded.cred.payload as CredentialPayloadV1; // authentic: integrity passed
@@ -333,7 +350,7 @@ export class VerifyService {
       erasedAt: null,
       proof: { signedBy: loaded.inst.name, kid: payload.issuerKeyId, anchorStatus: loaded.cred.anchor_status, payloadErased: false },
       attributeLabels: loaded.type && loaded.type.code === payload.credentialType ? attributeLabels(loaded.type.attribute_schema) : {},
-      institutionLeft: leftNotice(loaded.final),
+      institutionLeft: leftNotice(loaded.final, loaded.erasedAfterFreeze),
     };
   }
 

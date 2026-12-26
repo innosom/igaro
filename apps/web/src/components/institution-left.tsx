@@ -6,10 +6,20 @@ import { LEFT_NOTICE, isChangePage } from '@/lib/left';
 import { Alert, btnBase, btnKind } from './ui';
 
 const LeftContext = createContext(false);
+const FrozenAtContext = createContext<string | null>(null);
 
 /** The dashboard shell provides this once, from `me.institution.left`. Everything below reads it through the hook. */
-export function InstitutionLeftProvider({ left, children }: { left: boolean; children: ReactNode }) {
-  return <LeftContext.Provider value={left}>{children}</LeftContext.Provider>;
+export function InstitutionLeftProvider({ left, frozenAt = null, children }: { left: boolean; frozenAt?: string | null; children: ReactNode }) {
+  return (
+    <LeftContext.Provider value={left}>
+      <FrozenAtContext.Provider value={frozenAt}>{children}</FrozenAtContext.Provider>
+    </LeftContext.Provider>
+  );
+}
+
+/** The FINAL list's date (me.institution.statusFrozenAt), or null while the institution is on iGARO. */
+export function useFrozenAt(): string | null {
+  return useContext(FrozenAtContext);
 }
 
 export function useInstitutionLeft(): boolean {

@@ -91,6 +91,8 @@ later makes the hash permanently unlinkable to the person, which supports data-d
 ## Erasure after the institution has left (T-141, ADR 0089)
 Traces to white paper section 15 (revocation shown correctly, tenant isolation, verification integrity) and the continuity
 promise (ADR 0075).
+API tests: `apps/api/src/final-list-race.test.ts`, describe "T-141" (E26 to E28, E31, plus lock order, no deadlock, cross-tenant
+404, audit chain and log scan) and `erasedAfterExit` in `expectListMatchesLive`. E29 and E30 are web tests.
 - E26. Given an institution with its FINAL list and a holder with an ACTIVE credential, when the admin erases the holder,
   then 200, the credential is REVOKED and erased, the FINAL row, list files and SHA-256 are unchanged, and the
   `holder.erased` and `credential.erased` audit entries carry `afterExit: true`. Given the same erasure before the FINAL

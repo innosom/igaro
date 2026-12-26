@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/dashboard';
+import { eraseAfterExitWarning } from '@/lib/left';
+import { useFrozenAt } from '@/components/institution-left';
 import { tapButtonFull } from '@/lib/phone';
 import {
   ERASE_REASONS,
@@ -67,6 +69,7 @@ export function EraseDangerZone({ onErase }: { onErase: () => void }) {
  */
 export function EraseHolderDialog(props: { holder: EraseTarget; onClose: () => void; onErased: (r: EraseResult) => void }) {
   const { holder } = props;
+  const frozenAt = useFrozenAt();
   const [reasonCode, setReasonCode] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [typedName, setTypedName] = useState('');
@@ -110,6 +113,11 @@ export function EraseHolderDialog(props: { holder: EraseTarget; onClose: () => v
           This cannot be undone. The holder&apos;s name, ID, email, photo and group, and the signed details of every one of their
           credentials, are permanently removed.
         </Alert>
+        {frozenAt && (
+          <p role="note" data-erase-after-exit className="mb-4 break-words rounded-md border-2 border-line-strong bg-subtle p-3 text-sm text-ink">
+            {eraseAfterExitWarning(formatDate(frozenAt))}
+          </p>
+        )}
         <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-ink">
           <li>
             {activeCount > 0

@@ -16,3 +16,14 @@ export function isChangePage(path: string | null | undefined): boolean {
 export function institutionHasLeft(me: { institution?: { left?: boolean } | null } | null | undefined): boolean {
   return me?.institution?.left === true;
 }
+
+/** ADR 0089 D5: shown above the confirmation in the erase dialog of a left institution (exact text). */
+export function eraseAfterExitWarning(asOfDate: string): string {
+  return `Your institution has left iGARO. Erasing still revokes this holder's active credentials on the live check, but your final status list (made on ${asOfDate}) cannot change: offline checks with that list can still show them as active.`;
+}
+
+/** `me.institution.statusFrozenAt` when it is a real time and the institution has left, else null. */
+export function frozenAtOf(me: { institution?: { left?: boolean; statusFrozenAt?: string | null } | null } | null | undefined): string | null {
+  const at = me?.institution?.statusFrozenAt;
+  return me?.institution?.left === true && typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? at : null;
+}
