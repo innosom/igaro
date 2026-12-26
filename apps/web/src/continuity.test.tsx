@@ -16,6 +16,9 @@ vi.mock('next/headers', () => ({
 }));
 
 const TOKEN = 'Xq3AbCdEfGhIjKlMnOpQrS';
+// ADR 0089 D3, generic left notice (exact).
+const GENERIC =
+  'This institution no longer uses iGARO. Its final status list was made on 30 June 2031; since then the institution cannot suspend, revoke or reissue credentials.';
 beforeEach(() => {
   cookie = undefined;
 });
@@ -121,7 +124,7 @@ describe('/continuity at 375 px', () => {
 describe('institutionLeft parsing', () => {
   const left = { notice: 'INSTITUTION_NO_LONGER_ON_IGARO', reason: 'INSTITUTION_EXIT', statusFrozenAt: '2031-06-30T12:00:00Z' };
   it('accepts the exact shape and both reasons', () => {
-    expect(parseInstitutionLeft(left)).toEqual({ reason: 'INSTITUTION_EXIT', statusFrozenAt: '2031-06-30T12:00:00Z' });
+    expect(parseInstitutionLeft(left)).toEqual({ reason: 'INSTITUTION_EXIT', statusFrozenAt: '2031-06-30T12:00:00Z', erasedAfterFreeze: false });
     expect(parseInstitutionLeft({ ...left, reason: 'PLATFORM_SHUTDOWN' })?.reason).toBe('PLATFORM_SHUTDOWN');
   });
 
@@ -159,9 +162,15 @@ describe('institutionLeft parsing', () => {
   });
 
   it('notice text names the frozen date', () => {
-    expect(leftNoticeText({ reason: 'INSTITUTION_EXIT', statusFrozenAt: '2031-06-30T12:00:00Z' })).toBe(
-      'This institution no longer uses iGARO. The status shown was frozen on 30 June 2031 and cannot change.',
-    );
+    expect(leftNoticeText({ reason: 'INSTITUTION_EXIT', statusFrozenAt: '2031-06-30T12:00:00Z', erasedAfterFreeze: false })).toBe(GENERIC);
+  });
+
+  it('erasedAfterFreeze is strict: only a real true counts', () => {
+    const l = { notice: 'INSTITUTION_NO_LONGER_ON_IGARO', reason: 'INSTITUTION_EXIT', statusFrozenAt: '2031-06-30T12:00:00Z' };
+    expect(parseInstitutionLeft(l)?.erasedAfterFreeze).toBe(false);
+    for (const v of ['true', 1, 'yes', null, {}, []]) expect(parseInstitutionLeft({ ...l, erasedAfterFreeze: v })?.erasedAfterFreeze, String(v)).toBe(false);
+    expect(parseInstitutionLeft({ ...l, erasedAfterFreeze: false })?.erasedAfterFreeze).toBe(false);
+    expect(parseInstitutionLeft({ ...l, erasedAfterFreeze: true })?.erasedAfterFreeze).toBe(true);
   });
 });
 
@@ -184,7 +193,8 @@ describe('notice on /v/:token', () => {
       const html = await renderV(body(r, { institutionLeft: left }));
       expect(plain, r).not.toContain('data-institution-left');
       expect(html, r).toContain('data-institution-left');
-      expect(html, r).toContain('This institution no longer uses iGARO. The status shown was frozen on 30 June 2031 and cannot change.');
+      expect(html, r).toContain(GENERIC);
+      expect(html, r).not.toContain('cannot change.');
       expect(html, r).toContain('href="/continuity"');
       // The banner section is identical with and without the notice.
       const banner = (h: string) => /<section role="[a-z]+" aria-labelledby="result-label"[\s\S]*?<\/section>/.exec(h)![0];
@@ -196,7 +206,7 @@ describe('notice on /v/:token', () => {
     const html = await renderV(body('REVOKED', { institutionLeft: left }));
     const note = /<p role="note" data-institution-left[^>]*>[\s\S]*?<\/p>/.exec(html)![0];
     expect(note).toContain('border-igaro-ink bg-white');
-    expect(note).not.toMatch(/green|red|amber|yellow|emerald|rose/);
+    expect(/class="([^"]*)"/.exec(note)![1]).not.toMatch(/green|red|amber|yellow|emerald|rose/);
     expect(note).toMatch(/<a [^>]*min-h-11/);
     expect(html).toContain('max-w-xl');
     expect(note).not.toMatch(/\bw-\[|whitespace-nowrap/);

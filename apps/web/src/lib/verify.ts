@@ -47,6 +47,8 @@ export interface VerifyData {
   proof: { signedBy: string; kid: string; anchorStatus: string; payloadErased: boolean } | null;
   /** Set once the institution has left iGARO (ADR 0075, ADR 0080). Null while it is on iGARO and for NOT_FOUND / VERIFICATION_FAILED. */
   institutionLeft: InstitutionLeft | null;
+  /** When the holder's data was erased (ISO time), for the ADR 0089 D3 notice. Null if not erased. */
+  erasedAt: string | null;
 }
 
 export const LEFT_REASONS = ['INSTITUTION_EXIT', 'PLATFORM_SHUTDOWN'] as const;
@@ -54,6 +56,8 @@ export interface InstitutionLeft {
   reason: (typeof LEFT_REASONS)[number];
   /** Whole-second UTC ISO time of the final status list. */
   statusFrozenAt: string;
+  /** ADR 0089 D3: the credential was erased after the final list. Strict: only a real `true` counts. */
+  erasedAfterFreeze: boolean;
 }
 
 /** Strict: the fixed notice code, a known reason and a real UTC time, else null (no notice). Never throws. */
@@ -63,12 +67,20 @@ export function parseInstitutionLeft(v: unknown): InstitutionLeft | null {
   if (typeof reason !== 'string' || !(LEFT_REASONS as readonly string[]).includes(reason)) return null;
   const at = v.statusFrozenAt;
   if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(at) || Number.isNaN(Date.parse(at))) return null;
-  return { reason: reason as InstitutionLeft['reason'], statusFrozenAt: at };
+  return { reason: reason as InstitutionLeft['reason'], statusFrozenAt: at, erasedAfterFreeze: v.erasedAfterFreeze === true };
 }
 
-/** The notice on the verification page for a left institution. The date is the frozen date; the status cannot change. */
-export function leftNoticeText(left: InstitutionLeft): string {
-  return `This institution no longer uses iGARO. The status shown was frozen on ${formatDate(left.statusFrozenAt) ?? left.statusFrozenAt} and cannot change.`;
+/**
+ * The notice on the verification page for a left institution (ADR 0089 D3, exact strings). The erased-after-freeze text
+ * replaces the generic one only when the API says so.
+ */
+export function leftNoticeText(left: InstitutionLeft, erasedAt: string | null = null): string {
+  const asOf = formatDate(left.statusFrozenAt) ?? left.statusFrozenAt;
+  if (left.erasedAfterFreeze) {
+    const when = formatDate(erasedAt) ?? 'a later date';
+    return `This institution no longer uses iGARO. Its final status list was made on ${asOf}. The holder's data was erased later, on ${when}, at the institution's request, which revoked this credential. That list was not changed: it does not show the erasure and may still show this credential as active. The status on this page is the current one.`;
+  }
+  return `This institution no longer uses iGARO. Its final status list was made on ${asOf}; since then the institution cannot suspend, revoke or reissue credentials.`;
 }
 
 /** The line shown on the verification page for an erased credential (ADR 0069 D4). */
@@ -104,6 +116,7 @@ export function blankData(result: 'NOT_FOUND' | 'VERIFICATION_FAILED'): VerifyDa
     erased: false,
     proof: null,
     institutionLeft: null,
+    erasedAt: null,
   };
 }
 
@@ -190,6 +203,7 @@ export function parseVerifyResponse(body: unknown): VerifyData | null {
         }
       : null,
     institutionLeft: parseInstitutionLeft(body.institutionLeft),
+    erasedAt: erased ? str(body.erasedAt, 40) : null,
   };
 }
 

@@ -266,13 +266,13 @@ describe.skipIf(!url)('holder erasure (needs Postgres)', () => {
 
       // E9/E10: audit entries and their hash of the stored tombstone.
       const ae = (await auditsFor('credential.erased', c.id))[0]!.metadata;
-      expect(ae).toEqual({ credentialNumber: c.credentialNumber, dataHash: c.dataHash, tombstoneSha256: createHash('sha256').update(canonicalTombstone(tomb), 'utf8').digest('hex'), reasonCode: 'HOLDER_REQUEST' });
+      expect(ae).toEqual({ credentialNumber: c.credentialNumber, dataHash: c.dataHash, tombstoneSha256: createHash('sha256').update(canonicalTombstone(tomb), 'utf8').digest('hex'), reasonCode: 'HOLDER_REQUEST', afterExit: false });
     }
     const rev = await auditsFor('credential.revoked', c1.id);
     expect(rev.at(-1)!.metadata).toMatchObject({ reason: 'Holder data erased (HOLDER_REQUEST)', previousStatus: 'ACTIVE', status: 'REVOKED' });
     // c2 keeps its own earlier, admin-typed reason (not touched).
     expect((await auditsFor('credential.revoked', c2.id)).map((x) => x.metadata.reason)).toEqual(['Issued in error']);
-    expect((await auditsFor('holder.erased', h))[0]!.metadata).toEqual({ reasonCode: 'HOLDER_REQUEST', credentialCount: 2, revokedCount: 1 });
+    expect((await auditsFor('holder.erased', h))[0]!.metadata).toEqual({ reasonCode: 'HOLDER_REQUEST', credentialCount: 2, revokedCount: 1, afterExit: false });
     const allAudit = JSON.stringify((await ownerQuery(`SELECT metadata FROM audit_logs WHERE target_id = ANY($1::text[])`, [[h, c1.id, c2.id]])).rows);
     for (const s of [S_NAME, S_EMAIL, S_EXT, TYPED.trim(), PW, S_ATTR]) expect(allAudit).not.toContain(s);
     const chain = await call(a, 'GET', '/audit-logs/verify-chain');

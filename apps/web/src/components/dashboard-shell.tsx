@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, describeError, type AuthMe } from '@/lib/api';
-import { LEFT_NOTICE, institutionHasLeft, isChangePage } from '@/lib/left';
+import { LEFT_NOTICE, frozenAtOf, institutionHasLeft, isChangePage } from '@/lib/left';
 import { areaAllowed } from '@/lib/platform';
 import { needsTerms } from '@/lib/terms';
 import {
@@ -219,7 +219,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <Alert kind="error">This institution is suspended. Issuing is disabled.</Alert>
           )}
           {allowed ? (
-            <InstitutionLeftProvider left={left}>
+            <InstitutionLeftProvider left={left} frozenAt={left ? frozenAtOf(me) : null}>
               <ChangePageGate left={left} path={path}>
                 {children}
               </ChangePageGate>
