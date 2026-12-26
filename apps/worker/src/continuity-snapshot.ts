@@ -135,6 +135,9 @@ export const MAX_FINAL_ATTEMPTS = 4;
 
 class SourcesChanged extends Error {}
 
+/** Text of the per-institution exit lock key (ADR 0088). Must equal `exitLockKey` in apps/api/src/institution-guard.ts (a test compares them). */
+export const exitLockKey = (institutionId: string): string => `igaro.exit:${institutionId.toLowerCase()}`;
+
 async function readSources(c: PoolClient, institutionId: string) {
   const asOf = (await c.query<{ as_of: Date }>(`SELECT date_trunc('second', now()) AS as_of`)).rows[0]?.as_of;
   const inst = await c.query<InstitutionRow>('SELECT id, slug, name, status::text AS status FROM institutions WHERE id = $1', [institutionId]);
@@ -233,7 +236,7 @@ async function attemptOnce(
       if (isFinal) {
         // T-137: wait for writes already past their shared exit-lock check, block new ones, then compare. Held to commit;
         // nothing slow runs while it is held (files and proof already exist). Key text matches apps/api institution-guard.ts.
-        await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('igaro.exit:' || $1::text, 0))`, [job.institutionId]);
+        await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [exitLockKey(job.institutionId)]);
         const again = await readSources(c, job.institutionId);
         if (sourcesFingerprint(again) !== readFingerprint) throw new SourcesChanged();
       }

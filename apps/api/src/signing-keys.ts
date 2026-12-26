@@ -12,7 +12,7 @@ import type { Db, TenantSession } from './db.js';
 import { appendAudit } from './audit.js';
 import { verifyPassword } from './auth.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
-import { assertInstitutionActive, assertInstitutionNotLeft, institutionLeft } from './institution-guard.js';
+import { assertInstitutionActive, assertInstitutionNotLeft, institutionLeft, lockExitShared } from './institution-guard.js';
 import { PgRateLimiter } from './rate-limit.js';
 
 const MAX_REASON = 500;
@@ -192,8 +192,13 @@ export class SigningKeyService {
     });
   }
 
-  /** Serialises key changes per institution so there is never more than one ACTIVE key. */
+  /**
+   * Serialises key changes per institution so there is never more than one ACTIVE key. T-140 (ADR 0088 decision 2): the shared
+   * exit lock is taken FIRST, before the row lock. The worker's FINAL insert holds the exit lock exclusive and its FK check needs
+   * FOR KEY SHARE on this row; FOR UPDATE taken before the exit lock would deadlock with it.
+   */
   private async lockInstitution(c: PoolClient): Promise<void> {
+    await lockExitShared(c);
     const r = await c.query(`SELECT 1 FROM institutions WHERE id = app_institution_id() FOR UPDATE`);
     if (!r.rowCount) throw new NotFoundError();
   }
