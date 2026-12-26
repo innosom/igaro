@@ -31,6 +31,8 @@ export async function enqueueDeliveryAfterCommit(
   log: FastifyBaseLogger,
   scope: TenantSession,
   issued: { id: string; holderId: string; holderToken: string },
+  /** Part of a bulk run (CSV import): queued behind interactive work (ADR 0092). */
+  bulk = false,
 ): Promise<void> {
   if (!hook) return;
   try {
@@ -47,6 +49,7 @@ export async function enqueueDeliveryAfterCommit(
       credentialId: issued.id,
       to,
       holderToken: issued.holderToken,
+      ...(bulk ? { bulk: true } : {}),
     });
   } catch (err) {
     log.error(

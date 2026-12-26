@@ -117,7 +117,8 @@ describe('T-129 expiry, counts and tap targets', () => {
     expect(parts.match(/<button/g)?.length).toBe(parts.match(/min-h-11/g)?.length);
     const h = panel(READY);
     expect(h.match(/<button/g)?.length).toBe(2);
-    expect(h).not.toContain('max-sm:min-h-11');
+    // T-144: the shared button class carries the phone minimum itself; the wrapper adds it for every width.
+    expect(h.match(/max-sm:min-h-11/g)?.length).toBe(2);
     expect(h).not.toMatch(/overflow-x|w-\[\d+px\]/);
   });
 });

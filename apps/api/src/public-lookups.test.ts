@@ -177,6 +177,21 @@ describe.skipIf(!url)('public keys and holder view (needs Postgres)', () => {
 
   it('holder view returns holder, branding and the credential with links; no-store; no secrets', async () => {
     const c = await issue('A');
+    const early = (await get(`/api/v1/holder/${c.holderToken}`)).json().credentials[0].links;
+    expect(early.card).toBeNull(); // T-144: no card link until the worker has stored the files
+    expect(early.cardPdf).toBeNull();
+    const k = cardStorageKeys(INST.A, c.id);
+    await storage.put(k.png, Buffer.from('png'), 'image/png');
+    const half = (await get(`/api/v1/holder/${c.holderToken}`)).json().credentials[0].links;
+    expect(half.card).not.toBeNull();
+    expect(half.cardPdf).toBeNull();
+    storage.failExists = true;
+    try {
+      expect((await get(`/api/v1/holder/${c.holderToken}`)).json().credentials[0].links.card).toBeNull();
+    } finally {
+      storage.failExists = false;
+    }
+    await storage.put(k.pdf, Buffer.from('pdf'), 'application/pdf');
     const res = await get(`/api/v1/holder/${c.holderToken}`);
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');

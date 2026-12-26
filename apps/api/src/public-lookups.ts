@@ -58,6 +58,9 @@ export function platformKeyEntries(
     }));
 }
 
+/** Upper bound on the storage check that decides whether the card links are shown. */
+const CARD_PROBE_MS = 500;
+
 interface IssuerLookup {
   name: string;
   status: string;
@@ -70,6 +73,24 @@ export class PublicLookupService {
   private readonly platformKeysIp: PgRateLimiter;
   private readonly holderIp: PgRateLimiter;
   private readonly holderMiss: PgRateLimiter;
+
+  private async cardExists(institutionId: string, credentialId: string, ext: 'png' | 'pdf'): Promise<boolean> {
+    const storage = this.ctx.storage;
+    if (!storage) return false;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        storage.exists(cardStorageKeys(institutionId, credentialId)[ext]),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), CARD_PROBE_MS);
+        }),
+      ]);
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   constructor(private readonly ctx: PublicLookupContext) {
     const rl = ctx.rateLimit ?? DEFAULT_VERIFY_LIMIT;
@@ -177,6 +198,7 @@ export class PublicLookupService {
     const found = await this.ctx.db.withLookup({ 'app.holder_token_hash': hash }, async (c) => {
       const cr = (
         await c.query<{
+          id: string;
           institution_id: string;
           holder_id: string;
           status: string;
@@ -186,7 +208,7 @@ export class PublicLookupService {
           type_id: string;
           erased_at: Date | null;
         }>(
-          `SELECT institution_id, holder_id, status::text AS status, verification_token, issued_at, expires_at, type_id, erased_at
+          `SELECT id, institution_id, holder_id, status::text AS status, verification_token, issued_at, expires_at, type_id, erased_at
              FROM credentials WHERE holder_token_hash = $1`,
           [hash],
         )
@@ -216,6 +238,11 @@ export class PublicLookupService {
     const expired = cr.status === 'ACTIVE' && cr.expires_at !== null && cr.expires_at.getTime() <= Date.now();
     const vt = cr.verification_token;
     const cardLive = cr.status === 'ACTIVE' && !expired;
+    // A card link is offered only once the worker has stored the file (otherwise the download is a 404). One cheap HEAD per
+    // format, in parallel, bounded to CARD_PROBE_MS; a slow or failing store simply means "not ready yet", never a slow page.
+    const [pngReady, pdfReady] = cardLive
+      ? await Promise.all([this.cardExists(cr.institution_id, cr.id, 'png'), this.cardExists(cr.institution_id, cr.id, 'pdf')])
+      : [false, false];
     return {
       holder: { fullName: holder.full_name },
       institution: {
@@ -239,8 +266,8 @@ export class PublicLookupService {
             credentialJson: `/api/v1/holder/${token}/credential.json`,
             publicKeys: `/i/${inst.slug}/keys.json`,
             // Token-authenticated downloads (ADR 0031); offered only while the credential is ACTIVE and unexpired.
-            card: cardLive ? `/api/v1/holder/${token}/card.png` : null,
-            cardPdf: cardLive ? `/api/v1/holder/${token}/card.pdf` : null,
+            card: pngReady ? `/api/v1/holder/${token}/card.png` : null,
+            cardPdf: pdfReady ? `/api/v1/holder/${token}/card.pdf` : null,
           },
         },
       ],

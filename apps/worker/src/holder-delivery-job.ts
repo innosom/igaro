@@ -6,6 +6,7 @@
 // bound to the institution and credential ids (AAD). The pg-boss table therefore never holds a usable token or
 // address in clear. Nothing that touches a job may log the sealed blob, the token, the link or the recipient.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { BULK_JOB_PRIORITY } from './drain.js';
 
 export const HOLDER_DELIVERY_QUEUE = 'email.deliver';
 
@@ -16,6 +17,8 @@ export interface HolderDeliveryJob {
   to: string;
   /** Raw holder token for the /h/<token> link. */
   holderToken: string;
+  /** Part of a bulk run (CSV import, bulk issue, bulk new links): queued behind interactive work (ADR 0092). */
+  bulk?: boolean;
 }
 
 /** What the API calls after a credential commits. A queued duplicate is a no-op, not an error. */
@@ -118,6 +121,7 @@ export interface HolderDeliverySender {
 export async function enqueueHolderDelivery(boss: HolderDeliverySender, job: HolderDeliveryJob, key: Buffer): Promise<boolean> {
   const id = await boss.send(HOLDER_DELIVERY_QUEUE, sealHolderDelivery(job, key), {
     singletonKey: holderDeliverySingletonKey(job.credentialId),
+    ...(job.bulk ? { priority: BULK_JOB_PRIORITY } : {}),
   });
   return id !== null;
 }

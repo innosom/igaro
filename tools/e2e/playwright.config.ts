@@ -15,6 +15,11 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: [['list']],
   use: {
+    // Fail fast: an outdated selector should stop a step in 15 s, not after the 5 minute test timeout.
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
+    // CHROME=/path/to/chrome (or chromium) uses an installed browser instead of the one `e2e:install` downloads.
+    ...(process.env.CHROME ? { launchOptions: { executablePath: process.env.CHROME } } : {}),
     baseURL: process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',

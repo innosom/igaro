@@ -183,7 +183,7 @@ export const linkClass = 'font-medium text-ink underline underline-offset-2 hove
  * primary = orange with grey text; secondary = panel with a grey border; danger = red, for destructive actions only.
  */
 export const btnBase =
-  'inline-flex items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold disabled:opacity-60';
+  'inline-flex items-center justify-center rounded-md border px-3 py-2 text-sm font-semibold max-sm:min-h-11 disabled:opacity-60';
 export const btnKind = {
   primary: 'border-btn-primary bg-btn-primary text-btn-primary-fg hover:bg-btn-primary-hover hover:text-btn-primary-fg-hover',
   secondary: 'border-btn-secondary-line bg-btn-secondary text-btn-secondary-fg hover:bg-btn-secondary-hover',

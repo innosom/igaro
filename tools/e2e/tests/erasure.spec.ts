@@ -20,6 +20,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { png } from './fixtures.js';
 import { firstMessageText } from './mailpit.js';
+import { acceptTermsIfShown, addHolderPhoto, brand } from './ui.js';
 
 const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
 const missing = ['E2E_PLATFORM_EMAIL', 'E2E_PLATFORM_PASSWORD'].filter((n) => !process.env[n]);
@@ -33,7 +34,7 @@ const s = {
   adminPassword: `E2e-${randomBytes(12).toString('base64url')}`,
   // A name nobody else has, so "does not appear anywhere" is a real check.
   holderName: `Zebulon Quillfeather ${id}`,
-  holderExt: `er-${id}`,
+  holderExt: `zq-${id}`, // not part of the institution slug (e2e-er-<id>), so a row or link match cannot hit the wrong thing
   holderEmail: `holder-er-${id}@e2e.test`,
   typeCode: `ERASE_${id.toUpperCase()}`,
   typeName: `Erasure Type ${id}`,
@@ -114,6 +115,7 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
     await adminPage.getByRole('button', { name: 'Set password' }).click();
     await expect(adminPage.getByText('Your password is set.')).toBeVisible();
     await login(adminPage, s.adminEmail, s.adminPassword);
+    await acceptTermsIfShown(adminPage);
 
     await adminPage.goto('/dashboard/types');
     await adminPage.getByRole('button', { name: 'New type' }).click();
@@ -132,11 +134,9 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
     await adminPage.getByLabel('External ID (optional)').fill(s.holderExt);
     await adminPage.getByLabel('Email (optional)').fill(s.holderEmail);
     await adminPage.getByRole('button', { name: 'Save' }).click();
-    const row = adminPage.getByRole('row', { name: new RegExp(s.holderExt) });
-    await expect(row).toBeVisible();
-    await row.getByRole('button', { name: 'Edit' }).click();
-    await adminPage.locator('#photo').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png(120) });
-    await expect(adminPage.getByText(`Photo saved for ${s.holderName}.`)).toBeVisible();
+    await addHolderPhoto(adminPage, { name: s.holderName, ext: s.holderExt }, { name: 'photo.png', mimeType: 'image/png', buffer: png(120) });
+    // The photo is not public by default: show it on the scan page, or /v/:token/photo would answer 404 before the erasure too.
+    await brand(adminPage, { publicFields: ['Photo'] });
 
     await adminPage.goto('/dashboard/credentials/new');
     await adminPage.locator('#holder').selectOption({ label: `${s.holderName} (${s.holderExt})` });
@@ -225,7 +225,7 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
     await adminPage.goto(s.profileUrl);
     await adminPage.getByRole('button', { name: 'Erase holder', exact: true }).click();
     const dialog = adminPage.getByRole('dialog', { name: 'Erase this holder?' });
-    await dialog.getByRole('radio', { name: 'The holder asked for it' }).check();
+    await dialog.getByText('The holder asked for it', { exact: true }).click(); // the label, relative to the dialog
     await dialog.getByLabel('Your password').fill('definitely-the-wrong-password');
     await dialog.getByLabel(/Type the holder's full name to confirm/).fill(s.holderName);
     await dialog.getByRole('button', { name: 'Erase holder permanently' }).click();
@@ -235,7 +235,7 @@ test.describe.serial('iGARO holder erasure (ADR 0069)', () => {
 
     await adminPage.goto(s.profileUrl);
     await adminPage.getByRole('button', { name: 'Erase holder', exact: true }).click();
-    await dialog.getByRole('radio', { name: 'The holder asked for it' }).check();
+    await dialog.getByText('The holder asked for it', { exact: true }).click();
     await dialog.getByLabel('Your password').fill(s.adminPassword);
     await dialog.getByLabel(/Type the holder's full name to confirm/).fill(`  ${s.holderName.toUpperCase()}  `);
     await dialog.getByRole('button', { name: 'Erase holder permanently' }).click();
