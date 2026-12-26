@@ -71,7 +71,8 @@ One file per institution listing every credential it ever issued (drafts excepte
 - its final status: ACTIVE, SUSPENDED, REVOKED or SUPERSEDED, and since when;
 - its expiry date, if any (EXPIRED is worked out by the verify tool from this date);
 - for a replaced credential, the number of its replacement;
-- whether the holder's details were erased at the institution's request;
+- whether the holder's details were erased at the institution's request (as of the list date: an erasure after it is not in
+  the list, see section 4, "Erased holders");
 - its data hash: a fingerprint of the signed credential that cannot be traced back to a person without the credential file.
 
 It also contains the institution's name, its public keys, and the fingerprint of the last entry in its audit log, which ties
@@ -232,6 +233,24 @@ or practice status list, a key mismatch or a key marked compromised),
 `--trust-platform-key-only`), 4 not found in the list, 5 erased (only without a status list), 6 revoked, 7 suspended,
 8 superseded. The tool makes no calls to iGARO. It does not check Bitcoin itself; run `ots verify` for that.
 
+### Erased holders: what an offline check can and cannot say
+A holder can ask the institution to erase their data, also after the institution has left iGARO (ADR 0069, ADR 0089). Erasing
+removes the holder's details, keeps the signature and the data hash, and revokes the holder's active credentials. The final
+status list never changes, so it shows the situation **on its date** only:
+
+| What you check | Erased before the list was made | Erased after the list was made |
+|---|---|---|
+| The holder's own original `credential.json`, with the list | 6 revoked (or 8 superseded) | **0 valid, "as of" the list date.** The list was made while the credential was active and cannot know about the later erasure |
+| An erased `credential.json` (details removed), with the list | 6 revoked (or 8 superseded) | **1 verification failed** (`TOMBSTONE_INCONSISTENT`: an erased file the list still shows as active). Do not accept it |
+| An erased `credential.json`, without a list | 5 erased | 5 erased |
+
+So an offline check **can** say: the institution really signed this credential, and its status on the list date. It **cannot**
+say whether the holder's data was erased after that date. While iGARO still runs, the live page `/v/<token>` shows the current
+status: REVOKED, "Holder data erased at the institution's request.", and a notice that the final list is older and may still show
+the credential as active. After iGARO has shut down only the list remains. The institution's export records which erasures came
+after its list (`afterExit` in the audit log). iGARO accepts this limit on purpose: refusing erasure after exit would take away
+a holder's right to have their data erased, and a second "final" list is never made.
+
 ## 5. Suggested contract wording (DRAFT, for lawyer review)
 
 > **[LAWYER REVIEW REQUIRED]** The clauses below are a starting point written by the engineering team. They are not legal
@@ -270,7 +289,10 @@ or practice status list, a key mismatch or a key marked compromised),
 > record of the destruction.
 >
 > [Y.3] The Institution decides whether holder data is to be erased after the exit date. The Institution acknowledges that
-> erasing a holder's data revokes that holder's active credentials, which will then no longer verify as valid.
+> erasing a holder's data revokes that holder's active credentials, which will then no longer verify as valid on iGARO. The
+> Institution further acknowledges that the final status list is not changed by an erasure after the exit date, so an offline
+> check against that list may still show such a credential as valid as of the list's date, and that it should therefore
+> notify [INNOSOM] of pending erasure requests before the exit date.
 >
 > [Y.4] The final status list and published public keys contain no personal data beyond credential numbers, statuses, dates and
 > data hashes, and [INNOSOM] may keep them public for the period stated in the Terms. [Confirm legal basis and DPIA entry.]

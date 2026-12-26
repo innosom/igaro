@@ -28,3 +28,7 @@ node tools/verify-cli/dist/bin.js credential.json \
 
 The tool makes no calls to iGARO. It does not check the timestamp itself: use the standard OpenTimestamps tool on the `.ots` file.
 Options and exit codes are in `docs/continuity.md` and on the `/developers` page.
+
+A final status list shows each credential's status on the list's date only. If a holder's data was erased after that date, the
+list is not changed: the holder's original credential file can still check as valid "as of" that date, and an erased credential
+file checks as failed. See `docs/continuity.md`, section 4, "Erased holders".
