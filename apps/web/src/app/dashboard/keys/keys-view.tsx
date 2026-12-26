@@ -5,6 +5,7 @@ import { api, describeError } from '@/lib/api';
 import { formatDate, validateReason } from '@/lib/dashboard';
 import type { SigningKey } from '@/lib/dash-types';
 import { Btn, Card, Loading, PageTitle, StatusChip, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
+import { useInstitutionLeft } from '@/components/institution-left';
 import { Alert, Field } from '@/components/ui';
 import { REASON_HINT } from '@/lib/erasure';
 import { EXPORT_NOTE_FOR_INSTITUTIONS } from '@/lib/export';
@@ -15,6 +16,7 @@ type Mode = { kind: 'rotate' } | { kind: 'compromise'; kid: string } | null;
 
 export function KeysView() {
   const { data, error, loading, reload } = useLoad(load);
+  const left = useInstitutionLeft();
   const [mode, setMode] = useState<Mode>(null);
   const [password, setPassword] = useState('');
   const [reason, setReason] = useState('');
@@ -74,7 +76,7 @@ export function KeysView() {
       </p>
       {notice && <Alert kind="success">{notice}</Alert>}
       <Loading error={error} loading={loading} />
-      {!mode && (
+      {!mode && !left && (
         <p className="mb-4">
           <Btn onClick={() => open({ kind: 'rotate' })}>Rotate key</Btn>
         </p>
@@ -139,7 +141,7 @@ export function KeysView() {
                   <td className={tdCls}>{formatDate(k.retiredAt)}</td>
                   <td className={`${tdCls} break-all font-mono text-xs`}>{k.publicKey}</td>
                   <td className={tdCls}>
-                    {k.status !== 'COMPROMISED' && (
+                    {!left && k.status !== 'COMPROMISED' && (
                       <Btn kind="danger" onClick={() => open({ kind: 'compromise', kid: k.kid })}>
                         Mark compromised
                       </Btn>

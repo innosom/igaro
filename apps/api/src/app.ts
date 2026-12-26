@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type RouteOptions } from 'fastify';
 import type { DestinationStream } from 'pino';
 import { AccountService } from './account.js';
 import { DEFAULT_RATE_LIMIT, type Config } from './config.js';
@@ -60,6 +60,8 @@ export interface BuildAppOptions {
       >
     >;
   db?: Db;
+  /** Called once for every route as it is registered (T-138 route inventory test). Never set in production. */
+  onRoute?: (route: RouteOptions) => void;
   /** Where invite/reset mail jobs go. Defaults to a no-op until the worker queue exists (T-011). */
   accountMail?: AccountMailQueue;
   /** Where card.render jobs go after issuance/reissue commit (ids only). Without it nothing is queued. */
@@ -134,6 +136,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
     routerOptions: { maxParamLength: 1024 }, // so over-long verification tokens reach the handler as a normal NOT_FOUND
   });
   app.decorate('db', opts.db);
+  if (opts.onRoute) app.addHook('onRoute', opts.onRoute); // before any route is registered, so every child scope inherits it
 
   app.setErrorHandler((err: FastifyError | AppError, req, reply) => {
     if (err instanceof RateLimitedError) {

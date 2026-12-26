@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { api, describeError } from '@/lib/api';
 import { showGettingStarted, type OverviewData } from '@/lib/overview';
 import { Loading, useLoad } from '@/components/dash';
+import { useInstitutionLeft } from '@/components/institution-left';
 import { Alert } from '@/components/ui';
 import {
   AttentionCard,
@@ -18,6 +19,7 @@ const load = () => api.get<OverviewData>('/overview');
 
 export function Overview() {
   const { data, error, loading, reload } = useLoad(load);
+  const left = useInstitutionLeft();
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hideError, setHideError] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export function Overview() {
               <RecentCard recent={data.recent} />
             </div>
             <div className="min-w-0">
-              {!hidden && showGettingStarted(data.gettingStarted) && (
+              {!left && !hidden && showGettingStarted(data.gettingStarted) && (
                 <>
                   {hideError && <Alert kind="error">{hideError}</Alert>}
                   <GettingStartedCard flags={data.gettingStarted} onHide={hide} busy={busy} />

@@ -7,6 +7,7 @@ import type { CredentialType } from '@/lib/dash-types';
 import { GROUP_PRIVACY_NOTE, holderErrorText } from '@/lib/holders';
 import { useGroups } from '@/components/holders/use-groups';
 import { Btn, Card, Loading, PageTitle, Select, tableCls, tdCls, thCls, useLoad } from '@/components/dash';
+import { WriteOnly, useInstitutionLeft } from '@/components/institution-left';
 import { Alert, Field } from '@/components/ui';
 import { TypeCards } from './type-cards';
 
@@ -15,6 +16,7 @@ const emptyAttr = (): AttributeDef => ({ key: '', label: '', type: 'string', req
 export function TypesView() {
   const load = useCallback(() => api.get<{ items: CredentialType[] }>('/credential-types'), []);
   const { data, error, loading, reload } = useLoad(load);
+  const left = useInstitutionLeft();
   const [creating, setCreating] = useState(false);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -80,17 +82,19 @@ export function TypesView() {
   return (
     <>
       <PageTitle>Credential types</PageTitle>
-      <p className="mb-3">
-        <Btn
-          kind="primary"
-          onClick={() => {
-            setCreating(true);
-            setFormError(null);
-          }}
-        >
-          New type
-        </Btn>
-      </p>
+      <WriteOnly>
+        <p className="mb-3">
+          <Btn
+            kind="primary"
+            onClick={() => {
+              setCreating(true);
+              setFormError(null);
+            }}
+          >
+            New type
+          </Btn>
+        </p>
+      </WriteOnly>
       {!creating && formError && <Alert kind="error">{formError}</Alert>}
       {creating && (
         <Card title="New credential type">
@@ -181,6 +185,7 @@ export function TypesView() {
                     <select
                       id={`dg-${t.id}`}
                       value={t.defaultGroupId ?? ''}
+                      disabled={left}
                       onChange={(e) => void changeDefault(t, e.target.value)}
                       className="w-full min-w-32 rounded-md border border-line-strong bg-panel px-2 py-1 text-sm text-ink"
                     >
@@ -193,7 +198,7 @@ export function TypesView() {
                   </td>
                   <td className={tdCls}>{t.credentialCount}</td>
                   <td className={tdCls}>
-                    {t.credentialCount === 0 && <Btn onClick={() => void remove(t)}>Delete</Btn>}
+                    {!left && t.credentialCount === 0 && <Btn onClick={() => void remove(t)}>Delete</Btn>}
                   </td>
                 </tr>
               ))}

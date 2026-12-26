@@ -41,6 +41,7 @@ import { HolderForm } from '@/components/holders/holder-form';
 import { ManageGroupsDialog } from '@/components/holders/manage-groups';
 import { useGroups } from '@/components/holders/use-groups';
 import { Icon } from '@/components/icons';
+import { WriteOnly, useInstitutionLeft } from '@/components/institution-left';
 
 interface HolderList {
   items: Holder[];
@@ -53,6 +54,7 @@ interface HolderList {
 type Dialogs = null | 'groups' | 'issue' | 'move' | 'links';
 
 export function HoldersView() {
+  const left = useInstitutionLeft();
   const [filters, setFilters] = useState<HolderFilters>(DEFAULT_FILTERS);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -135,17 +137,19 @@ export function HoldersView() {
     <>
       <PageTitle>Holders</PageTitle>
       <div className="mb-4 flex flex-wrap gap-2">
-        <Btn
-          kind="primary"
-          onClick={() => {
-            setEditing('new');
-            setNotice(null);
-          }}
-        >
-          <Icon name="holders" size={16} className="mr-1.5" />
-          New holder
-        </Btn>
-        <Btn onClick={() => setDialog('groups')}>Manage groups</Btn>
+        <WriteOnly>
+          <Btn
+            kind="primary"
+            onClick={() => {
+              setEditing('new');
+              setNotice(null);
+            }}
+          >
+            <Icon name="holders" size={16} className="mr-1.5" />
+            New holder
+          </Btn>
+          <Btn onClick={() => setDialog('groups')}>Manage groups</Btn>
+        </WriteOnly>
         <button type="button" disabled={busy} onClick={() => void exportCsv()} className={`${btnBase} ${btnKind.secondary}`}>
           <Icon name="download" size={16} className="mr-1.5" />
           Export CSV
@@ -293,7 +297,7 @@ export function HoldersView() {
                     inputRef={selectAllRef}
                     label="Select all holders on this page"
                     checked={ps === 'all'}
-                    disabled={items.length === 0}
+                    disabled={left || items.length === 0}
                     onChange={() => setSelected((s) => togglePage(s, pageIds))}
                   />
                 </th>
@@ -311,7 +315,7 @@ export function HoldersView() {
                   <td className={rtCell}>
                     <TapCheckbox
                       label={`Select ${holderLabel(h)}`}
-                      disabled={Boolean(h.erasedAt)}
+                      disabled={left || Boolean(h.erasedAt)}
                       checked={selected.has(h.id)}
                       onChange={() => setSelected((s) => toggleOne(s, h.id))}
                     />
@@ -365,7 +369,7 @@ export function HoldersView() {
       )}
 
       <BulkBar
-        count={selected.size}
+        count={left ? 0 : selected.size}
         archivedView={filters.archived}
         onIssue={() => setDialog('issue')}
         onMove={() => setDialog('move')}

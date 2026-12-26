@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, describeError, type AuthMe } from '@/lib/api';
+import { LEFT_NOTICE, institutionHasLeft, isChangePage } from '@/lib/left';
 import { areaAllowed } from '@/lib/platform';
 import { needsTerms } from '@/lib/terms';
 import {
@@ -20,6 +21,7 @@ import {
 } from '@/lib/shell';
 import { ICON_SIZE, Icon, IconButton } from './icons';
 import { AcceptTerms } from './accept-terms';
+import { ChangePageGate, InstitutionLeftProvider } from './institution-left';
 import { LegalLinks } from './legal-links';
 import { ThemeSwitch } from './theme';
 import { TopSearch } from './top-search';
@@ -104,6 +106,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const isPlatform = me.user.role === 'PLATFORM_ADMIN';
   const groups = navFor(me.user.role);
   const all = [...groups.main, ...groups.settings];
+  // One shared check: an institution that has left sees no menu entry for a page that only changes data.
+  const left = !isPlatform && institutionHasLeft(me);
+  const visible = (n: NavItem) => !(left && isChangePage(n.href));
   const allowed = areaAllowed(me.user.role, path);
   const chip = isPlatform ? 'Platform admin' : (me.institution?.name ?? '');
 
@@ -183,12 +188,12 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             <BrandLogo variant="stacked" className="h-20 w-auto" />
           </div>
           <nav aria-label="Dashboard" className="flex-1">
-            <ul className="space-y-1">{groups.main.map(link)}</ul>
-            {groups.settings.length > 0 && (
+            <ul className="space-y-1">{groups.main.filter(visible).map(link)}</ul>
+            {groups.settings.filter(visible).length > 0 && (
               <>
                 <hr className="my-3 border-line" />
                 <ul aria-label="Settings" className="space-y-1">
-                  {groups.settings.map(link)}
+                  {groups.settings.filter(visible).map(link)}
                 </ul>
               </>
             )}
@@ -209,14 +214,16 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             visually hidden file inputs in the branding studio). Without it they were placed relative to the outer
             frame, which then grew taller than the window and left an empty band below the status bar. */}
         <main className="relative min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
-          {!isPlatform && me.institution?.left === true && (
-            <Alert kind="info">Your institution has left iGARO. Your data is read-only.</Alert>
-          )}
+          {left && !isChangePage(path) && <Alert kind="info">{LEFT_NOTICE}</Alert>}
           {!isPlatform && me.institution?.status === 'SUSPENDED' && (
             <Alert kind="error">This institution is suspended. Issuing is disabled.</Alert>
           )}
           {allowed ? (
-            children
+            <InstitutionLeftProvider left={left}>
+              <ChangePageGate left={left} path={path}>
+                {children}
+              </ChangePageGate>
+            </InstitutionLeftProvider>
           ) : (
             <Alert kind="info">
               {isPlatform ? 'This screen is for institution admins. ' : 'This screen is for platform admins. '}

@@ -3,6 +3,7 @@ import { formatDate } from '@/lib/dashboard';
 import { tapButtonFull } from '@/lib/phone';
 import { linkable } from '@/lib/holders';
 import { StatusChip } from '@/components/dash';
+import { useInstitutionLeft } from '@/components/institution-left';
 import { btnBase, btnKind, linkClass } from '@/components/ui';
 
 export interface CredentialRow {
@@ -21,6 +22,7 @@ export function CredentialCards(props: {
   archived: boolean;
   onSendLink: (c: { id: string; number: string }) => void;
 }) {
+  const left = useInstitutionLeft();
   return (
     <ul aria-label="Credentials" className="space-y-3 sm:hidden">
       {props.credentials.map((c) => (
@@ -39,7 +41,7 @@ export function CredentialCards(props: {
             <dt className="text-xs text-muted">Expires</dt>
             <dd className="text-ink">{formatDate(c.expiresAt)}</dd>
           </dl>
-          {linkable(c.storedStatus) && !props.archived && (
+          {!left && linkable(c.storedStatus) && !props.archived && (
             <button
               type="button"
               onClick={() => props.onSendLink({ id: c.id, number: c.credentialNumber })}

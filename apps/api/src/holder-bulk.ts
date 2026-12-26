@@ -24,7 +24,7 @@ import { setHolderGroup, tenantScope } from './holder-groups.js';
 import type { HolderLimiters } from './holder-limits.js';
 import { prepareHolderLink, rotateHolderLink, type PreparedLink } from './holder-link.js';
 import { internalAuthenticator } from './import-internal.js';
-import { assertInstitutionActive } from './institution-guard.js';
+import { assertInstitutionActive, finalSnapshotOf, lockExitShared } from './institution-guard.js';
 import type { CardRenderQueue, HolderBulkQueue } from './notifications.js';
 
 export const BULK_MAX_HOLDERS = 1000;
@@ -581,6 +581,9 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
     if (item.status !== 'PENDING') {
       const stored: ItemResult = { status: item.status, reasonCode: item.reason_code, credentialId: item.credential_id, linksSent: item.links_sent, replayed: true };
       if (!item.delivery_pending || (job.status !== 'RUNNING' && job.status !== 'PENDING')) return { out: stored, outbox: NO_OUTBOX() };
+      // T-138: re-queueing a card or email rotates the holder link (a write), so it is not done after the exit.
+      await lockExitShared(c);
+      if (await finalSnapshotOf(c)) return { out: stored, outbox: NO_OUTBOX() };
       const outbox = await rebuildOutbox(c, ctx, job, item.credential_id, holderId);
       if (outbox.cards.length + outbox.emails.length === 0) {
         await c.query(`UPDATE bulk_job_items SET delivery_pending = false WHERE job_id = $1 AND holder_id = $2 AND institution_id = app_institution_id()`, [jobId, holderId]);
@@ -592,6 +595,12 @@ export function registerInternalHolderBulk(app: FastifyInstance, o: InternalBulk
     const inst = await c.query<{ status: string }>(`SELECT status FROM institutions WHERE id = app_institution_id()`);
     if (inst.rows[0]?.status !== 'ACTIVE') {
       return record(c, jobId, holderId, { status: 'FAILED', reasonCode: 'INSTITUTION_SUSPENDED', credentialId: null, linksSent: 0 });
+    }
+    // T-138 (ADR 0080 D6, ADR 0088): a job queued before the exit must not change data after it. Shared exit lock first (held to
+    // commit), then the FINAL row. All that is written for a left institution is this item's own FAILED result.
+    await lockExitShared(c);
+    if (await finalSnapshotOf(c)) {
+      return record(c, jobId, holderId, { status: 'FAILED', reasonCode: 'INSTITUTION_LEFT', credentialId: null, linksSent: 0 });
     }
 
     if (job.kind === 'ISSUE') {

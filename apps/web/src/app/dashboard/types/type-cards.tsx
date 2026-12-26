@@ -1,5 +1,6 @@
 import type { CredentialType } from '@/lib/dash-types';
 import { tapButtonFull, tapSelect } from '@/lib/phone';
+import { useInstitutionLeft } from '@/components/institution-left';
 import { btnBase, btnKind } from '@/components/ui';
 
 /** Below 640 px credential types are cards, not a table (T-089). The table shows from 640 px up. */
@@ -9,6 +10,7 @@ export function TypeCards(props: {
   onDefaultGroup: (t: CredentialType, groupId: string) => void;
   onDelete: (t: CredentialType) => void;
 }) {
+  const left = useInstitutionLeft();
   return (
     <ul aria-label="Credential types" className="space-y-3 sm:hidden">
       {props.items.map((t) => (
@@ -32,6 +34,7 @@ export function TypeCards(props: {
           <select
             id={`dgc-${t.id}`}
             value={t.defaultGroupId ?? ''}
+            disabled={left}
             onChange={(e) => props.onDefaultGroup(t, e.target.value)}
             className={`mt-1 block w-full rounded-md border border-line-strong bg-panel px-3 py-2 text-base text-ink ${tapSelect}`}
           >
@@ -41,7 +44,7 @@ export function TypeCards(props: {
               </option>
             ))}
           </select>
-          {t.credentialCount === 0 && (
+          {!left && t.credentialCount === 0 && (
             <button type="button" onClick={() => props.onDelete(t)} className={`${btnBase} ${btnKind.secondary} mt-3 ${tapButtonFull}`}>
               Delete
             </button>
