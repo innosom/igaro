@@ -11,8 +11,14 @@ Decisions:
 
 1. **One per-institution advisory exit lock**, key `hashtextextended('igaro.exit:' || institution_id, 0)`. No new grants (advisory locks need none).
 2. **Writers take it SHARED** inside their own write transaction and hold it to commit: `assertInstitutionNotLeft` (issuance, lifecycle, key
-   changes, and the central route check), `applyStatusChange` (also reached by holder erasure) and the erasure tombstone step. Lock order: after
-   the credential-number advisory lock and row locks, so there is no cycle (the worker holds only this lock).
+   changes, and the central route check), `applyStatusChange` (also reached by holder erasure) and the erasure tombstone step. **Lock order
+   (corrected in T-140): the exit lock is taken FIRST in the transaction, then the row locks (`institutions ... FOR UPDATE`), the
+   credential-number lock and the audit-chain lock.** The first wording ("after the row locks, so there is no cycle") was wrong. The FINAL
+   insert holds the exit lock EXCLUSIVE and its foreign-key check (`continuity_snapshots` -> `institutions`) then needs `FOR KEY SHARE` on the
+   institution row, which conflicts with `FOR UPDATE`. A writer that held `FOR UPDATE` and then asked for the exit lock waited for the insert,
+   while the insert waited for the row: a deadlock (40P01). Fixed in `setStatus`, `rename` (Platform Admin) and key rotate / mark compromised
+   (`SigningKeyService.lockInstitution` now takes the exit lock before the row lock); `institution-profile` and the branding theme already
+   did so (`assertInstitutionActive` first). Test: `final-list-race-platform.test.ts` (fails with the old order).
 3. **The FINAL insert takes it EXCLUSIVE**, re-reads exactly what the list was built from (institution, keys, credentials view, audit head) and
    inserts only when a fingerprint of that data equals the fingerprint of the read the list was built from. Nothing slow runs while it is held:
    signing, calendar calls and uploads happen before.
@@ -20,9 +26,20 @@ Decisions:
    the fixed code `FINAL_CHANGED` (reported by `--wait` with a non-zero exit). A failed attempt writes no row, so the institution stays unfrozen.
 5. DRILL snapshots take no lock. List format, canonical bytes, golden tests, one-FINAL rule and erasure-after-exit are unchanged.
 
-Residual (Low): Platform Admin changes to the institution status and the holder-bulk/import internal writers that do not pass through
-`assertInstitutionNotLeft` do not take the shared lock; a change by them that commits before the exclusive re-read is still caught by the
-fingerprint, only one still in flight at that instant is not. Follow-up: route them through the same helper.
+Platform Admin and bulk/import: these now take the shared lock too (`setStatus` and `rename` for the institution being changed, the holder-bulk
+paths through `lockExitShared`), in the order above. No residual remains for them in the lock itself.
+
+Platform Admin changes after exit are accepted by design (Low): `setStatus` and `rename` are not refused for an institution that has left
+(behaviour unchanged). The FINAL list holds the institution status and name as of its time, so after exit the live status or name can differ
+from the list. Credential statuses and keys cannot drift (those writes are refused).
+
+## Holder erasure after exit
+
+Erasure stays allowed after exit (ADR 0080 D6). It revokes the holder's ACTIVE credentials and writes the erasure tombstone, so the frozen list
+can then say ACTIVE where live `/verify` says REVOKED and erased (the list's `erased` flag was taken before). The race tests show this
+(`erasedAfterExit`). **Accepted residual; owner decision pending**, tracked as T-140 (owner: igaro-architect): decide and document it
+(threat-model row 28, verifier docs, `/verify` wording, and whether to restrict erasure after exit to holders without ACTIVE credentials)
+before the first real exit.
 
 Tests: `continuity-snapshot.integration.test.ts` (data changing during every round gives `FINAL_CHANGED`, no row, no stray files). Written but
 not run in the run that made this change (dependencies could not be installed unattended); CI must confirm.

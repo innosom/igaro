@@ -15,6 +15,7 @@ import { isUuid, type Db, type PlatformSession } from './db.js';
 import { appendAudit } from './audit.js';
 import { AppError, NotFoundError, RateLimitedError } from './errors.js';
 import { PgRateLimiter } from './rate-limit.js';
+import { lockExitShared } from './institution-guard.js';
 import { enqueueRerenderAfterCommit } from './branding-common.js';
 import type { CardRerenderQueue } from './notifications.js';
 
@@ -446,6 +447,11 @@ export class InstitutionService {
   ): Promise<{ institution: InstitutionView; previous: InstitutionStatus }> {
     if (!isUuid(id)) throw new NotFoundError();
     return this.db.withTenant(scope, async (c) => {
+      // T-139/T-140 (ADR 0088 decision 2): the FINAL status list contains the institution status. Shared exit lock for THIS
+      // institution (a platform session has none of its own) FIRST, held to commit, BEFORE the row lock: the worker's FINAL insert
+      // holds the exit lock exclusive and its FK check needs FOR KEY SHARE on this row, which FOR UPDATE would block (deadlock).
+      // Not refused after exit (behaviour unchanged).
+      await lockExitShared(c, id);
       const cur = await c.query<{ status: InstitutionStatus }>(
         `SELECT status FROM institutions WHERE id = $1 FOR UPDATE`,
         [id],
@@ -485,6 +491,7 @@ export class InstitutionService {
   ): Promise<{ institution: InstitutionView; previousName: string; changed: boolean }> {
     if (!isUuid(id)) throw new NotFoundError();
     return this.db.withTenant(scope, async (c) => {
+      await lockExitShared(c, id); // T-139/T-140 (ADR 0088): the name is in the FINAL list; exit lock BEFORE the row lock, see setStatus
       const cur = await c.query<{ name: string }>(`SELECT name FROM institutions WHERE id = $1 FOR UPDATE`, [id]);
       const previousName = cur.rows[0]?.name;
       if (previousName === undefined) throw new NotFoundError();

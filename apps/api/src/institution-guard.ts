@@ -27,10 +27,24 @@ export const institutionLeft = (): AppError => new AppError(409, 'INSTITUTION_LE
  * T-137 (ADR 0088): the per-institution exit lock, taken SHARED by every write the FINAL status list contains and held to
  * commit. The worker takes the same lock EXCLUSIVE just before it inserts the FINAL row, so a write that is past this point
  * finishes first (and the list is re-checked against it), and one that starts later waits and then sees the FINAL row.
- * Key text must match apps/worker/src/continuity-snapshot.ts. Lock order: taken after the credential-number and row locks.
+ * Key text must match apps/worker/src/continuity-snapshot.ts.
+ * LOCK ORDER (ADR 0088 decision 2, T-140): the shared exit lock is taken FIRST in the transaction, BEFORE any row lock on
+ * `institutions` (FOR UPDATE) and before the credential-number and audit-chain locks. Reason: the worker's FINAL insert holds the
+ * exit lock EXCLUSIVE, and the foreign-key check of continuity_snapshots -> institutions then needs FOR KEY SHARE on the
+ * institution row, which conflicts with FOR UPDATE. A writer that held FOR UPDATE and then asked for the exit lock would deadlock.
+ *
+ * T-139: a Platform Admin session has no `app_institution_id()`, so a platform write passes the institution it changes
+ * explicitly. The explicit id is normalised to the canonical lower-case uuid text (as `uuid::text` gives), so the key is the
+ * same whatever case the id arrived in. Without an id the tenant's own id is used (tenant sessions).
  */
-export async function lockExitShared(c: PoolClient): Promise<void> {
-  await c.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended('igaro.exit:' || app_institution_id()::text, 0))`);
+export const exitLockKey = (institutionId: string): string => `igaro.exit:${institutionId.toLowerCase()}`;
+
+export async function lockExitShared(c: PoolClient, institutionId?: string): Promise<void> {
+  if (institutionId === undefined) {
+    await c.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended('igaro.exit:' || app_institution_id()::text, 0))`);
+  } else {
+    await c.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`, [exitLockKey(institutionId)]);
+  }
 }
 
 /** Refuse a write for an institution that has left. Takes the shared exit lock first and keeps it to commit. */
