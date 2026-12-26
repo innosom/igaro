@@ -87,3 +87,26 @@ later makes the hash permanently unlinkable to the person, which supports data-d
 - E24. Given an admin of institution B, when erasing a holder of institution A (or an unknown or malformed id), then the
   same 404 `NOT_FOUND` and nothing changed in A.
 - E25. Given the logs of an E2E erasure run, then no password, confirmName, holder name, email, salt or token occurs.
+
+## Erasure after the institution has left (T-141, ADR 0089)
+Traces to white paper section 15 (revocation shown correctly, tenant isolation, verification integrity) and the continuity
+promise (ADR 0075).
+- E26. Given an institution with its FINAL list and a holder with an ACTIVE credential, when the admin erases the holder,
+  then 200, the credential is REVOKED and erased, the FINAL row, list files and SHA-256 are unchanged, and the
+  `holder.erased` and `credential.erased` audit entries carry `afterExit: true`. Given the same erasure before the FINAL
+  list, then `afterExit: false` and the list (taken afterwards) shows `erased: true` and REVOKED.
+- E27. Given an erasure whose transaction is held (row lock or paused) while a FINAL insert runs, then either the erasure
+  is in the list (`erased: true`) with `afterExit: false`, or it commits after the FINAL row with `afterExit: true`;
+  never `afterExit: false` with the list showing `erased: false`. The test fails if the FINAL check runs before
+  `lockExitShared`.
+- E28. Given E26, when `GET /verify/:token`, then `result: REVOKED`, `holder: null`, `erasedAt` set and
+  `institutionLeft.erasedAfterFreeze: true`; for a credential erased before the list and for a non-erased credential of
+  the left institution it is `false`; for an institution that has not left, `institutionLeft` stays `null`.
+- E29. Given E28, then the page shows the REVOKED banner, "Holder data erased at the institution's request." and the
+  ADR 0089 D3 erased-after notice (exact text), not the generic left notice; a left institution's other credentials show
+  the new generic notice, and the words "cannot change" no longer appear. At 375 px no sideways scroll.
+- E30. Given a left institution, when the admin opens the erase dialog, then it shows the ADR 0089 D5 warning (exact
+  text) with the list date and still allows the erasure; a normal institution's dialog does not show it. At 375 px.
+- E31. Given E26, when the holder's original credential.json is checked with the FINAL list and `--expect-sha256`, then
+  exit 0 "as of" the list date; the tombstone credential.json with the list gives exit 1 `TOMBSTONE_INCONSISTENT`; the
+  tombstone without a list gives exit 5 (documented residual, no CLI change).

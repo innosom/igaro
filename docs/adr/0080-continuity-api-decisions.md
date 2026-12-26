@@ -43,7 +43,8 @@ Builds ADR 0075 D2, D6, D12 and Q1 in `apps/api` and `apps/worker`, on the objec
    drift from the signed snapshot and `/v/:token` needs no storage read or snapshot parse (no latency or availability risk, no 512 MiB
    file on the hot path). Holder erasure (ADR 0069) is deliberately still allowed: it can only revoke, i.e. make a status worse, which
    is the safe direction (the CLI's "later COMPROMISED wins" rule, ADR 0075 D10 step 3). Platform Admin institution suspension is not
-   blocked.
+   blocked. (Rationale amended by ADR 0089: erasure stays allowed because the holder's right to erasure survives the exit; the frozen
+   final list then keeps the earlier status, which is an accepted, documented residual, and live `/verify` says so.)
 7. **keys_destroyed as an operator CLI, not a route (D12, ADR 0078 M2).** `apps/api/dist/keys-destroyed-cli.js` (library
    `keys-destroyed.ts`) runs as the API's own login (igaro_app; RLS and append-only audit grants apply) and appends
    `institution.keys_destroyed {kids}` with `actorId: null` under the per-institution audit lock. It trusts nothing from the caller: it

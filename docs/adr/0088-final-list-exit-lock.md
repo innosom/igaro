@@ -37,9 +37,13 @@ from the list. Credential statuses and keys cannot drift (those writes are refus
 
 Erasure stays allowed after exit (ADR 0080 D6). It revokes the holder's ACTIVE credentials and writes the erasure tombstone, so the frozen list
 can then say ACTIVE where live `/verify` says REVOKED and erased (the list's `erased` flag was taken before). The race tests show this
-(`erasedAfterExit`). **Accepted residual; owner decision pending**, tracked as T-140 (owner: igaro-architect): decide and document it
-(threat-model row 28, verifier docs, `/verify` wording, and whether to restrict erasure after exit to holders without ACTIVE credentials)
-before the first real exit.
+(`erasedAfterExit`). **Decided in ADR 0089 (T-140): accepted residual, Low.** Erasure stays allowed after exit with no restriction on
+holders with ACTIVE credentials (the right to erasure survives exit). Live `/verify` shows the live REVOKED (or SUPERSEDED) result and,
+through `institutionLeft.erasedAfterFreeze`, says that the final list is older and may still show the credential as active; the
+`holder.erased` and `credential.erased` audit entries record `afterExit`, read under the shared exit lock; the erase dialog warns the
+admin; the verify CLI is unchanged (original file + list: exit 0 "as of"; tombstone + list: exit 1 `TOMBSTONE_INCONSISTENT`). Code in
+T-141, which also moves the erasure's `lockExitShared` to the start of its transaction (decision 2 order; today it comes after the
+credential and holder row locks, which does not deadlock but differs from the documented order).
 
 Tests: `continuity-snapshot.integration.test.ts` (data changing during every round gives `FINAL_CHANGED`, no row, no stray files). Written but
 not run in the run that made this change (dependencies could not be installed unattended); CI must confirm.
