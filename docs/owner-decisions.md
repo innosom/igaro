@@ -22,3 +22,10 @@ contradicts one needs the owner's explicit approval.
    live server, the platform keys file and each final status snapshot are also published as static files in the public
    repository (for example under `continuity/`) and archived, so they stay reachable at near-zero cost if the servers
    stop. Q4 (contract wording) is open: it needs the owner's lawyer.
+
+## 2026-12-26: holder data after an institution has left
+
+7. **Who deletes the remaining holder data (clause Y.5, open question in ADR 0089).** When an institution has left and has no
+   admin left, iGARO's Platform Admin deletes the remaining holder data, on a date set in the contract. The date itself and the
+   contract wording are not decided: they need the owner's lawyer. Until then nothing is deleted automatically and no
+   Platform Admin deletion is built (design first, T-142).
