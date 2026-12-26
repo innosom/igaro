@@ -16,8 +16,9 @@ All hashing, signing and verification logic comes from `packages/core` — never
 - `GET/POST /credentials`, `GET /credentials/:id`, `POST /credentials/:id/{suspend,reinstate,revoke,reissue}`,
   `POST /credentials/import`, `GET /credentials/:id/card.{pdf,png}`.
 - `GET /dashboard/stats`, `GET /audit-logs`, `GET /audit-logs/verify-chain`.
-- Public: `GET /verify/:verificationToken`, `GET /verify/:verificationToken/credential.json`, `GET /i/:slug/keys.json`,
-  `GET /holder/:holderToken`.
+- Public: `GET /verify/:verificationToken`, `GET /i/:slug/keys.json`.
+- Holder link: `GET /holder/:holderToken`, `GET /holder/:holderToken/credential.json`. Only the holder can download the
+  signed file; never add a public download under `/verify` (owner decision 8, ADR 0091).
 
 ## Rules
 - **Tenancy:** a request-scoped repository gets `institution_id` from the session only and runs every query inside a
