@@ -6,6 +6,7 @@ import { useCallback, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/dashboard';
 import { RelativeTime } from '@/components/relative-time';
+import { WriteOnly, useInstitutionLeft } from '@/components/institution-left';
 import type { HolderProfile } from '@/lib/dash-types';
 import {
   ARCHIVED_ISSUE_REASON,
@@ -29,6 +30,7 @@ import { EraseDangerZone, EraseHolderDialog, ErasedNotice } from '@/components/h
 import { eraseDoneText, holderLabel } from '@/lib/erasure';
 
 export function HolderProfileView() {
+  const left = useInstitutionLeft();
   const { id } = useParams<{ id: string }>();
   const load = useCallback(() => api.get<HolderProfile>(`/holders/${encodeURIComponent(id)}`), [id]);
   const { data: h, error, loading, reload } = useLoad(load);
@@ -121,6 +123,7 @@ export function HolderProfileView() {
                 <dd className="break-all text-ink">{h.email ?? 'None'}</dd>
               </dl>
             </div>
+            <WriteOnly>
             <div className="mt-4 flex flex-wrap gap-2">
               <Btn onClick={() => setEditing(true)}>Edit</Btn>
               {h.archivedAt ? (
@@ -149,6 +152,7 @@ export function HolderProfileView() {
                 </span>
               )}
             </div>
+            </WriteOnly>
           </Card>
           )}
 
@@ -203,7 +207,7 @@ export function HolderProfileView() {
                         <td className={tdCls}>{formatDate(c.issuedAt)}</td>
                         <td className={tdCls}>{formatDate(c.expiresAt)}</td>
                         <td className={tdCls}>
-                          {linkable(c.storedStatus) && !h.archivedAt && !erased && (
+                          {!left && linkable(c.storedStatus) && !h.archivedAt && !erased && (
                             <Btn onClick={() => setLinkFor({ id: c.id, number: c.credentialNumber })}>Send a new link</Btn>
                           )}
                         </td>

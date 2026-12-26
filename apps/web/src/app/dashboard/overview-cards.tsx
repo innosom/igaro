@@ -14,6 +14,8 @@ import {
 import { STATUS_MARKS } from '@/lib/status-marks';
 import { Card, EmptyState, StatusChip, TotalChip } from '@/components/dash';
 import { Icon } from '@/components/icons';
+import { WriteOnly, useInstitutionLeft } from '@/components/institution-left';
+import { isChangePage } from '@/lib/left';
 import { StatusBadge } from '@/components/status-mark';
 import { btnBase, btnKind, linkClass } from '@/components/ui';
 
@@ -22,22 +24,24 @@ const secondary = `${btnBase} ${btnKind.secondary}`;
 export function QuickActions() {
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick actions">
-      <Link href="/dashboard/credentials/new" className={`${btnBase} ${btnKind.primary} gap-1.5`}>
-        <Icon name="issue" size={16} />
-        Issue
-      </Link>
-      <Link href="/dashboard/import" className={`${secondary} gap-1.5`}>
-        <Icon name="import" size={16} />
-        Import
-      </Link>
-      <Link href="/dashboard/holders" className={`${secondary} gap-1.5`}>
-        <Icon name="holders" size={16} />
-        Add holder
-      </Link>
-      <Link href="/dashboard/branding" className={`${secondary} gap-1.5`}>
-        <Icon name="branding" size={16} />
-        Branding
-      </Link>
+      <WriteOnly>
+        <Link href="/dashboard/credentials/new" className={`${btnBase} ${btnKind.primary} gap-1.5`}>
+          <Icon name="issue" size={16} />
+          Issue
+        </Link>
+        <Link href="/dashboard/import" className={`${secondary} gap-1.5`}>
+          <Icon name="import" size={16} />
+          Import
+        </Link>
+        <Link href="/dashboard/holders" className={`${secondary} gap-1.5`}>
+          <Icon name="holders" size={16} />
+          Add holder
+        </Link>
+        <Link href="/dashboard/branding" className={`${secondary} gap-1.5`}>
+          <Icon name="branding" size={16} />
+          Branding
+        </Link>
+      </WriteOnly>
     </div>
   );
 }
@@ -71,6 +75,7 @@ export function StatusTiles({ counts }: { counts: OverviewData['counts'] }) {
 
 export function AttentionCard({ attention }: { attention: OverviewData['attention'] }) {
   const lines = attentionLines(attention);
+  const left = useInstitutionLeft();
   return (
     <Card title="Needs your attention">
       {lines.length === 0 ? (
@@ -83,9 +88,11 @@ export function AttentionCard({ attention }: { attention: OverviewData['attentio
           {lines.map((l) => (
             <li key={l.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0">
               <span>{l.text}</span>
-              <Link className={linkClass} href={l.href}>
-                {l.linkLabel}
-              </Link>
+              {!(left && isChangePage(l.href.split('?')[0])) && (
+                <Link className={linkClass} href={l.href}>
+                  {l.linkLabel}
+                </Link>
+              )}
             </li>
           ))}
         </ul>

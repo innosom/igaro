@@ -14,6 +14,7 @@ import {
 import type { CredentialDetail, CredentialType } from '@/lib/dash-types';
 import { Btn, Card, Loading, PageTitle, StatusChip, useLoad } from '@/components/dash';
 import { RelativeTime } from '@/components/relative-time';
+import { useInstitutionLeft } from '@/components/institution-left';
 import { AttributeFields } from '@/components/attribute-fields';
 import { Alert, Field, linkClass } from '@/components/ui';
 import { REASON_HINT, holderLabel } from '@/lib/erasure';
@@ -21,6 +22,7 @@ import { REASON_HINT, holderLabel } from '@/lib/erasure';
 type Action = 'suspend' | 'reinstate' | 'revoke' | 'reissue' | null;
 
 export function CredentialDetailView() {
+  const left = useInstitutionLeft();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const load = useCallback(() => api.get<CredentialDetail>(`/credentials/${encodeURIComponent(id)}`), [id]);
@@ -95,10 +97,12 @@ export function CredentialDetailView() {
   const stored = c?.storedStatus;
   // An erased credential is frozen (ADR 0069): the API answers 409 to every action, so none is offered.
   const erased = Boolean(c && (c.erasedAt || c.holder.erased));
-  const canSuspend = !erased && stored === 'ACTIVE';
-  const canReinstate = !erased && stored === 'SUSPENDED';
-  const canRevoke = !erased && stored === 'ACTIVE';
-  const canReissue = !erased && (stored === 'ACTIVE' || stored === 'REVOKED');
+  // An institution that has left (T-138) can read this page but change nothing.
+  const frozen = erased || left;
+  const canSuspend = !frozen && stored === 'ACTIVE';
+  const canReinstate = !frozen && stored === 'SUSPENDED';
+  const canRevoke = !frozen && stored === 'ACTIVE';
+  const canReissue = !frozen && (stored === 'ACTIVE' || stored === 'REVOKED');
 
   return (
     <>
