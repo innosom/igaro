@@ -68,6 +68,9 @@ custom domains, offline QR, AI/biometrics, advanced analytics, any token/NFT/DAO
 | `igaro-security-reviewer` | read-only review against the invariants above before anything is called done |
 
 ## Running on GitHub
+**Install and test with pnpm, never npm:** `pnpm install --frozen-lockfile`, then `pnpm -r --if-present lint`, `typecheck` and `test`.
+`npm ci` cannot work here (there is no `package-lock.json`) and is not allowed in build runs. Run the tests before opening a PR.
+
 The team runs unattended in GitHub Actions (`.github/workflows/igaro-build.yml`): each run does one task from
 `docs/plan.md` and opens a PR labelled `igaro-build`, and the reviewer agent reviews and merges it. Agents never push to `main`,
 never edit `.github/` (put CI changes in `docs/ci-proposals.md`), and never commit secrets.
