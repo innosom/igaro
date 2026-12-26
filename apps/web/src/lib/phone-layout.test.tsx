@@ -21,6 +21,10 @@ function findByType(node: ReactNode, type: string): ReactElement<Record<string, 
   return null;
 }
 
+// CredentialCards is called as a plain function below (to reach the button's onClick without a DOM), which cannot run React hooks.
+// The institution has not left in these tests, so the shared check answers false.
+vi.mock('@/components/institution-left', async (orig) => ({ ...(await orig<typeof import('@/components/institution-left')>()), useInstitutionLeft: () => false }));
+
 const creds: CredentialRow[] = [
   { id: 'c1', credentialNumber: 'STU-0001', type: { name: 'Student ID' }, status: 'ACTIVE', storedStatus: 'ACTIVE', issuedAt: '2026-01-02T00:00:00Z', expiresAt: '2027-01-02T00:00:00Z' },
   { id: 'c2', credentialNumber: 'STU-0002', type: { name: 'Library card' }, status: 'REVOKED', storedStatus: 'REVOKED', issuedAt: '2026-02-03T00:00:00Z', expiresAt: null },
