@@ -29,3 +29,8 @@ contradicts one needs the owner's explicit approval.
    admin left, iGARO's Platform Admin deletes the remaining holder data, on a date set in the contract. The date itself and the
    contract wording are not decided: they need the owner's lawyer. Until then nothing is deleted automatically and no
    Platform Admin deletion is built (design first, T-142).
+8. **Only the holder can download the signed credential file.** Scanning the QR code (or opening `/v/:token`) shows a verifier the
+   public result and only the public fields the institution chose. It never gives out the signed file (`credential.json`), which
+   holds the ID number, all attributes and the salt. The holder downloads it from their private link (`/h/:token`) and may give
+   it to a verifier who wants to check offline. This replaces ADR 0022 item 7 and the white paper lines that offer the file on the
+   verification page. Must be live before any pilot (T-143).
