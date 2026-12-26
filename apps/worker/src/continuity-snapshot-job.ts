@@ -40,7 +40,7 @@ export class InvalidContinuitySnapshotJobError extends Error {
 
 /** The snapshot cannot or must not be made (second final, no final-capable role, timestamping off). A retry cannot fix it. */
 export class ContinuitySnapshotRefusedError extends Error {
-  constructor(readonly code: 'FINAL_EXISTS' | 'NOT_FINAL_ROLE' | 'TIMESTAMPING_DISABLED' | 'NO_SUCH_INSTITUTION' | 'UNSUPPORTED') {
+  constructor(readonly code: 'FINAL_EXISTS' | 'NOT_FINAL_ROLE' | 'TIMESTAMPING_DISABLED' | 'NO_SUCH_INSTITUTION' | 'UNSUPPORTED' | 'FINAL_CHANGED') {
     super(`continuity snapshot refused: ${code}`);
     this.name = 'ContinuitySnapshotRefusedError';
   }

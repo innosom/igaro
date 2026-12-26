@@ -53,7 +53,7 @@ export interface WaitDeps {
   now(): number;
 }
 
-const REFUSAL_CODES = new Set(['FINAL_EXISTS', 'NOT_FINAL_ROLE', 'TIMESTAMPING_DISABLED', 'NO_SUCH_INSTITUTION', 'UNSUPPORTED']);
+const REFUSAL_CODES = new Set(['FINAL_EXISTS', 'NOT_FINAL_ROLE', 'TIMESTAMPING_DISABLED', 'NO_SUCH_INSTITUTION', 'UNSUPPORTED', 'FINAL_CHANGED']);
 
 function refusalOf(output: unknown): string | null {
   if (typeof output !== 'object' || output === null) return null;

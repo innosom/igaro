@@ -22,7 +22,7 @@ import {
 } from './credentials.js';
 import { isUuid, type Db, type TenantSession } from './db.js';
 import { AppError, NotFoundError, holderErased } from './errors.js';
-import { assertInstitutionNotLeft } from './institution-guard.js';
+import { assertInstitutionNotLeft, lockExitShared } from './institution-guard.js';
 
 const MAX_REASON = 500;
 const MAX_ATTR_KEYS = 30;
@@ -155,6 +155,7 @@ export async function applyStatusChange(
   reason: string | undefined,
 ): Promise<LifecycleResult> {
   const t = plan(cur.status, action, reason);
+  await lockExitShared(c); // T-137: also on the erasure path, which is allowed after exit but must not slip past a FINAL list
   await c.query(
     `INSERT INTO credential_events (id, institution_id, credential_id, type, payload)
      VALUES ($1, app_institution_id(), $2, $3::credential_event_type, $4::jsonb)`,
