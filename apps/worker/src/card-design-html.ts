@@ -191,6 +191,13 @@ export const FIT_SCRIPT = `(async () => {
   await document.fonts.ready;
   const PX = 96 / 72;
   let shrunk = 0, truncated = 0;
+  // Real fractional widths (T-148): scrollWidth and clientWidth are whole numbers, so 76.16 px in 75.58 px looked equal.
+  const textW = (n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().width; };
+  const boxW = (n) => {
+    const cs = getComputedStyle(n);
+    return n.getBoundingClientRect().width - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0') - parseFloat(cs.borderLeftWidth || '0') - parseFloat(cs.borderRightWidth || '0');
+  };
+  const wide = (n) => textW(n) > boxW(n) + 0.01;
   for (const el of document.querySelectorAll('.t')) {
     const tx = el.firstElementChild;
     if (!tx) continue;
@@ -205,7 +212,7 @@ export const FIT_SCRIPT = `(async () => {
         tx.style.fontSize = sz + 'pt';
         tx.style.whiteSpace = L === 1 ? 'nowrap' : 'normal';
         const h = sz * PX * 1.2;
-        if (tx.scrollWidth > tx.clientWidth + 0.5) return false;
+        if (L === 1 ? wide(tx) : tx.scrollWidth > tx.clientWidth + 0.5) return false;
         return L === 1 ? h <= bh + 0.5 : tx.scrollHeight <= Math.min(bh, L * h) + 0.5;
       };
       let done = false;
@@ -228,8 +235,8 @@ export const FIT_SCRIPT = `(async () => {
     const boxH = el.clientHeight;
     if (multi) { tx.style.display = 'block'; tx.style.webkitLineClamp = 'unset'; }
     const linesFit = () => {
-      if (list) return Array.from(tx.children).every((li) => li.scrollWidth <= li.clientWidth + 0.5);
-      return tx.scrollWidth <= tx.clientWidth + 0.5;
+      if (list) return Array.from(tx.children).every((li) => !wide(li));
+      return multi ? tx.scrollWidth <= tx.clientWidth + 0.5 : !wide(tx);
     };
     const fits = (s) => {
       tx.style.fontSize = s + 'pt';

@@ -86,13 +86,20 @@ const compose = (over: Omit<Partial<ComposeInput>, 'data'> & { data?: Partial<Co
     },
   }).html;
 
-describe('built-in header without a logo (T-147)', () => {
-  it('builtInId closes the logo space; a saved design is drawn as saved; a logo changes nothing', () => {
+describe('built-in header without a logo (T-147, T-148)', () => {
+  it('closes the logo space for the built-in and for an unchanged copy; a changed copy is drawn as saved; a real logo changes nothing', () => {
     const asBuiltIn = compose({ builtInId: 'id-classic' });
-    expect(asBuiltIn).not.toBe(compose({}));
-    expect(compose({ builtInId: 'id-classic' })).toBe(asBuiltIn);
-    const withLogo = { logo: null, logoDark: null, photo: null, frontBg: null, backBg: null };
-    expect(compose({ images: withLogo, builtInId: null })).toBe(compose({ images: withLogo }));
+    // an unchanged saved copy (no id given) is detected and drawn like the built-in
+    expect(compose({})).toBe(asBuiltIn);
+    expect(compose({ builtInId: null })).toBe(asBuiltIn);
+    // one changed value: drawn as saved, not closed
+    const changed = builtIn('id-classic');
+    changed.front.elements[0] = { ...changed.front.elements[0]!, y: changed.front.elements[0]!.y + 1 };
+    const savedAsIs = compose({ template: changed });
+    expect(savedAsIs).not.toBe(asBuiltIn);
+    // with a real logo nothing moves, with or without the built-in id
+    const withLogo = { logo: { mime: 'image/png' as const, bytes: PNG }, logoDark: null, photo: null, frontBg: null, backBg: null };
+    expect(compose({ images: withLogo, builtInId: 'id-classic' })).toBe(compose({ images: withLogo }));
   });
 });
 

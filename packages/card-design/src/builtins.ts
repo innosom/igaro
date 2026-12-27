@@ -233,4 +233,23 @@ export function withoutLogoSpace(id: string, t: Template): Template {
 /** Fresh deep copy: callers may keep or mutate it. */
 export const cloneTemplate = (t: Template): Template => JSON.parse(JSON.stringify(t)) as Template;
 
+const sameJson = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+};
+
+/**
+ * T-148 B1: the id of the shipped built-in whose content a validated template equals (key order does not matter), else
+ * null. Picking a layout in the studio saves a copy; this lets the copy be drawn like the built-in. Any changed value
+ * makes it null, so a design the institution edited is drawn exactly as saved.
+ */
+export function matchBuiltIn(t: Template): BuiltInId | null {
+  for (const b of BUILT_INS) if (sameJson(b.template, t)) return b.id;
+  return null;
+}
+
 export { CANVAS_SIZES_MM };

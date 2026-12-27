@@ -2,7 +2,7 @@
 // Pure: no I/O, no HTML, no fonts. The worker turns the result into a page, the dashboard (T-078) can draw the same
 // list. Nothing here can reach a token or a signed field other than the display values it is handed: the QR carries
 // no data of its own, the renderer builds its URL (ADR 0052 R2).
-import { withoutLogoSpace } from './builtins.js';
+import { matchBuiltIn, withoutLogoSpace } from './builtins.js';
 import { fontChain, type FontId } from './fonts.js';
 import { luminance } from './contrast.js';
 import { resolveColour } from './publish.js';
@@ -258,6 +258,10 @@ export interface Layout {
 /** Resolve a template for one credential (or for sample data). Deterministic. */
 export function layoutTemplate(t: Template, theme: CardTheme, data: CardData, opts?: { builtInId?: string | null }): Layout {
   // Built-in layouts only (T-147): with no logo of either kind the header texts close the empty logo space.
-  if (opts?.builtInId && !data.has.logo && !data.has.logoDark) t = withoutLogoSpace(opts.builtInId, t);
+  // T-148 B: a saved design identical to a shipped built-in counts as that built-in (one rule for worker, preview, studio).
+  if (!data.has.logo && !data.has.logoDark) {
+    const bid = opts?.builtInId ?? matchBuiltIn(t);
+    if (bid) t = withoutLogoSpace(bid, t);
+  }
   return { front: placeSide(t.front, theme, data, true), back: t.back ? placeSide(t.back, theme, data, false) : null };
 }

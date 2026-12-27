@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { cloneTemplate, getBuiltIn, type CardTheme, type Issue, type Kind, type Template } from '@igaro/card-design/browser';
+import { cloneTemplate, getBuiltIn, matchBuiltIn, type CardTheme, type Issue, type Kind, type Template } from '@igaro/card-design/browser';
 import { ApiError, api, describeError } from '@/lib/api';
 import type { CredentialType } from '@/lib/dash-types';
 import {
@@ -587,6 +587,11 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
                     />
                   </Viewport>
                 </div>
+                {!theme.hasLogo && !theme.hasLogoDark && !dirty && matchBuiltIn(template) && (
+                  <p className="mt-2 text-sm text-ink" data-testid="no-logo-header-note">
+                    Without a logo the header sits closer to the edge. As soon as you change anything, it returns to its saved position.
+                  </p>
+                )}
                 <p className="mt-2 text-sm text-muted">
                   Drag an element to move it and drag a corner to resize (hold Shift to keep the shape). Drag on empty space to select
                   several, or Shift+click. Arrow keys move the selection one grid step (Shift: ten); Alt with the arrow keys resizes.
