@@ -1,6 +1,6 @@
 // Built-in layouts without a logo (T-147, ADR 0052): the header texts close the empty logo space.
 import { describe, expect, it } from 'vitest';
-import { BUILT_INS, cloneTemplate, layoutTemplate, type CardData, type CardTheme, type Template } from './index.js';
+import { BUILT_INS, cloneTemplate, matchBuiltIn, layoutTemplate, type CardData, type CardTheme, type Template } from './index.js';
 
 const theme: CardTheme = {
   primaryColor: '#1d4ed8',
@@ -59,8 +59,25 @@ describe('built-in layouts without a logo (T-147)', () => {
       expect(layoutTemplate(builtIn(id), theme, d, { builtInId: id })).toEqual(layoutTemplate(builtIn(id), theme, d));
     });
   }
-  it('a saved design (no builtInId) is drawn exactly as saved', () => {
-    expect(find(has(false, false), 'cert-classic', 'institution-name', null).x).toBe(55);
+  it('an unchanged copy of each built-in equals the built-in drawing without a logo (T-148 B)', () => {
+    const d = has(false, false);
+    for (const b of BUILT_INS) {
+      const copy = JSON.parse(JSON.stringify(b.template)) as Template;
+      expect(matchBuiltIn(copy)).toBe(b.id);
+      expect(layoutTemplate(copy, theme, d)).toEqual(layoutTemplate(b.template, theme, d, { builtInId: b.id }));
+    }
+  });
+  it('a copy with one changed value is drawn exactly as saved', () => {
+    const t = builtIn('cert-classic');
+    t.front.elements[0] = { ...t.front.elements[0]!, y: t.front.elements[0]!.y + 1 };
+    expect(matchBuiltIn(t)).toBeNull();
+    expect(layoutTemplate(t, theme, has(false, false)).front.find((p) => p.id === 'institution-name')!.x).toBe(55);
+  });
+  it('with a logo of either kind a copy does not move', () => {
+    for (const b of BUILT_INS) {
+      const copy = JSON.parse(JSON.stringify(b.template)) as Template;
+      expect(layoutTemplate(copy, theme, has(true, false))).toEqual(layoutTemplate(b.template, theme, has(true, false)));
+    }
   });
   it('a long institution name still fits in the wider box', () => {
     const d = { ...has(false, false), institutionName: 'The Very Long Named International University of Applied Sciences and Arts' };

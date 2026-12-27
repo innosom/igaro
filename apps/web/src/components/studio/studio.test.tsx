@@ -44,6 +44,16 @@ const base = (over: Partial<CanvasProps> = {}): CanvasProps => ({
   ...over,
 });
 
+describe('DesignCanvas: a picked built-in layout (T-148 B)', () => {
+  it('draws an unchanged copy like the built-in without a logo, and a changed copy as saved', () => {
+    const asBuiltIn = renderToStaticMarkup(<DesignCanvas {...base({ builtInId: 'id-classic' })} />);
+    expect(renderToStaticMarkup(<DesignCanvas {...base()} />)).toBe(asBuiltIn);
+    const changed = cloneTemplate(getBuiltIn('id-classic')!.template);
+    changed.front.elements[0] = { ...changed.front.elements[0]!, y: changed.front.elements[0]!.y + 1 };
+    expect(renderToStaticMarkup(<DesignCanvas {...base({ template: changed })} />)).not.toBe(asBuiltIn);
+  });
+});
+
 describe('DesignCanvas', () => {
   it('draws the sample card with the sample holder and the QR tile, using no inline style attribute', () => {
     const html = renderToStaticMarkup(<DesignCanvas {...base()} />);
