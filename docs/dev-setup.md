@@ -99,3 +99,12 @@ first (for example `set -a; . ./.env; set +a`).
     issued before that.
 11. Every holder needs a photo before a credential can be issued to them (upload it on the holder page, or supply the
     photo ZIP in a CSV import).
+
+## Card fonts (T-146, ADR 0052)
+The 44 font files of the 10 Branding studio families are committed in `packages/card-design/fonts/` (OFL-1.1, a licence per
+family, sources and SHA-256 in its README) and read from disk by the worker; nothing is fetched at run time. The production
+image copies the whole repository, so the default directory resolves there too; `CARD_FONT_DIR` (absolute path) overrides it.
+If the worker logs "bundled font file missing, host fonts used", the files are not where the worker looks.
+
+Cards rendered before the bundle existed are **not** re-rendered automatically. To re-render them, save the theme or publish
+the card design for the type again: this queues `card.rerender_scope`, which enqueues one `card.render` per ACTIVE credential.
