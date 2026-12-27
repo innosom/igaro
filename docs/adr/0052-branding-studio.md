@@ -411,7 +411,7 @@ The `design.asset.process {institutionId, assetId}` consumer, in `apps/worker` (
 - `card.rerender_scope` fans out one `card.render` per ACTIVE credential (singleton `card.render:<id>`); `card.preview` renders sample data with a "SAMPLE - NOT VALID" watermark, swept every 10 minutes.
 - Publish rule `NOTICE_COVERED` added. Dark logo on dark fills; one logo serves both if only one exists.
 - 300 dpi PNG via CDP clip scale 3.125 (exact 1011x638); PDF is trim plus bleed, one page per side.
-- Open: font files (`packages/card-design/fonts/<id>/<id>-<subset>-<400|700>.woff2` plus licences, or `CARD_FONT_DIR`) are not committed yet; host fonts are used and a warning is logged.
+- Fonts (T-146, closed 2026-12-27): the 44 files (`packages/card-design/fonts/<id>/<id>-<subset>-<400|700>.woff2`, OFL-1.1 licence per family, SHA-256 in the README) are committed and tested (`card-fonts-bundle.test.ts`; Chrome render of every family in `card-fonts.chrome.test.ts`). `CARD_FONT_DIR` still overrides the directory; the production image copies the whole repo. Amiri has no `latin-ext` subset in the loader, so letters such as Ł and Ş fall back to Noto Sans (kept on purpose). Earlier cards are not re-rendered automatically (see docs/dev-setup.md).
 
 ## Not done here (Phase 1/2 or later)
 Logo on the public verification page (needs a public logo route), per-card record of which design version rendered it,
