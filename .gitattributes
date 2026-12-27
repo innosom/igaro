@@ -2,3 +2,4 @@
 *.pdf binary
 # Frozen golden status snapshot bytes (ADR 0075): never convert line endings.
 tools/verify-cli/fixtures/igaro-status-* -text
+*.woff2 binary
