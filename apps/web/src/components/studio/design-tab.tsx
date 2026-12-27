@@ -418,6 +418,7 @@ export function DesignTab({ kind, theme, institutionName, cardTitle, onDirty }: 
             <div className="max-w-xl">
               <DesignCanvas
                 template={slot.effective.template}
+                builtInId={slot.effective.source === 'BUILT_IN' ? (slot.effective.builtInId ?? null) : null}
                 side="front"
                 theme={cardTheme}
                 data={data}

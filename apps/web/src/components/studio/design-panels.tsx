@@ -154,6 +154,7 @@ export function LayoutPicker(props: {
           <li key={l.id} className="rounded-md border border-line p-2">
             <DesignCanvas
               template={l.template}
+              builtInId={l.id}
               side="front"
               theme={props.theme}
               data={props.data}
