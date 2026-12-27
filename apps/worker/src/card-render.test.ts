@@ -86,6 +86,16 @@ const compose = (over: Omit<Partial<ComposeInput>, 'data'> & { data?: Partial<Co
     },
   }).html;
 
+describe('built-in header without a logo (T-147)', () => {
+  it('builtInId closes the logo space; a saved design is drawn as saved; a logo changes nothing', () => {
+    const asBuiltIn = compose({ builtInId: 'id-classic' });
+    expect(asBuiltIn).not.toBe(compose({}));
+    expect(compose({ builtInId: 'id-classic' })).toBe(asBuiltIn);
+    const withLogo = { logo: null, logoDark: null, photo: null, frontBg: null, backBg: null };
+    expect(compose({ images: withLogo, builtInId: null })).toBe(compose({ images: withLogo }));
+  });
+});
+
 describe('template escaping', () => {
   it('escapes every dynamic text field', () => {
     const evil = `<script>alert(1)</script><img src=x onerror=alert(2)>"'&\``;

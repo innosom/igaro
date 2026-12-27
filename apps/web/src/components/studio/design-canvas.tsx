@@ -60,6 +60,8 @@ export interface CanvasProps {
   panning?: boolean;
   /** Pixels per mm the SVG is expected to be drawn at (for the grid density only). */
   pxPerMm?: number;
+  /** Set only for a built-in layout drawn as shipped (picker thumbnails): closes the empty logo space without a logo. */
+  builtInId?: string | null;
 }
 
 const HANDLES: Handle[] = ['nw', 'ne', 'sw', 'se'];
@@ -92,7 +94,7 @@ export function DesignCanvas(p: CanvasProps) {
 
   let placed: Placed[] = [];
   try {
-    const l = layoutTemplate(p.template, p.theme, p.data);
+    const l = layoutTemplate(p.template, p.theme, p.data, { builtInId: p.builtInId ?? null });
     placed = (p.side === 'front' ? l.front : l.back) ?? [];
   } catch {
     placed = []; // an unfinished colour value: draw nothing until it is valid

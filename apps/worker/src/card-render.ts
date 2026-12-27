@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
 import type { Browser } from 'puppeteer-core';
-import { CANVAS_SIZES_MM, type Canvas } from '@igaro/card-design';
+import { CANVAS_SIZES_MM, DEFAULT_BUILT_IN, type Canvas } from '@igaro/card-design';
 import { launchLockedChrome, type ChromeOptions } from './chrome.js';
 import { fitPdfMediaBox } from './pdf-box.js';
 import { cardStorageKeys, parseCardRenderJobData, type CardRenderJob } from './card-render-job.js';
@@ -336,6 +336,7 @@ export async function runCardRender(deps: CardRenderDeps, data: unknown): Promis
 
   const composed = composeCardHtml({
     template: design.template,
+    builtInId: design.source === 'builtin' ? DEFAULT_BUILT_IN[row.kind] : null,
     theme: themeFromRow(row),
     data: {
       institutionName: row.inst_name,

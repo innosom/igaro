@@ -209,6 +209,27 @@ export const DEFAULT_BUILT_IN: Record<Kind, BuiltInId> = { ID_CARD: 'id-classic'
 
 export const getBuiltIn = (id: string): BuiltIn | undefined => BUILT_INS.find((x) => x.id === id);
 
+// Without a logo the header texts of four layouts would sit after an empty box (ADR 0052, T-147). Each entry gives the
+// new x and width of institution-name and card-title. id-band and cert-modern keep their positions.
+const NO_LOGO_HEADER: Partial<Record<BuiltInId, { x: number; width: number }>> = {
+  'id-classic': { x: 3, width: 79 }, // logo left edge 3, right edge of the texts stays 82
+  'id-portrait': { x: 3, width: 49 }, // right edge 52
+  'cert-portrait': { x: 10, width: 190 }, // right edge 200
+  'cert-classic': { x: 20, width: 257 }, // centred on the page, like the body
+};
+
+/**
+ * A copy of a built-in template with the header texts laid out as if the logo box did not exist. Only for a built-in
+ * drawn as shipped; a design the institution saved is never passed through here. Returns the same object when nothing changes.
+ */
+export function withoutLogoSpace(id: string, t: Template): Template {
+  const m = NO_LOGO_HEADER[id as BuiltInId];
+  if (!m) return t;
+  const move = (e: Element): Element =>
+    e.type === 'institutionName' || e.type === 'cardTitle' ? { ...e, x: m.x, width: m.width } : e;
+  return { ...t, front: { ...t.front, elements: t.front.elements.map(move) } };
+}
+
 /** Fresh deep copy: callers may keep or mutate it. */
 export const cloneTemplate = (t: Template): Template => JSON.parse(JSON.stringify(t)) as Template;
 

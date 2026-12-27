@@ -14,6 +14,8 @@ export interface ComposeInput {
   images: DesignImages;
   bleedMm: number;
   fonts: FontLoader;
+  /** Set only when the template is a built-in drawn as shipped (T-147): closes the empty logo space when there is no logo. */
+  builtInId?: string | null;
   /** Previews only. */
   watermark?: string | null;
 }
@@ -36,7 +38,7 @@ export function composeCardHtml(i: ComposeInput): Composed {
     verifyHost: new URL(i.verifyUrl).host,
     has: { logo: i.images.logo !== null, logoDark: i.images.logoDark !== null, photo: i.images.photo !== null },
   };
-  const layout = layoutTemplate(i.template, i.theme, full);
+  const layout = layoutTemplate(i.template, i.theme, full, { builtInId: i.builtInId ?? null });
   const used = new Set<FontId>([i.theme.headingFont, i.theme.bodyFont]);
   for (const side of [layout.front, layout.back]) for (const p of side ?? []) if (p.kind === 'text') used.add(p.font);
   const fontCss = i.fonts.css([...used], needsScriptFallback(allTexts([layout.front, layout.back])));
